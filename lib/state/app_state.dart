@@ -1196,12 +1196,13 @@ class AppState extends ChangeNotifier {
       await _saveProton();
     } on ProtonException catch (e) {
       protonError = e.message;
-      if (protonCertificateValid) {
-        final bundled = await _bundledProtonProfiles();
-        if (bundled.isNotEmpty) {
-          protonProfiles = bundled;
-          protonUsingBundled = true;
-        }
+      // The certificate only covers Proton's own API bookkeeping: a WireGuard
+      // handshake needs this install's key and the server's public key, so the
+      // bundled endpoints stay usable even when registration failed.
+      final bundled = await _bundledProtonProfiles();
+      if (bundled.isNotEmpty) {
+        protonProfiles = bundled;
+        protonUsingBundled = true;
       }
     } catch (e) {
       protonError = '$e';
@@ -1216,9 +1217,14 @@ class AppState extends ChangeNotifier {
   /// Uses [profile] as a standalone WireGuard node (Node mode): the only route
   /// that carries Proton's UDP without a worker in front of it.
   Future<void> useProtonProfile(ProtonProfile profile) async {
-    final identity = protonIdentity;
-    if (identity == null) {
-      throw StateError('Generate Proton profiles first');
+    final identity = protonIdentity ??= ProtonIdentity.generate();
+    try {
+      await _secrets.write(
+        key: _kProtonIdentity,
+        value: identity.seedBase64,
+      );
+    } catch (_) {
+      // A locked keystore only costs a new key on the next run.
     }
     final chain = profile.toChain(identity);
     // Replace earlier Proton chains so the list does not grow on every pick.
@@ -1231,6 +1237,29 @@ class AppState extends ChangeNotifier {
     setMode(ConnectionMode.node);
     notifyListeners();
   }
+
+  /// Uses one of the public Proton locations as the Node-mode exit, without
+  /// waiting for the certificate: the directory already carries the hostname
+  /// and the server's WireGuard public key.
+  Future<void> useProtonNode({
+    required String name,
+    required String country,
+    required String city,
+    required String host,
+    required String peerPublicKey,
+    int port = protonDefaultPort,
+  }) => useProtonProfile(
+    ProtonProfile(
+      server: ProtonServer(
+        name: name,
+        country: country,
+        city: city,
+        entryIp: host,
+        peerPublicKey: peerPublicKey,
+      ),
+      port: port,
+    ),
+  );
 
   Future<void> _saveProton() async {
     try {
@@ -1305,6 +1334,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       _setEasyStage(EasyStage.checkingNetwork);
+      // Let the frame with the first stage paint before the network work.
+      await Future<void>.delayed(Duration.zero);
       directIpInfo = await fetchDirectIpInfo().timeout(
         const Duration(seconds: 10),
         onTimeout: () => null,

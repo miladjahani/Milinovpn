@@ -35,9 +35,12 @@ Uint8List ed25519ToX25519PrivateKey(Uint8List seed) {
 }
 
 /// The PEM Proton's `/vpn/v1/certificate` expects: SubjectPublicKeyInfo over the
-/// ed25519 public key (`302a300506032b656e032100` + 32 bytes).
+/// **Ed25519** public key (OID 1.3.101.112, `302a300506032b6570032100` + 32
+/// bytes). Proton derives the WireGuard peer from it server-side, so the OID
+/// must be Ed25519; an X25519 OID here makes Proton answer
+/// "Unable to read the key, please provide a valid EC key".
 String ed25519PublicKeyPem(Uint8List seed) {
-  const prefix = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00];
+  const prefix = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
   final der = Uint8List.fromList([...prefix, ...ed25519PublicKey(seed)]);
   final body = base64Encode(der);
   return '-----BEGIN PUBLIC KEY-----\n$body\n-----END PUBLIC KEY-----\n';

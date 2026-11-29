@@ -63,9 +63,10 @@ void main() {
     expect(pem, endsWith('\n-----END PUBLIC KEY-----\n'));
     final body = pem.split('\n')[1];
     final der = base64Decode(body);
+    // Ed25519 OID (1.3.101.112); anything else is rejected by Proton.
     expect(
       der.sublist(0, 12),
-      [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x03, 0x21, 0x00],
+      [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00],
     );
     expect(_toHex(der.sublist(12)), _toHex(ed25519PublicKey(seed)));
   });

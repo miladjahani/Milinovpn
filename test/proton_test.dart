@@ -191,6 +191,7 @@ void main() {
           case '/vpn/v1/certificate':
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             expect(body['Mode'], 'persistent');
+            expect(body['ClientPublicKeyMode'], 'EC');
             expect('${body['ClientPublicKey']}', contains('BEGIN PUBLIC KEY'));
             return http.Response(
               jsonEncode({'ExpirationTime': 2000000000}),

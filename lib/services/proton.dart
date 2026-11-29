@@ -334,6 +334,9 @@ class ProtonApi {
       session: session,
       body: {
         'ClientPublicKey': identity.publicKeyPem,
+        // Proton refuses a request without this (400: "please provide a valid
+        // EC key"); every official client sends it.
+        'ClientPublicKeyMode': 'EC',
         'Mode': 'persistent',
         'DeviceName': 'MiliConfig',
       },

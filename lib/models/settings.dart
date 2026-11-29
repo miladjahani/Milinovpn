@@ -1302,7 +1302,7 @@ class DeviceSettings {
     this.lanUsername,
     this.lanPassword,
     this.engine = 'xray',
-    this.easyMode = true,
+    this.easyMode = false,
     this.connectionType = 'worker',
     this.workerVariant = 'normal',
     this.workerProtocol = 'vless_ws',

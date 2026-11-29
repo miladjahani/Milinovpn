@@ -20,12 +20,16 @@ import 'proton_tab.dart';
 /// Exit locations for the deployments this app made (Worker / Pages) and a
 /// directory of Proton VPN's WireGuard locations.
 class ExitLocationsPage extends StatelessWidget {
-  const ExitLocationsPage({super.key});
+  /// App bar tab shown first: 0 = Worker / Pages, 1 = Proton VPN.
+  final int initialTab;
+
+  const ExitLocationsPage({super.key, this.initialTab = 0});
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
       length: 2,
+      initialIndex: initialTab.clamp(0, 1),
       child: Scaffold(
         appBar: ExpressiveSubpageHeader(
           title: MiliLocale.t('لوکیشن‌های خروج', 'Exit locations'),

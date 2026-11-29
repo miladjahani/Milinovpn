@@ -22,6 +22,7 @@ import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
 import 'dashboard_page.dart';
 import 'dashboard_tools.dart';
+import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'format.dart';
 import 'log_page.dart';
@@ -1178,6 +1179,7 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
     final deployments = state.deployments;
     final selectedDep = state.selected;
     final chains = state.profile.chains;
+    final protonNode = state.nodeChain?.name.startsWith('Proton · ') ?? false;
 
     return ListView(
       controller: widget.scrollController,
@@ -1279,7 +1281,7 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
         ),
         const SizedBox(height: 12),
 
-        // 3. Built-in Direct Core Nodes (WARP, MASQUE, Serverless, Psiphon, Tor)
+        // 3. Built-in Direct Core Nodes (WARP, MASQUE, Serverless, Psiphon, Tor, Proton)
         BettboxTileCard(
           title: MiliLocale.t('نودهای داخلی بدون نیاز به ورکر', 'Built-in Core Nodes'),
           icon: Symbols.shield_rounded,
@@ -1308,6 +1310,24 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
                   selected: state.mode == m.$1,
                   onTap: () => state.setMode(m.$1),
                 ),
+              // Proton is WireGuard too, so it lives here next to WARP; its
+              // locations are picked (and used) on the Proton tab.
+              _NodeCard(
+                title: 'Proton VPN',
+                subtitle: protonNode
+                    ? state.nodeChain!.name
+                    : MiliLocale.t(
+                        'انتخاب لوکیشن پروتون',
+                        'Choose a Proton location',
+                      ),
+                badge: 'DIRECT',
+                selected: state.mode == ConnectionMode.node && protonNode,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const ExitLocationsPage(initialTab: 1),
+                  ),
+                ),
+              ),
             ],
           ),
             ],

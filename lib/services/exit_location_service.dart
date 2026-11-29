@@ -5,7 +5,8 @@ import 'package:http/http.dart' as http;
 /// Gluetun's community-maintained Proton VPN server catalog. Proton's public
 /// logicals API started requiring account authentication in 2025, so the app
 /// uses this public directory for location names and WireGuard public keys.
-/// Connecting still requires the user's own official Proton WireGuard config.
+/// A location from here is enough to dial: the device's own key plus the listed
+/// public key is all a WireGuard handshake needs.
 const protonServerCatalogUrl =
     'https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json';
 

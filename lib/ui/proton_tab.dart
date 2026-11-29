@@ -117,6 +117,35 @@ class _ProtonTabState extends State<ProtonTab> {
     }
   }
 
+  /// A location straight from the public directory: no certificate needed, so
+  /// Proton stays usable even when the API registration fails.
+  Future<void> _useLocation(ProtonLocation location) async {
+    final state = AppScope.read(context);
+    try {
+      await state.useProtonNode(
+        name: location.label,
+        country: location.country,
+        city: location.city,
+        host: location.hostname,
+        peerPublicKey: location.publicKey,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            MiliLocale.t(
+              'حالت «نود مستقیم» با ${location.place} فعال شد؛ دکمه اتصال را بزنید.',
+              'Node mode now uses ${location.place}; press connect.',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   List<ProtonProfile> _filteredProfiles(List<ProtonProfile> all) {
     final q = _query.trim().toLowerCase();
     if (q.isEmpty) return all;
@@ -279,8 +308,8 @@ class _ProtonTabState extends State<ProtonTab> {
                 const SizedBox(height: 8),
                 Text(
                   MiliLocale.t(
-                    'لیست زنده پروتون در دسترس نبود؛ از لیست همراه برنامه استفاده شد. کلید ثبت‌شده قبلی معتبر است.',
-                    'The live Proton list was unreachable; the bundled list is used. The previously registered key is still valid.',
+                    'لیست زنده پروتون دریافت نشد؛ از لیست سرورهای همراه برنامه استفاده شد. این سرورها را می‌توانید همین‌جا انتخاب کنید.',
+                    'The live Proton list could not be fetched; the bundled servers are shown and usable here.',
                   ),
                   style: TextStyle(
                     fontSize: 10,
@@ -346,8 +375,8 @@ class _ProtonTabState extends State<ProtonTab> {
             padding: const EdgeInsetsDirectional.only(start: 4, bottom: 6),
             child: Text(
               MiliLocale.t(
-                'کاتالوگ عمومی (فقط برای مشاهده)',
-                'Public directory (read-only)',
+                'لوکیشن‌های پروتون (برای انتخاب لمس کنید)',
+                'Proton locations (tap to use)',
               ),
               style: TextStyle(
                 fontSize: 10.5,
@@ -371,6 +400,7 @@ class _ProtonTabState extends State<ProtonTab> {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: _ProtonLocationRow(
                   location: location,
+                  onUse: () => _useLocation(location),
                   onCopy: () => _copy(location),
                 ),
               ),
@@ -450,9 +480,14 @@ class _ProtonProfileRow extends StatelessWidget {
 
 class _ProtonLocationRow extends StatelessWidget {
   final ProtonLocation location;
+  final VoidCallback onUse;
   final VoidCallback onCopy;
 
-  const _ProtonLocationRow({required this.location, required this.onCopy});
+  const _ProtonLocationRow({
+    required this.location,
+    required this.onUse,
+    required this.onCopy,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -501,6 +536,15 @@ class _ProtonLocationRow extends StatelessWidget {
             visualDensity: VisualDensity.compact,
             onPressed: onCopy,
             icon: const Icon(Symbols.content_copy_rounded, size: 16),
+          ),
+          const SizedBox(width: 2),
+          FilledButton.tonal(
+            onPressed: onUse,
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            child: Text(MiliLocale.t('استفاده', 'Use')),
           ),
         ],
       ),
