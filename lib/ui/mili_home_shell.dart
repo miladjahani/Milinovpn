@@ -7,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../models/cf_account.dart';
 import '../models/settings.dart';
 import '../services/chain_proxy.dart';
+import '../services/easy_mode.dart';
 import '../services/mili_ip_pool.dart';
 import '../services/mili_live_scanner.dart';
 import '../services/mili_panel_client.dart';
@@ -554,6 +555,8 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                         Text(
                           connected
                               ? elapsed
+                              : state.easyRunning
+                              ? '${MiliLocale.t(state.easyStage.fa, state.easyStage.en)}${state.easyDetail.isEmpty ? '' : ' · ${state.easyDetail}'}'
                               : (failed && state.error != null
                                     ? state.error!
                                     : (state.exitDetail ??
@@ -561,7 +564,7 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                                             'برای شروع اتصال دکمه را لمس کنید',
                                             'Tap button to start tunnel',
                                           ))),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: _tabular.copyWith(
                             fontSize: 13,
@@ -588,7 +591,7 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                         color: connected ? scheme.primary : scheme.primary,
                       ),
                       child: Center(
-                        child: busy
+                        child: busy || state.easyRunning
                             ? SizedBox(
                                 width: 22,
                                 height: 22,
@@ -621,6 +624,17 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                         : _modeName(state.mode),
                     active: true,
                     onTap: () => widget.onJumpTab(1),
+                  ),
+                  BettboxChip(
+                    icon: Symbols.auto_awesome_rounded,
+                    label: MiliLocale.t('حالت آسان', 'Easy mode'),
+                    active: state.easyMode,
+                    onTap: busy || state.easyRunning
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            state.setEasyMode(!state.easyMode);
+                          },
                   ),
                   BettboxChip(
                     icon: Symbols.vpn_lock_rounded,

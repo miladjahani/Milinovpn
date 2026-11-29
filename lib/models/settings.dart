@@ -1152,6 +1152,10 @@ class DeviceSettings {
   /// The network core used for the main connection: `xray` or `mihomo`.
   final String engine;
 
+  /// Smart connect: the connect button picks and verifies the best route by
+  /// itself instead of using the manually chosen connection type.
+  final bool easyMode;
+
   /// Connection type name (see ConnectionMode) and its mode choices.
   final String connectionType;
 
@@ -1298,6 +1302,7 @@ class DeviceSettings {
     this.lanUsername,
     this.lanPassword,
     this.engine = 'xray',
+    this.easyMode = true,
     this.connectionType = 'worker',
     this.workerVariant = 'normal',
     this.workerProtocol = 'vless_ws',
@@ -1352,6 +1357,7 @@ class DeviceSettings {
       lanUsername: _strOrNull(lan['username']),
       lanPassword: _strOrNull(lan['password']),
       engine: _choice(_str(j['engine'], d.engine), const {'xray', 'mihomo'}, d.engine),
+      easyMode: _bool(j['easyMode'], d.easyMode),
       connectionType: switch (type) {
         'normal' || 'fragment' => 'worker',
         'warpPro' => 'warp',
@@ -1445,6 +1451,7 @@ class DeviceSettings {
       'password': lanPassword,
     },
     'engine': engine,
+    'easyMode': easyMode,
     'connection': {
       'type': connectionType,
       'workerVariant': workerVariant,

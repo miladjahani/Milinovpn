@@ -2,7 +2,7 @@ name: mili_vpn
 description: "MiliConfig — Multi-protocol VPN & Cloudflare Control Client."
 publish_to: "none"
 
-version: 2.4.9+24
+version: 2.5.0+25
 
 environment:
   sdk: ^3.13.5
@@ -41,6 +41,8 @@ flutter:
     - assets/scanner/
     - assets/dns/
     - assets/mili/
+    # Proton free-node fallback (public server facts only; each install registers its own key).
+    - assets/proton/
     - assets/route_svg/
   fonts:
     - family: OpenSans

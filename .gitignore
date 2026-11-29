@@ -1,6 +1,9 @@
 *
 !*/
 
+# Local reference checkout used during development (never published)
+/.nova_ref/
+
 # Project
 !/.gitignore
 !/README.md
@@ -25,6 +28,8 @@
 !/assets/scanner/**
 !/assets/dns/
 !/assets/dns/**
+!/assets/proton/
+!/assets/proton/**
 !/scanner/**
 !/networking/**
 

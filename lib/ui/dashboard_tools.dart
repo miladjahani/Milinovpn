@@ -1271,6 +1271,20 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
       if (responses[0].statusCode == 200) {
         _info = jsonDecode(responses[0].body) as Map<String, dynamic>;
       }
+      // ipinfo.io is blocked on some networks; the multi-provider lookup keeps
+      // the real exit IP and its location visible instead of an error.
+      if (_info == null || '${_info!['ip'] ?? ''}'.isEmpty) {
+        final exit = await fetchExitInfo(client: client);
+        if (exit != null) {
+          _info = {
+            'ip': exit.ip,
+            'country': exit.country,
+            'city': exit.city,
+            'region': exit.region,
+            'org': exit.network,
+          };
+        }
+      }
       try {
         final v6 = jsonDecode(responses[1].body) as Map<String, dynamic>;
         final ip = '${v6['ip'] ?? ''}';

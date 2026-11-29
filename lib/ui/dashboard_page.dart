@@ -1859,82 +1859,134 @@ class _QuotaCard extends StatelessWidget {
   }
 }
 
-class _NetworkCard extends StatelessWidget {
+class _NetworkCard extends StatefulWidget {
   final AppState state;
   final bool compact;
   const _NetworkCard({required this.state, required this.compact});
 
   @override
+  State<_NetworkCard> createState() => _NetworkCardState();
+}
+
+/// The exit IP is hidden by default (a glance at the dashboard should not leak
+/// it); a double tap reveals it with a haptic tick, and another hides it again.
+class _NetworkCardState extends State<_NetworkCard> {
+  bool _revealed = false;
+
+  static const _maskedIp = '•••.•••.•••.•••';
+
+  void _toggleReveal() {
+    HapticFeedback.mediumImpact();
+    setState(() => _revealed = !_revealed);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final compact = widget.compact;
     final scheme = Theme.of(context).colorScheme;
-    final ip = state.myIps?.other ?? state.myIps?.cloudflare;
+    final ip = state.myIps?.primary;
     final countryCode = ip?.country ?? '';
+    final place = ip?.place ?? '';
+    final network = ip?.network ?? '';
     return _DashboardCardFrame(
       title: MiliLocale.t('آی‌پی و DNS', 'IP & DNS'),
       icon: Symbols.public_rounded,
       onTap: () => openIpDnsSheet(context),
-      action: Icon(
-        Symbols.open_in_new_rounded,
-        size: 15,
-        color: scheme.onSurfaceVariant,
+      action: GestureDetector(
+        onTap: _toggleReveal,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            _revealed
+                ? Symbols.visibility_off_rounded
+                : Symbols.visibility_rounded,
+            size: 15,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                countryCode.isEmpty ? '🌐' : countryFlag(countryCode),
-                style: const TextStyle(fontSize: 20),
-              ),
-              const Spacer(),
-              Icon(
-                Symbols.network_ping_rounded,
-                size: 15,
-                color: state.pingMs != null
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 3),
-              Text(
-                state.pingMs == null ? '—' : '${state.pingMs} ms',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _toggleReveal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Text(
+                  !_revealed || countryCode.isEmpty
+                      ? '🌐'
+                      : countryFlag(countryCode),
+                  style: const TextStyle(fontSize: 20),
+                ),
+                const Spacer(),
+                Icon(
+                  Symbols.network_ping_rounded,
+                  size: 15,
                   color: state.pingMs != null
                       ? scheme.primary
                       : scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
+                const SizedBox(width: 3),
+                Text(
+                  state.pingMs == null ? '—' : '${state.pingMs} ms',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: state.pingMs != null
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _revealed
+                  ? (ip?.ip ?? MiliLocale.t('در حال بررسی…', 'Checking…'))
+                  : _maskedIp,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: compact ? 13.5 : 16,
+                fontWeight: FontWeight.w900,
+                letterSpacing: _revealed ? -0.2 : 1.6,
+                color: scheme.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+                shadows: _revealed
+                    ? [
+                        Shadow(
+                          color: scheme.primary.withValues(alpha: 0.45),
+                          blurRadius: 14,
+                        ),
+                      ]
+                    : null,
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            ip?.ip ?? MiliLocale.t('برای بررسی لمس کنید', 'Tap to inspect'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: compact ? 13.5 : 16,
-              fontWeight: FontWeight.w900,
-              letterSpacing: -0.2,
-              color: scheme.onSurface,
-              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-          ),
-          const SizedBox(height: 3),
-          Text(
-            state.isConnected
-                ? MiliLocale.t('خروجی تونل · DNS سالم', 'Tunnel exit · DNS check')
-                : MiliLocale.t('اتصال مستقیم', 'Direct connection'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 9.5,
-              color: scheme.onSurfaceVariant,
+            const SizedBox(height: 3),
+            Text(
+              _revealed
+                  ? (place.isNotEmpty
+                        ? (network.isEmpty ? place : '$place · $network')
+                        : (state.isConnected
+                              ? MiliLocale.t('خروجی تونل', 'Tunnel exit')
+                              : MiliLocale.t('اتصال مستقیم', 'Direct connection')))
+                  : MiliLocale.t(
+                      'برای نمایش آی‌پی دوبار بزنید',
+                      'Double-tap to reveal the IP',
+                    ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9.5,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

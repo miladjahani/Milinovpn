@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/material.dart' show ThemeMode;
-import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,15 +13,20 @@ import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
+import '../services/chain_proxy.dart';
 import '../services/cloudflare_api.dart';
+import '../services/easy_mode.dart';
 import '../services/geo_assets.dart';
 import '../services/local_proxy.dart';
 import '../services/masque.dart';
 import '../services/mihomo_channel.dart';
+import '../services/mili_ip_pool.dart';
+import '../services/mili_live_scanner.dart';
 import '../services/mitm_ca.dart';
 import '../services/cloudflare_client.dart';
 import '../services/my_ip.dart';
 import '../services/net_errors.dart';
+import '../services/proton.dart';
 import '../services/tor_bridges.dart';
 import '../services/update_installer.dart';
 import '../services/updates.dart';
@@ -37,6 +42,9 @@ class AppState extends ChangeNotifier {
   static const _kDevice = 'device';
   static const _kSecretAccounts = 'cloudflareAccounts';
   static const _kMihomoSubs = 'mihomoSubscriptions';
+  static const _kProtonIdentity = 'protonIdentity';
+  static const _kProtonProfiles = 'protonProfiles';
+  static const _kProtonCertificate = 'protonCertificateExpiry';
 
   late SharedPreferences _prefs;
   bool _ready = false;
@@ -193,6 +201,30 @@ class AppState extends ChangeNotifier {
   /// Exit IPs seen by Cloudflare-hosted and other sites (while connected).
   MyIps? myIps;
   bool loadingIps = false;
+
+  /// The phone's own address before the tunnel, used by the smart engine to
+  /// prove that the exit really changed.
+  IpInfo? directIpInfo;
+
+  /// Proton VPN without an account: one identity for every profile, and the
+  /// free endpoints that identity is registered with.
+  ProtonIdentity? protonIdentity;
+  List<ProtonProfile> protonProfiles = [];
+  DateTime? protonCertificateExpiry;
+  bool protonGenerating = false;
+  ProtonStage? protonStage;
+  String? protonError;
+
+  /// The last generation fell back to the bundled node list (the live API was
+  /// unreachable, but the stored certificate is still valid).
+  bool protonUsingBundled = false;
+
+  /// Smart connect: the stage shown under the connect button, and whether a run
+  /// is in flight.
+  EasyStage easyStage = EasyStage.idle;
+  String easyDetail = '';
+  bool easyRunning = false;
+  EasyCandidate? easyChoice;
 
   /// This phone's address on Wi-Fi / hotspot / USB tethering (null on mobile data only).
   String? lanIp;
@@ -476,6 +508,26 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       // A locked keystore must not block the rest of the app.
     }
+    try {
+      protonIdentity = ProtonIdentity.fromStored(
+        await _secrets.read(key: _kProtonIdentity),
+      );
+      final profiles = await _secrets.read(key: _kProtonProfiles);
+      if (profiles != null && profiles.isNotEmpty) {
+        protonProfiles = (jsonDecode(profiles) as List)
+            .whereType<Map>()
+            .map((e) => ProtonProfile.fromJson(Map<String, dynamic>.from(e)))
+            .where((p) => p.server.entryIp.isNotEmpty && p.server.peerPublicKey.isNotEmpty)
+            .toList();
+      }
+      final expiry = await _secrets.read(key: _kProtonCertificate);
+      final millis = int.tryParse(expiry ?? '');
+      if (millis != null && millis > 0) {
+        protonCertificateExpiry = DateTime.fromMillisecondsSinceEpoch(millis);
+      }
+    } catch (_) {
+      // A locked keystore must not block the rest of the app.
+    }
     _applyDeviceSideEffects();
 
     _stateSub = VpnChannel.states.listen(_onVpnState);
@@ -722,6 +774,7 @@ class AppState extends ChangeNotifier {
         pingMs = null;
         myIps = null;
         needsReconnect = false;
+        if (!easyRunning) easyStage = EasyStage.idle;
       }
     }
     notifyListeners();
@@ -761,8 +814,9 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  Future<void> toggle() =>
-      status == VpnStatus.disconnected ? connect() : disconnect();
+  Future<void> toggle() => status == VpnStatus.disconnected
+      ? (easyMode ? easyConnect() : connect())
+      : disconnect();
 
   Future<void> connect() async {
     if (isBusy) return;
@@ -1089,6 +1143,459 @@ class AppState extends ChangeNotifier {
     if (ip == lanIp) return;
     lanIp = ip;
     notifyListeners();
+  }
+
+  // endregion
+
+  // region Proton VPN
+
+  bool get hasProtonProfiles => protonProfiles.isNotEmpty;
+
+  /// The certificate is still valid, so stored or bundled endpoints can be used.
+  bool get protonCertificateValid =>
+      protonCertificateExpiry != null &&
+      protonCertificateExpiry!.isAfter(DateTime.now());
+
+  /// Builds the identity, registers it and ranks the free endpoints.
+  ///
+  /// With [force] it runs again even when profiles already exist (the UI's
+  /// refresh button). When the API cannot be reached but a valid certificate is
+  /// stored, the bundled public node list is used instead — the key is already
+  /// registered, so those endpoints are usable.
+  Future<void> prepareProtonProfiles({bool force = false}) async {
+    if (protonGenerating) return;
+    if (!force && protonProfiles.isNotEmpty && protonCertificateValid) return;
+    protonGenerating = true;
+    protonError = null;
+    protonUsingBundled = false;
+    protonStage = ProtonStage.session;
+    notifyListeners();
+    protonIdentity ??= ProtonIdentity.generate();
+    // Keep the identity even when this run fails later: the key may already be
+    // registered, and a fresh seed would need a second registration.
+    try {
+      await _secrets.write(
+        key: _kProtonIdentity,
+        value: protonIdentity!.seedBase64,
+      );
+    } catch (_) {
+      // A locked keystore is reported by the save at the end of a run.
+    }
+    final client = proxiedClient(isConnected ? LocalProxy.port : null);
+    try {
+      final generation = await generateProtonProfiles(
+        identity: protonIdentity!,
+        client: client,
+        onStage: (stage) {
+          protonStage = stage;
+          notifyListeners();
+        },
+      );
+      protonProfiles = generation.profiles;
+      protonCertificateExpiry = generation.certificateExpiry;
+      await _saveProton();
+    } on ProtonException catch (e) {
+      protonError = e.message;
+      if (protonCertificateValid) {
+        final bundled = await _bundledProtonProfiles();
+        if (bundled.isNotEmpty) {
+          protonProfiles = bundled;
+          protonUsingBundled = true;
+        }
+      }
+    } catch (e) {
+      protonError = '$e';
+    } finally {
+      client.close();
+      protonGenerating = false;
+      protonStage = protonProfiles.isEmpty ? null : ProtonStage.done;
+      notifyListeners();
+    }
+  }
+
+  /// Uses [profile] as a standalone WireGuard node (Node mode): the only route
+  /// that carries Proton's UDP without a worker in front of it.
+  Future<void> useProtonProfile(ProtonProfile profile) async {
+    final identity = protonIdentity;
+    if (identity == null) {
+      throw StateError('Generate Proton profiles first');
+    }
+    final chain = profile.toChain(identity);
+    // Replace earlier Proton chains so the list does not grow on every pick.
+    final kept = this.profile.chains
+        .where((c) => !c.name.startsWith('Proton · '))
+        .map((c) => c.toJson())
+        .toList();
+    write('chains', [...kept, chain.toJson()]);
+    write('device.exit.chains.node', chain.id);
+    setMode(ConnectionMode.node);
+    notifyListeners();
+  }
+
+  Future<void> _saveProton() async {
+    try {
+      if (protonIdentity != null) {
+        await _secrets.write(
+          key: _kProtonIdentity,
+          value: protonIdentity!.seedBase64,
+        );
+      }
+      await _secrets.write(
+        key: _kProtonProfiles,
+        value: jsonEncode([for (final p in protonProfiles) p.toJson()]),
+      );
+      if (protonCertificateExpiry != null) {
+        await _secrets.write(
+          key: _kProtonCertificate,
+          value: '${protonCertificateExpiry!.millisecondsSinceEpoch}',
+        );
+      }
+    } catch (e) {
+      error = 'Proton profiles could not be saved: $e';
+    }
+  }
+
+  Future<List<ProtonProfile>> _bundledProtonProfiles() async {
+    try {
+      final raw = await rootBundle.loadString(protonBundledNodesAsset);
+      final servers = parseProtonBundledNodes(raw);
+      return [
+        for (final server in servers.take(20))
+          ProtonProfile(server: server, port: protonDefaultPort),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // endregion
+
+  // region smart connect
+
+  bool get easyMode => device.easyMode;
+
+  void setEasyMode(bool value) => write('device.easyMode', value);
+
+  /// Routes tried recently that failed, and routes that already produced a
+  /// verified exit, so the engine learns from this session.
+  final Map<String, int> _easyFailures = {};
+  final Set<String> _easyVerified = {};
+
+  void _setEasyStage(EasyStage stage, [String detail = '']) {
+    easyStage = stage;
+    easyDetail = detail;
+    notifyListeners();
+  }
+
+  /// Smart connect: the user only presses the button.
+  ///
+  /// It checks the network, auto-scans clean IPs when the worker has none,
+  /// measures every usable route, connects to the best one, and verifies that
+  /// the real exit IP changed. A route that fails or does not change the exit is
+  /// replaced by the next one, and every step is reported through [easyStage].
+  Future<void> easyConnect() async {
+    if (easyRunning || isBusy) return;
+    if (isConnected) {
+      await disconnect();
+      return;
+    }
+    easyRunning = true;
+    easyChoice = null;
+    error = null;
+    notifyListeners();
+    try {
+      _setEasyStage(EasyStage.checkingNetwork);
+      directIpInfo = await fetchDirectIpInfo().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+
+      if (isMihomo) {
+        _setEasyStage(EasyStage.connecting, 'Mihomo');
+        await connect();
+        if (await _waitForConnected(const Duration(seconds: 30))) {
+          _setEasyStage(EasyStage.verifying);
+          if (await _verifyExit()) {
+            _setEasyStage(EasyStage.connected);
+            return;
+          }
+        }
+        _setEasyStage(EasyStage.failed, error ?? 'Mihomo did not connect');
+        return;
+      }
+
+      // Auto-scan only when the worker has no clean IPs yet: a full scan on
+      // every press would add half a minute to a connection that already works.
+      if (deployments.isNotEmpty && readList('vless.cleanIps').isEmpty) {
+        _setEasyStage(EasyStage.scanning);
+        await _autoScanCleanIps();
+      }
+
+      _setEasyStage(EasyStage.measuring);
+      final candidates = await _measureEasyCandidates();
+      if (candidates.isEmpty) {
+        throw StateError('No connection type is ready. Finish setup first.');
+      }
+      final attempts = easyAttempts(candidates);
+      for (var i = 0; i < attempts.length; i++) {
+        final candidate = attempts[i];
+        _setEasyStage(
+          EasyStage.connecting,
+          '${candidate.label} · ${i + 1}/${attempts.length}',
+        );
+        await _applyEasyCandidate(candidate);
+        await connect();
+        final connected = await _waitForConnected(const Duration(seconds: 30));
+        if (connected) {
+          _setEasyStage(EasyStage.verifying);
+          if (await _verifyExit()) {
+            _easyVerified.add(candidate.mode.name);
+            easyChoice = candidate;
+            _setEasyStage(EasyStage.connected);
+            return;
+          }
+        }
+        _easyFailures[candidate.mode.name] =
+            (_easyFailures[candidate.mode.name] ?? 0) + 1;
+        if (i < attempts.length - 1 || status != VpnStatus.disconnected) {
+          await disconnect();
+          await _waitForDisconnected();
+        }
+      }
+      _setEasyStage(
+        EasyStage.failed,
+        error ?? 'None of the routes produced a working exit',
+      );
+    } catch (e) {
+      error = e is StateError ? e.message : '$e';
+      _setEasyStage(EasyStage.failed, error!);
+    } finally {
+      easyRunning = false;
+      notifyListeners();
+    }
+  }
+
+  /// A short, bounded scan of the bundled clean-IP pool; the best answers are
+  /// added to the selected deployment's Clean IPs.
+  Future<void> _autoScanCleanIps() async {
+    try {
+      final pool = await MiliCatalog.loadIpPool();
+      if (pool.ips.isEmpty) return;
+      final entries = [...pool.ips]..shuffle();
+      final sample = entries.take(32).toList();
+      final scanner = MiliLiveScanner();
+      final last = await scanner
+          .scan(
+            entries: sample,
+            port: 443,
+            concurrency: 16,
+            timeout: const Duration(milliseconds: 900),
+            maxResults: 6,
+          )
+          .last
+          .timeout(
+            const Duration(seconds: 12),
+            onTimeout: () => (
+              tested: 0,
+              total: sample.length,
+              results: const <MiliScanResult>[],
+            ),
+          );
+      if (last.results.isEmpty) return;
+      installScannedIPs(
+        last.results.map((r) => r.ip).toList(),
+        protocol: 'vless',
+        port: 443,
+      );
+    } catch (_) {
+      // A scan failure must not stop the connection attempt.
+    }
+  }
+
+  Future<List<EasyCandidate>> _measureEasyCandidates() async {
+    final candidates = <EasyCandidate>[];
+
+    void add(
+      ConnectionMode mode,
+      String label, {
+      String? endpoint,
+      int port = 443,
+      int? staticLatency,
+      String? chainId,
+      String? chainName,
+      String? chainLink,
+    }) {
+      final key = mode.name;
+      candidates.add(
+        EasyCandidate(
+          mode: mode,
+          label: label,
+          host: endpoint,
+          port: port,
+          latencyMs: staticLatency,
+          failures: _easyFailures[key] ?? 0,
+          verified: _easyVerified.contains(key),
+          chainId: chainId,
+          chainName: chainName,
+          chainLink: chainLink,
+        ),
+      );
+    }
+
+    final workerHost = worker?.customDomain ?? worker?.host;
+    if (deployments.isNotEmpty && workerHost != null) {
+      add(ConnectionMode.worker, 'Worker', endpoint: workerHost);
+    }
+    final warp = _splitEndpoint(profile.warp.endpoints.firstOrNull ?? '');
+    if (profile.warp.account != null && warp != null) {
+      add(ConnectionMode.warp, 'WARP', endpoint: warp.host, port: warp.port);
+    }
+    final masque = _splitEndpoint(profile.masque.endpoints.firstOrNull ?? '');
+    if (profile.masque.account != null && masque != null) {
+      add(ConnectionMode.masque, 'MASQUE', endpoint: masque.host, port: masque.port);
+    }
+    final chain = exitChain;
+    if (chain != null) {
+      final address = _splitEndpoint(_chainEndpoint(chain.link));
+      if (address != null) {
+        add(
+          ConnectionMode.node,
+          chain.name,
+          endpoint: address.host,
+          port: address.port,
+          chainId: chain.id,
+        );
+      }
+    }
+    final proton = protonProfiles.firstOrNull;
+    final identity = protonIdentity;
+    if (proton != null && identity != null) {
+      add(
+        ConnectionMode.node,
+        'Proton · ${proton.server.label}',
+        endpoint: proton.server.entryIp,
+        port: proton.port,
+        chainName: 'Proton · ${proton.server.label}',
+        chainLink: proton.link(identity),
+      );
+    }
+    if (availableModes.contains(ConnectionMode.psiphon)) {
+      add(ConnectionMode.psiphon, 'Psiphon', staticLatency: 350);
+    }
+    if (availableModes.contains(ConnectionMode.tor)) {
+      add(ConnectionMode.tor, 'Tor', staticLatency: 900);
+    }
+
+    final measured = await Future.wait(
+      candidates.map((c) async {
+        if (c.host == null) return c;
+        return c.withLatency(await _tcpProbe(c.host!, c.port));
+      }),
+    );
+    return measured;
+  }
+
+  Future<void> _applyEasyCandidate(EasyCandidate candidate) async {
+    if (candidate.chainLink != null) {
+      final chain = ChainProxy(
+        id: newChainId(),
+        name: candidate.chainName ?? 'Node',
+        link: candidate.chainLink!,
+      );
+      final kept = profile.chains
+          .where((c) => !c.name.startsWith('Proton · '))
+          .map((c) => c.toJson())
+          .toList();
+      write('chains', [...kept, chain.toJson()]);
+      write('device.exit.chains.node', chain.id);
+    } else if (candidate.mode == ConnectionMode.node && candidate.chainId != null) {
+      write('device.exit.chains.node', candidate.chainId!);
+    }
+    setMode(candidate.mode);
+    notifyListeners();
+  }
+
+  Future<bool> _waitForConnected(Duration timeout) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (status == VpnStatus.connected) return true;
+      if (status == VpnStatus.disconnected && error != null) return false;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    return status == VpnStatus.connected;
+  }
+
+  Future<void> _waitForDisconnected() async {
+    for (var i = 0; i < 25 && status != VpnStatus.disconnected; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+
+  /// True when a proxied lookup returns an IP that differs from the one seen
+  /// before connecting. Only the address is checked here (short timeout); the
+  /// full location/ISP lookup continues in the background for the dashboard.
+  Future<bool> _verifyExit() async {
+    final client = proxiedClient(LocalProxy.port);
+    try {
+      final ip = await fetchExitIp(client: client).timeout(
+        const Duration(seconds: 18),
+        onTimeout: () => null,
+      );
+      if (ip == null) return false;
+      if (directIpInfo != null && directIpInfo!.ip == ip) return false;
+      unawaited(refreshMyIps());
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<int?> _tcpProbe(
+    String host,
+    int port, {
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final watch = Stopwatch()..start();
+    Socket? socket;
+    try {
+      socket = await Socket.connect(host, port, timeout: timeout);
+      watch.stop();
+      return watch.elapsedMilliseconds.clamp(1, 9999);
+    } catch (_) {
+      return null;
+    } finally {
+      socket?.destroy();
+    }
+  }
+
+  ({String host, int port})? _splitEndpoint(String endpoint) {
+    final value = endpoint.trim();
+    if (value.isEmpty) return null;
+    if (value.startsWith('[')) {
+      final end = value.indexOf(']');
+      if (end < 0) return null;
+      final port = int.tryParse(value.substring(end + 1).replaceFirst(':', ''));
+      if (port == null) return null;
+      return (host: value.substring(1, end), port: port);
+    }
+    final colon = value.lastIndexOf(':');
+    if (colon <= 0) return null;
+    final port = int.tryParse(value.substring(colon + 1));
+    if (port == null) return null;
+    return (host: value.substring(0, colon), port: port);
+  }
+
+  String _chainEndpoint(String link) {
+    final info = ChainInfo.of(link);
+    if (info != null) return info.address;
+    try {
+      final uri = Uri.parse(link);
+      return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    } catch (_) {
+      return '';
+    }
   }
 
   // endregion
