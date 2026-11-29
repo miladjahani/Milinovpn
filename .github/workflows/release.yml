@@ -1,5 +1,6 @@
-# Builds and publishes split and universal APKs when a matching version tag is pushed
-# or when triggered manually from the GitHub Actions tab.
+# Builds and publishes split and universal APKs when a matching version tag is pushed,
+# when a matching release/vX.Y.Z branch is pushed, or when triggered manually from the
+# GitHub Actions tab.
 #
 # Required for consistent updates without reinstalling:
 # Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD
@@ -10,6 +11,9 @@ name: Release
 on:
   push:
     tags: ['v*']
+    # Pushing a release/vX.Y.Z branch publishes the same release for flows that can
+    # push branches but not tags; this workflow creates the tag on that commit.
+    branches: ['release/v*']
   workflow_dispatch:
 
 permissions:
@@ -28,6 +32,12 @@ jobs:
             tag="${GITHUB_REF_NAME#v}"
             if [ "$tag" != "$version" ]; then
               echo "::error::Tag v$tag doesn't match pubspec.yaml's version $version"
+              exit 1
+            fi
+          elif [ "${GITHUB_REF_TYPE:-}" = "branch" ]; then
+            branch_version="${GITHUB_REF_NAME#release/v}"
+            if [ "$branch_version" != "$version" ]; then
+              echo "::error::Branch $GITHUB_REF_NAME doesn't match pubspec.yaml's version $version"
               exit 1
             fi
           fi
