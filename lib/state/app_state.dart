@@ -814,9 +814,10 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  Future<void> toggle() => status == VpnStatus.disconnected
-      ? (easyMode ? easyConnect() : connect())
-      : disconnect();
+  /// The main connect button: the chosen connection type, straight away. The smart
+  /// engine is its own button ([easyConnect]).
+  Future<void> toggle() =>
+      status == VpnStatus.disconnected ? connect() : disconnect();
 
   Future<void> connect() async {
     if (isBusy) return;
@@ -1300,10 +1301,6 @@ class AppState extends ChangeNotifier {
   // endregion
 
   // region smart connect
-
-  bool get easyMode => device.easyMode;
-
-  void setEasyMode(bool value) => write('device.easyMode', value);
 
   /// Routes tried recently that failed, and routes that already produced a
   /// verified exit, so the engine learns from this session.

@@ -53,6 +53,26 @@ void main() {
       expect(parsed.remark, 'NL-FREE#12');
     });
 
+    test('lists the interface addresses without an encoded space', () {
+      final parsed = ProxyUri.parse(
+        ProtonProfile(server: server, port: 51820).link(_identity()),
+      );
+      // A space after the comma becomes "+" in the link and Xray's netip.ParsePrefix
+      // rejects it as "+2a07:…/128".
+      expect(parsed['address'], '10.2.0.2/32,2a07:b944::2:2/128');
+      expect(parsed['dns'], '10.2.0.1,2a07:b944::2:1');
+      expect(parsed['allowedips'], '0.0.0.0/0,::/0');
+    });
+
+    test('reads a link whose address list keeps the encoded space', () {
+      final parsed = ProxyUri.parse(
+        'wireguard://${Uri.encodeComponent(_identity().privateKeyBase64)}'
+        '@203.0.113.10:51820?publickey=cGVlci1rZXk%3D'
+        '&address=10.2.0.2%2F32%2C+2a07%3Ab944%3A%3A2%3A2%2F128',
+      );
+      expect(parsed['address'], '10.2.0.2/32, 2a07:b944::2:2/128');
+    });
+
     test('keeps an IPv6 endpoint bracketed', () {
       const v6 = ProtonServer(
         name: 'V6',

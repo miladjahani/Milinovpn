@@ -27,8 +27,11 @@ const protonApiHosts = ['https://vpn-api.proton.me', 'https://api.protonvpn.ch']
 const protonAppVersion = 'android-vpn@5.20.21.0';
 const protonChallengeFrameKey = 'vpn-android-v4-challenge-0';
 const protonChallengeVersion = '2.0.7';
-const protonInterfaceAddress = '10.2.0.2/32, 2a07:b944::2:2/128';
-const protonInterfaceDns = '10.2.0.1, 2a07:b944::2:1';
+// No spaces after the commas: the share link percent-encodes them as "+", which the
+// wireguard:// parser keeps literal (base64 keys may contain one), and Xray then fails
+// with `netip.ParsePrefix("+2a07:…")` when the tunnel starts.
+const protonInterfaceAddress = '10.2.0.2/32,2a07:b944::2:2/128';
+const protonInterfaceDns = '10.2.0.1,2a07:b944::2:1';
 const protonInterfaceMtu = 1420;
 const protonDefaultPort = 51820;
 const protonSelectablePorts = [80, 88, 123, 443, 500, 1194, 1224, 4500, 4569, 5060, 51820];
@@ -172,7 +175,7 @@ class ProtonProfile {
         'publickey': server.peerPublicKey,
         'address': protonInterfaceAddress,
         'dns': protonInterfaceDns,
-        'allowedips': '0.0.0.0/0, ::/0',
+        'allowedips': '0.0.0.0/0,::/0',
         'keepalive': '25',
         'mtu': '$protonInterfaceMtu',
       },

@@ -59,6 +59,7 @@ class ProxyUri {
 
     if (scheme == 'vmess') return _parseVmess(body, remark);
     // WireGuard keys are base64: a literal "+" in the query is part of a key, not a space.
+    // (The address list's encoded spaces are turned back below, in the wireguard case.)
     if (scheme == 'wireguard' || scheme == 'wg') body = body.replaceAll('+', '%2B');
 
     // ss:// may carry the whole "method:pass@host:port" base64-encoded.
@@ -93,6 +94,13 @@ class ProxyUri {
           throw const FormatException('WireGuard link is missing its keys');
         }
         params['privateKey'] = userInfo;
+        // A space after a comma in an address list is encoded as "+"; the replaceAll above
+        // leaves it literal so keys stay intact, and Xray then rejects it as
+        // `netip.ParsePrefix("+2a07:…")`. These fields never hold a real "+".
+        for (final key in const ['address', 'allowedips', 'dns']) {
+          final value = params[key];
+          if (value != null) params[key] = value.replaceAll('+', ' ');
+        }
       case 'hysteria2':
         // hysteria2://<auth>@host:port?sni=…&obfs=salamander&obfs-password=…&pinSHA256=…&mport=…#name
         params['auth'] = userInfo;

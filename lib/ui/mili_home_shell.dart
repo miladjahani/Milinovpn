@@ -627,17 +627,6 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                     onTap: () => widget.onJumpTab(1),
                   ),
                   BettboxChip(
-                    icon: Symbols.auto_awesome_rounded,
-                    label: MiliLocale.t('حالت آسان', 'Easy mode'),
-                    active: state.easyMode,
-                    onTap: busy || state.easyRunning
-                        ? null
-                        : () {
-                            HapticFeedback.selectionClick();
-                            state.setEasyMode(!state.easyMode);
-                          },
-                  ),
-                  BettboxChip(
                     icon: Symbols.vpn_lock_rounded,
                     label: state.device.appMode == AppMode.proxy
                         ? MiliLocale.t('پروکسی', 'Proxy')
@@ -679,6 +668,32 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                           : () => _pickExitRegion(context, state),
                     ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              // Easy mode is a button, not a setting: pressing it runs the smart engine,
+              // which measures the routes, connects to the best one and verifies the exit.
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  onPressed: busy || state.easyRunning || connected
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          state.easyConnect();
+                        },
+                  icon: Icon(
+                    state.easyRunning
+                        ? Symbols.hourglass_top_rounded
+                        : Symbols.auto_awesome_rounded,
+                    size: 18,
+                  ),
+                  label: Text(
+                    MiliLocale.t(
+                      'اتصال هوشمند · حالت آسان',
+                      'Smart connect · Easy mode',
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
