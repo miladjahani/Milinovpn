@@ -105,7 +105,20 @@ jobs:
 
       - run: flutter pub get --enforce-lockfile
 
-      - run: flutter test --no-pub
+      # A shared runner is slower than a laptop, so give each test room instead of the 30s
+      # default; a timeout here used to fail the release with no test named in the log.
+      - name: Tests
+        run: |
+          set -o pipefail
+          flutter test --no-pub --timeout 120s 2>&1 | tee test-output.log
+
+      - name: Report failing tests
+        if: failure()
+        run: |
+          if [ -f test-output.log ]; then
+            grep -E "\[E\]|Some tests failed|Failed to load" test-output.log | head -20 |
+              while IFS= read -r line; do echo "::error title=flutter test::$line"; done
+          fi
 
       - name: Build & Sign release APKs
         env:
