@@ -33,6 +33,20 @@
 !/scanner/**
 !/networking/**
 
+# Desktop
+!/linux/**
+!/linux/CMakeLists.txt
+!/linux/miliconfig.desktop
+!/linux/miliconfig.png
+!/linux/runner/**
+!/linux/flutter/CMakeLists.txt
+!/linux/flutter/generated_plugin_registrant.*
+!/windows/**
+!/windows/**/*
+# Build output and plugin scaffolding the tool regenerates.
+/linux/flutter/ephemeral/
+/windows/flutter/ephemeral/
+
 # Android
 !/android/build.gradle.kts
 !/android/settings.gradle.kts

@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:io' as io;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../desktop/desktop_files.dart';
+import '../platform_support.dart';
 import 'mitm_ca.dart';
 
 enum VpnStatus { disconnected, connecting, connected, disconnecting }
@@ -32,6 +35,16 @@ class VpnChannel {
   static const _events = EventChannel('miliconfig/state');
   static Future<bool>? _supportsAppendHttpProxy;
 
+  /// The tunnel and its cores live in the Android app; desktop builds use the rest of the
+  /// client without one (see [isDesktopPlatform]).
+  static bool get isSupported => isAndroidPlatform;
+
+  static void _requireAndroid(String what) {
+    if (!isSupported) {
+      throw UnsupportedError('$what is available in the Android build only.');
+    }
+  }
+
   static Future<bool> get supportsAppendHttpProxy {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       return Future.value(false);
@@ -41,7 +54,10 @@ class VpnChannel {
         .then((supported) => supported ?? false);
   }
 
-  static Stream<VpnStateEvent> get states => _events.receiveBroadcastStream().map((e) {
+  static Stream<VpnStateEvent> get states {
+    // These events come from the Android VPN service; there is none on desktop.
+    if (!isSupported) return const Stream.empty();
+    return _events.receiveBroadcastStream().map((e) {
     final map = Map<String, dynamic>.from(e as Map);
     final at = (map['connectedAt'] as num?)?.toInt() ?? 0;
     return VpnStateEvent(
@@ -50,12 +66,15 @@ class VpnChannel {
       at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null,
       map['detail'] as String?,
     );
-  });
+    });
+  }
 
   /// Asks for VPN permission if needed; true when granted.
   /// Asks for notification permission and, when [vpn], the VPN permission.
-  static Future<bool> prepare({bool vpn = true}) async =>
-      await _methods.invokeMethod<bool>('prepare', {'vpn': vpn}) ?? false;
+  static Future<bool> prepare({bool vpn = true}) async {
+    if (!isSupported) return false;
+    return await _methods.invokeMethod<bool>('prepare', {'vpn': vpn}) ?? false;
+  }
 
   static Future<void> start({
     required Map<String, dynamic> config,
@@ -73,7 +92,9 @@ class VpnChannel {
     Map<String, dynamic>? psiphonConfig,
     bool browserDialer = false,
     bool verifyConnection = false,
-  }) => _methods.invokeMethod('start', {
+  }) {
+    _requireAndroid('Tunneling');
+    return _methods.invokeMethod('start', {
     'config': jsonEncode(config),
     'remark': remark,
     'perAppMode': perAppMode,
@@ -95,7 +116,8 @@ class VpnChannel {
     // Worker's Browser Dialer: Xray's WebSockets are opened by a WebView (see BrowserDialer.kt).
     'browserDialer': browserDialer,
     'verifyConnection': verifyConnection,
-  });
+    });
+  }
 
   /// Tests a DNS server through the Go networking module. Latency is the DNS lookup time;
   /// null latency means the server failed its DNS lookup or HTTP 204 validation.
@@ -132,22 +154,33 @@ class VpnChannel {
   static Future<void> clearCache() => _methods.invokeMethod('clearCache');
 
   /// Saves [content] as [name] and opens the share sheet so the user picks an app.
-  static Future<void> shareFile({required String name, required String content, String title = 'Share'}) =>
-      _methods.invokeMethod('shareFile', {'name': name, 'content': content, 'title': title});
+  static Future<void> shareFile({required String name, required String content, String title = 'Share'}) async {
+    if (!isSupported) {
+      await DesktopFiles.share(name: name, content: content);
+      return;
+    }
+    await _methods.invokeMethod('shareFile', {'name': name, 'content': content, 'title': title});
+  }
 
   /// Saves [content] as [name] in Downloads (Android 7-9: a Save-as screen). Returns where
   /// it was saved, or null if the user cancelled.
-  static Future<String?> saveFile({required String name, required String content}) =>
-      _methods.invokeMethod<String>('saveFile', {'name': name, 'content': content});
+  static Future<String?> saveFile({required String name, required String content}) async {
+    if (!isSupported) return DesktopFiles.save(name: name, content: content);
+    return _methods.invokeMethod<String>('saveFile', {'name': name, 'content': content});
+  }
 
   /// Opens the system file picker and returns the chosen file's name and text, or null if cancelled.
   static Future<({String name, String content})?> pickFile() async {
+    if (!isSupported) return DesktopFiles.pick();
     final file = await _methods.invokeMapMethod<String, String>('pickFile');
     if (file == null) return null;
     return (name: file['name'] ?? '', content: file['content'] ?? '');
   }
 
-  static Future<void> stop() => _methods.invokeMethod('stop');
+  static Future<void> stop() async {
+    if (!isSupported) return;
+    await _methods.invokeMethod('stop');
+  }
 
   /// Starts the setup wizard's Tor with [bridges]; returns its HTTP proxy port (SetupTor.kt).
   static Future<int> startSetupTor(List<String> bridges) async =>
@@ -182,6 +215,21 @@ class VpnChannel {
 
   /// Opens [url] in the browser; false if nothing could handle it.
   static Future<bool> openUrl(String url) async {
+    if (!isSupported) {
+      // Desktop builds open the link with the system handler instead of Android's intent.
+      try {
+        if (io.Platform.isWindows) {
+          await io.Process.run('cmd', ['/c', 'start', '', url]);
+        } else if (io.Platform.isMacOS) {
+          await io.Process.run('open', [url]);
+        } else {
+          await io.Process.run('xdg-open', [url]);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
     try {
       return await _methods.invokeMethod<bool>('openUrl', {'url': url}) ?? false;
     } on PlatformException {

@@ -9,10 +9,12 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../desktop/desktop_updater.dart';
 import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
+import '../platform_support.dart';
 import '../services/chain_proxy.dart';
 import '../services/cloudflare_api.dart';
 import '../services/easy_mode.dart';
@@ -33,6 +35,7 @@ import '../services/updates.dart';
 import '../services/vpn_channel.dart';
 import '../services/warp.dart';
 import '../services/xray_config.dart';
+import '../version.dart';
 
 /// The app's state. Settings live in three stores (see models/settings.dart): the profile,
 /// [device] (this phone only) and secrets (the Cloudflare accounts with their tokens, UUIDs
@@ -530,11 +533,14 @@ class AppState extends ChangeNotifier {
     }
     _applyDeviceSideEffects();
 
-    _stateSub = VpnChannel.states.listen(_onVpnState);
-    _mihomoStateSub = MihomoChannel.states.listen(
-      _onMihomoState,
-      onError: (_) {},
-    );
+    // The state events come from the Android VPN service; a desktop build has none.
+    if (VpnChannel.isSupported) {
+      _stateSub = VpnChannel.states.listen(_onVpnState);
+      _mihomoStateSub = MihomoChannel.states.listen(
+        _onMihomoState,
+        onError: (_) {},
+      );
+    }
     CloudflareClient.tunnelPort = () => isConnected ? LocalProxy.port : null;
     notifyListeners();
     _redeployDue();
@@ -821,6 +827,14 @@ class AppState extends ChangeNotifier {
 
   Future<void> connect() async {
     if (isBusy) return;
+    if (!VpnChannel.isSupported) {
+      error =
+          'Tunneling runs in the Android build. This $platformLabel build edits '
+          'profiles, Cloudflare, DNS and the tools without a tunnel.';
+      status = VpnStatus.disconnected;
+      notifyListeners();
+      return;
+    }
     error = null;
     status = VpnStatus.connecting;
     notifyListeners();
@@ -862,8 +876,10 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnect() =>
-      isMihomo ? MihomoChannel.stop() : VpnChannel.stop();
+  Future<void> disconnect() async {
+    if (!VpnChannel.isSupported) return;
+    await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
+  }
 
   Future<void> reconnect() async {
     if (isMihomo) return connect();
@@ -986,9 +1002,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     final client = proxiedClient(isConnected ? LocalProxy.port : null);
     try {
-      final info = await VpnChannel.appInfo();
-      final update = await UpdateChecker(client)
-          .check(installed: info.version, abis: info.abis);
+      // Desktop builds know their version at compile time and look for their own archive.
+      final android = VpnChannel.isSupported;
+      final info = android
+          ? await VpnChannel.appInfo()
+          : (version: kAppVersion, abis: const <String>[]);
+      final update = await UpdateChecker(client).check(
+        installed: info.version,
+        abis: info.abis,
+        desktopAssetSuffix: android ? null : desktopReleaseSuffix,
+      );
       availableUpdate = update;
       return update;
     } on UpdateException catch (e) {
@@ -1011,6 +1034,43 @@ class AppState extends ChangeNotifier {
   Future<void> installUpdate() async {
     final update = availableUpdate;
     if (update == null || downloadingUpdate) return;
+    if (!VpnChannel.isSupported) {
+      // A desktop build can't hand a package to an installer: save the archive into
+      // Downloads and show it in the file manager.
+      final url = update.desktopUrl;
+      if (url == null || url.isEmpty) {
+        throw StateError('This release has no $platformLabel build.');
+      }
+      downloadingUpdate = true;
+      updateProgress = 0;
+      updateError = null;
+      notifyListeners();
+      final client = proxiedClient(null);
+      try {
+        var lastNotified = -1.0;
+        final file = await DesktopUpdater(client).download(
+          url: url,
+          fileName: update.desktopName ?? url.split('/').last,
+          onProgress: (fraction) {
+            updateProgress = fraction;
+            if (fraction - lastNotified >= 0.01 || fraction >= 1) {
+              lastNotified = fraction;
+              notifyListeners();
+            }
+          },
+        );
+        await revealDownload(file);
+        availableUpdate = null;
+      } on DesktopUpdateException catch (e) {
+        updateError = e.message;
+        throw StateError(e.message);
+      } finally {
+        downloadingUpdate = false;
+        client.close();
+        notifyListeners();
+      }
+      return;
+    }
     if (update.apkUrl == null || update.apkUrl!.isEmpty) {
       throw StateError('This release has no APK for this phone.');
     }
@@ -1321,6 +1381,13 @@ class AppState extends ChangeNotifier {
   /// replaced by the next one, and every step is reported through [easyStage].
   Future<void> easyConnect() async {
     if (easyRunning || isBusy) return;
+    if (!VpnChannel.isSupported) {
+      error =
+          'The smart engine needs the Android tunnel. This $platformLabel build '
+          'edits profiles, Cloudflare, DNS and the tools.';
+      notifyListeners();
+      return;
+    }
     if (isConnected) {
       await disconnect();
       return;

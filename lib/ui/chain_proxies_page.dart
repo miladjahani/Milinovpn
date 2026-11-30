@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/settings.dart';
+import '../platform_support.dart';
 import '../services/chain_proxy.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
@@ -46,11 +47,13 @@ class ChainProxiesPage extends StatelessWidget {
               subtitle: const Text('v2ray links or WireGuard configs'),
               onTap: () => Navigator.of(context).pop('clipboard'),
             ),
-            ListTile(
-              leading: const Icon(Symbols.qr_code_rounded),
-              title: const Text('Scan QR code'),
-              onTap: () => Navigator.of(context).pop('qr'),
-            ),
+            // The camera scanner needs the Android build's native scanner.
+            if (isAndroidPlatform)
+              ListTile(
+                leading: const Icon(Symbols.qr_code_rounded),
+                title: const Text('Scan QR code'),
+                onTap: () => Navigator.of(context).pop('qr'),
+              ),
             ListTile(
               leading: const Icon(Symbols.folder_rounded),
               title: const Text('Import WireGuard config file'),

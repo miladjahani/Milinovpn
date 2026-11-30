@@ -5,7 +5,7 @@
   <a href="https://github.com/miladjahani/Milinovpn/releases"><img src="https://img.shields.io/badge/RELEASES-84cc16?style=for-the-badge&labelColor=0b140b&logo=rocket&logoColor=white" alt="Releases" /></a>
 </p>
 
-# MiliConfig VPN (Android — Flutter + Go)
+# MiliConfig VPN (Android · Windows · Linux — Flutter + Go)
 
 **One vibrant app. Multiple ways to stay connected — powered by MiliConfig & Xray-core.**
 
@@ -23,6 +23,40 @@ MiliConfig VPN brings customizable Cloudflare Workers & Pages deployment, **VLES
   - **Mili Panel Sync:** Pull live `/ips` from any deployed MiliConfig Panel or import user subscriptions directly into Chain Proxies.
 - **Dynamic Material You UI (7 palettes):** Sage Mint, Bettbox Blue, Deep Teal, Soft Lavender, Warm Amber, Soft Coral and Graphite Slate. Connected states, charts, halos and controls all follow the selected palette instead of a fixed green.
 - **Everyday Power Tools:** Per-app proxy, Chain Proxies (VLESS/VMess/Trojan/Shadowsocks/WireGuard/Hysteria), Routing rules, DNS/FakeDNS, LAN sharing, Live Logs, and Config import/export.
+
+## Windows & Linux builds
+
+Every release also carries desktop builds of the same client:
+
+| Platform | Asset |
+| --- | --- |
+| Windows x64 | `miliconfig-<version>-windows-x64.zip` — unzip and run `MiliConfig.exe` |
+| Linux x64 | `miliconfig-<version>-linux-x64.tar.gz` — unpack and run `./miliconfig` |
+
+The tunnel (Xray, Psiphon, Tor, Mihomo, the VPN service and the native scanner) lives in the
+Android app's native layer, so the desktop builds carry everything except it: profiles,
+Cloudflare deployments, DNS, exit locations, chain proxies, Mili Hub, file import/export, the
+tools and self-updates. The connection card says so and the connect button explains it instead
+of failing.
+
+Desktop extras: a navigation rail with `Ctrl+1…3` on wide windows, a `Ctrl+K` command palette,
+a remembered window size and position, native file dialogs, and updates that download their
+platform archive into Downloads.
+
+Build them locally (Linux needs GTK 3 and the X11 headers):
+
+```bash
+sudo apt-get install ninja-build libgtk-3-dev libx11-dev libxi-dev libsecret-1-dev libjsoncpp-dev
+bash scripts/fetch_tor_bridges.sh
+(cd worker && npm install --no-package-lock && npm run minify)
+flutter pub get
+
+flutter build linux --release     # build/linux/x64/release/bundle
+flutter build windows --release   # on Windows: build/windows/x64/runner/Release
+```
+
+The release workflow builds both on GitHub runners (`ubuntu-latest`, `windows-latest`) after
+the Android job creates the release, and attaches the archives to it.
 
 ## Building & Releasing APKs (GitHub Actions)
 

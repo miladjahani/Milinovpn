@@ -42,6 +42,12 @@ jobs:
             fi
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Desktop builds have no Android channel to read the version from, so lib/version.dart
+          # carries it; keep the two in step.
+          if ! grep -q "const String kAppVersion = '$version';" lib/version.dart; then
+            echo "::error::lib/version.dart's kAppVersion doesn't match pubspec.yaml's version $version"
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -174,3 +180,133 @@ jobs:
             dist/*.apk
             dist/SHA256SUMS
             dist/SIGNING_CERT.txt
+
+  # Linux and Windows builds run after the Android job created the release, then add their
+  # archives to it. Each job prepares the assets pubspec.yaml lists that only exist at build
+  # time (Tor bridges from scripts/, the minified worker) and nothing Android-specific.
+  linux:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          echo "VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)" >> "$GITHUB_ENV"
+
+      - name: Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-3-dev libx11-dev libxi-dev \
+            libsecret-1-dev libjsoncpp-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: Assets the desktop build needs
+        run: |
+          bash scripts/fetch_tor_bridges.sh
+          cd worker
+          npm install --no-package-lock --no-audit --no-fund
+          npm run minify
+
+      - run: flutter pub get --enforce-lockfile
+
+      - run: flutter test --no-pub
+
+      - run: flutter build linux --release --no-pub
+
+      - name: Package the Linux build
+        run: |
+          set -euo pipefail
+          name="miliconfig-$VERSION-linux-x64"
+          mkdir -p "dist/$name"
+          cp -r build/linux/x64/release/bundle/. "dist/$name/"
+          cp linux/miliconfig.desktop linux/miliconfig.png "dist/$name/"
+          cat > "dist/$name/README.txt" <<'EOF'
+          MiliConfig for Linux (x64)
+
+          Run ./miliconfig, or copy miliconfig.desktop and miliconfig.png into
+          ~/.local/share/applications and ~/.local/share/icons and start it from
+          your app menu.
+
+          This build carries everything except the tunnel: profiles, Cloudflare
+          deployments, DNS, exit locations, file import/export and updates. The
+          VPN tunnel runs in the Android build.
+          EOF
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux)
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          files: |
+            dist/*linux-x64.tar.gz
+            dist/SHA256SUMS-linux
+
+  windows:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        shell: bash
+        run: |
+          echo "VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' pubspec.yaml)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: Assets the desktop build needs
+        shell: bash
+        run: |
+          bash scripts/fetch_tor_bridges.sh
+          cd worker
+          npm install --no-package-lock --no-audit --no-fund
+          npm run minify
+
+      - run: flutter pub get --enforce-lockfile
+
+      - run: flutter build windows --release --no-pub
+
+      - name: Package the Windows build
+        shell: pwsh
+        run: |
+          $name = "miliconfig-$env:VERSION-windows-x64"
+          New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
+          Copy-Item "build\windows\x64\runner\Release\*" "dist\$name\" -Recurse
+          Set-Content -Path "dist\$name\README.txt" -Value @'
+          MiliConfig for Windows (x64)
+
+          Run MiliConfig.exe. The build is not code-signed yet, so SmartScreen may
+          ask before it starts.
+
+          This build carries everything except the tunnel: profiles, Cloudflare
+          deployments, DNS, exit locations, file import/export and updates. The
+          VPN tunnel runs in the Android build.
+          '
+          Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
+          (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" |
+            Set-Content -Path "dist\SHA256SUMS-windows.txt"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          files: |
+            dist/*windows-x64.zip
+            dist/SHA256SUMS-windows.txt

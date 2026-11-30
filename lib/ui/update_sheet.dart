@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../platform_support.dart';
 import '../services/updates.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
@@ -85,6 +86,11 @@ class UpdateBanner extends StatelessWidget {
                             ? MiliLocale.t(
                                 'در حال دانلود… ${(state.updateProgress * 100).round()}٪',
                                 'Downloading… ${(state.updateProgress * 100).round()}%',
+                              )
+                            : isDesktopPlatform
+                            ? MiliLocale.t(
+                                'دانلود در پوشه Downloads',
+                                'Downloads into your Downloads folder',
                               )
                             : MiliLocale.t(
                                 'بدون خروج از برنامه نصب کنید',
@@ -174,10 +180,15 @@ class UpdateSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  MiliLocale.t(
-                    'فایل APK داخل برنامه دانلود و مستقیماً نصب می‌شود. داده‌ها و تنظیمات شما حفظ می‌شوند.',
-                    'The APK downloads and installs directly inside the app. Your data and settings are kept.',
-                  ),
+                  isDesktopPlatform
+                      ? MiliLocale.t(
+                          'نسخه دسکتاپ در پوشه Downloads دانلود می‌شود و همان پوشه باز می‌شود. داده‌ها و تنظیمات شما حفظ می‌شوند.',
+                          'The desktop build downloads into your Downloads folder and opens it. Your data and settings are kept.',
+                        )
+                      : MiliLocale.t(
+                          'فایل APK داخل برنامه دانلود و مستقیماً نصب می‌شود. داده‌ها و تنظیمات شما حفظ می‌شوند.',
+                          'The APK downloads and installs directly inside the app. Your data and settings are kept.',
+                        ),
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 if (update.notes.isNotEmpty) ...[
@@ -241,6 +252,8 @@ class UpdateSheet extends StatelessWidget {
                         label: Text(
                           downloading
                               ? MiliLocale.t('در حال دانلود', 'Downloading')
+                              : isDesktopPlatform
+                              ? MiliLocale.t('دانلود', 'Download')
                               : MiliLocale.t('نصب', 'Install'),
                         ),
                       ),

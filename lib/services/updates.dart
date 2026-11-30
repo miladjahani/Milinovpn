@@ -15,7 +15,20 @@ class AppUpdate {
   /// The APK for this phone's ABI, or null if the release has none (then [pageUrl]).
   final String? apkUrl;
 
-  const AppUpdate({required this.version, required this.notes, required this.pageUrl, this.apkUrl});
+  /// The desktop archive for this platform (Windows/Linux), or null on Android.
+  final String? desktopUrl;
+
+  /// The desktop archive's file name (e.g. `miliconfig-2.6.0-linux-x64.tar.gz`).
+  final String? desktopName;
+
+  const AppUpdate({
+    required this.version,
+    required this.notes,
+    required this.pageUrl,
+    this.apkUrl,
+    this.desktopUrl,
+    this.desktopName,
+  });
 }
 
 class UpdateException implements Exception {
@@ -37,8 +50,13 @@ class UpdateChecker {
   const UpdateChecker(this.client);
 
   /// The newer release, or null when [installed] is the latest. [abis]: the phone's, preferred
-  /// first.
-  Future<AppUpdate?> check({required String installed, required List<String> abis}) async {
+  /// first. [desktopAssetSuffix]: set on desktop builds, matching the archive published for
+  /// that platform.
+  Future<AppUpdate?> check({
+    required String installed,
+    required List<String> abis,
+    String? desktopAssetSuffix,
+  }) async {
     final http.Response res;
     try {
       res = await client
@@ -71,18 +89,32 @@ class UpdateChecker {
     if (compareVersions(version, installed) <= 0) return null;
     final assets = (json['assets'] as List? ?? const []).whereType<Map>();
     String? apkUrl;
-    for (final abi in abis) {
-      apkUrl = assets
-          .where((a) => '${a['name']}'.endsWith('-$abi.apk'))
-          .map((a) => '${a['browser_download_url']}')
+    String? desktopUrl;
+    String? desktopName;
+    if (desktopAssetSuffix != null) {
+      final match = assets
+          .where((a) => '${a['name']}'.endsWith('-$desktopAssetSuffix'))
           .firstOrNull;
-      if (apkUrl != null) break;
+      if (match != null) {
+        desktopName = '${match['name']}';
+        desktopUrl = '${match['browser_download_url']}';
+      }
+    } else {
+      for (final abi in abis) {
+        apkUrl = assets
+            .where((a) => '${a['name']}'.endsWith('-$abi.apk'))
+            .map((a) => '${a['browser_download_url']}')
+            .firstOrNull;
+        if (apkUrl != null) break;
+      }
     }
     return AppUpdate(
       version: version,
       notes: '${json['body'] ?? ''}'.trim(),
       pageUrl: '${json['html_url'] ?? 'https://github.com/$repository/releases'}',
       apkUrl: apkUrl,
+      desktopUrl: desktopUrl,
+      desktopName: desktopName,
     );
   }
 }

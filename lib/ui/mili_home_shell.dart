@@ -4,8 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../desktop/command_palette.dart';
+import '../desktop/desktop_frame.dart';
 import '../models/cf_account.dart';
 import '../models/settings.dart';
+import '../platform_support.dart';
 import '../services/chain_proxy.dart';
 import '../services/easy_mode.dart';
 import '../services/mili_ip_pool.dart';
@@ -173,10 +176,40 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isLight = theme.brightness == Brightness.light;
+    // Desktop windows get the tab rail beside the pages; narrow ones keep the phone layout.
+    final wide =
+        isDesktopPlatform && MediaQuery.sizeOf(context).width >= 960;
+    final navItems = <({IconData icon, String label})>[
+      (
+        icon: Symbols.space_dashboard_rounded,
+        label: MiliLocale.t('داشبورد', 'Dashboard'),
+      ),
+      (
+        icon: Symbols.radar_rounded,
+        label: MiliLocale.t('اسکنر', 'Scanner'),
+      ),
+      (
+        icon: Symbols.tune_rounded,
+        label: MiliLocale.t('تنظیمات', 'Settings'),
+      ),
+    ];
 
     return ValueListenableBuilder<String>(
       valueListenable: MiliLocale.code,
-      builder: (context, _, __) => Scaffold(
+      builder: (context, _, __) => CallbackShortcuts(
+        bindings: {
+          if (isDesktopPlatform) ...{
+            const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
+                setState(() => _tab = 0),
+            const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
+                setState(() => _tab = 1),
+            const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
+                setState(() => _tab = 2),
+            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+                _openPalette(context),
+          },
+        },
+        child: Scaffold(
         extendBody: true,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
@@ -235,7 +268,12 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             const SizedBox(width: 6),
           ],
         ),
-        body: LayoutBuilder(
+        body: DesktopFrame(
+          wide: wide,
+          selectedIndex: _tab,
+          onSelect: (i) => setState(() => _tab = i),
+          items: navItems,
+          child: LayoutBuilder(
           builder: (context, constraints) {
             final state = AppScope.of(context);
             final width = constraints.maxWidth > 920
@@ -387,25 +425,70 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             );
           },
         ),
-        bottomNavigationBar: BettboxFloatingNavBar(
-          selectedIndex: _tab,
-          onChanged: (i) => setState(() => _tab = i),
-          items: [
-            (
-              icon: Symbols.space_dashboard_rounded,
-              label: MiliLocale.t('داشبورد', 'Dashboard'),
-            ),
-            (
-              icon: Symbols.radar_rounded,
-              label: MiliLocale.t('اسکنر', 'Scanner'),
-            ),
-            (
-              icon: Symbols.tune_rounded,
-              label: MiliLocale.t('تنظیمات', 'Settings'),
-            ),
-          ],
+        ),
+        bottomNavigationBar: wide
+            ? null
+            : BettboxFloatingNavBar(
+                selectedIndex: _tab,
+                onChanged: (i) => setState(() => _tab = i),
+                items: navItems,
+              ),
         ),
       ),
+    );
+  }
+
+  /// Ctrl+K: the desktop command palette over the pages, nodes, exit and updates.
+  void _openPalette(BuildContext context) {
+    final state = AppScope.read(context);
+    void goTab(int i) {
+      if (!mounted) return;
+      setState(() => _tab = i);
+    }
+
+    unawaited(
+      showCommandPalette(context, [
+        PaletteAction(
+          icon: Symbols.space_dashboard_rounded,
+          label: MiliLocale.t('داشبورد', 'Dashboard'),
+          hint: 'Ctrl+1',
+          run: () => goTab(0),
+        ),
+        PaletteAction(
+          icon: Symbols.radar_rounded,
+          label: MiliLocale.t('اسکنر', 'Scanner'),
+          hint: 'Ctrl+2',
+          run: () => goTab(1),
+        ),
+        PaletteAction(
+          icon: Symbols.tune_rounded,
+          label: MiliLocale.t('تنظیمات', 'Settings'),
+          hint: 'Ctrl+3',
+          run: () => goTab(2),
+        ),
+        PaletteAction(
+          icon: Symbols.hub_rounded,
+          label: MiliLocale.t('مدیریت نودها', 'Manage nodes'),
+          run: () => _showNodeManager(context),
+        ),
+        PaletteAction(
+          icon: Symbols.public_rounded,
+          label: MiliLocale.t('تغییر خروجی', 'Change exit location'),
+          run: () => _pickExitRegion(context, state),
+        ),
+        PaletteAction(
+          icon: Symbols.receipt_long_rounded,
+          label: MiliLocale.t('گزارش‌ها', 'Logs'),
+          run: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const LogPage()),
+          ),
+        ),
+        PaletteAction(
+          icon: Symbols.system_update_rounded,
+          label: MiliLocale.t('بررسی بروزرسانی', 'Check for updates'),
+          run: () => unawaited(state.checkForUpdate()),
+        ),
+      ]),
     );
   }
 }

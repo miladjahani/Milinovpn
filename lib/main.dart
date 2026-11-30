@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'desktop/window_setup.dart';
 import 'state/app_state.dart';
 import 'ui/mili_home_shell.dart';
 import 'ui/mili_i18n.dart';
@@ -8,6 +9,8 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Desktop builds get a normal window: remembered size and position, minimum size.
+  await initDesktopWindow();
   await MiliLocale.init();
   final state = AppState();
   await state.init();

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/settings.dart';
+import '../platform_support.dart';
 import '../services/easy_mode.dart';
 import '../services/my_ip.dart';
 import '../services/vpn_channel.dart';
@@ -1425,6 +1426,44 @@ class _ConnectionCard extends StatelessWidget {
             ],
           ),
           SizedBox(height: compact ? 10 : 14),
+          // The desktop builds carry everything except the tunnel; say so where the connect
+          // button is, instead of failing when it is pressed.
+          if (isDesktopPlatform) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: scheme.tertiary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: scheme.tertiary.withValues(alpha: 0.30),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Symbols.computer_rounded,
+                    size: 17,
+                    color: scheme.tertiary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      MiliLocale.t(
+                        'نسخه دسکتاپ: پروفایل، کلادفلر و ابزارها فعال‌اند؛ تونل در نسخه اندروید اجرا می‌شود.',
+                        'Desktop build: profiles, Cloudflare and the tools work here; the tunnel runs in the Android build.',
+                      ),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.35,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
