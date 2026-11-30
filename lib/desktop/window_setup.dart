@@ -15,7 +15,7 @@ const minimumDesktopWindowSize = Size(760, 560);
 
 /// Gives the desktop builds a normal desktop window: remembered size and position, a
 /// minimum size and a proper title. A phone-sized window would make the dashboard unusable.
-Future<void> initDesktopWindow() async {
+Future<void> initDesktopWindow({Future<void> Function()? beforeClose}) async {
   if (!isDesktopPlatform) return;
   await windowManager.ensureInitialized();
   final prefs = await SharedPreferences.getInstance();
@@ -34,6 +34,29 @@ Future<void> initDesktopWindow() async {
     await windowManager.focus();
   });
   windowManager.addListener(_WindowStateSaver(prefs));
+  if (beforeClose != null) {
+    // Closing the window must stop the core and restore the system proxy.
+    await windowManager.setPreventClose(true);
+    windowManager.addListener(_CloseGuard(beforeClose));
+  }
+}
+
+class _CloseGuard with WindowListener {
+  final Future<void> Function() beforeClose;
+  bool _closing = false;
+
+  _CloseGuard(this.beforeClose);
+
+  @override
+  void onWindowClose() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      await beforeClose();
+    } finally {
+      await windowManager.destroy();
+    }
+  }
 }
 
 /// "1180x820" → Size; null when the stored value is missing or unusable.

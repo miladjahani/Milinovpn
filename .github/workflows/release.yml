@@ -230,6 +230,16 @@ jobs:
           mkdir -p "dist/$name"
           cp -r build/linux/x64/release/bundle/. "dist/$name/"
           cp linux/miliconfig.desktop linux/miliconfig.png "dist/$name/"
+          # The tunnel: the same Xray-core the Android app uses, run as a child process.
+          XRAY_VERSION=v26.11.9
+          curl -fsSL --retry 3 -o /tmp/xray.zip \
+            "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
+          unzip -q -o /tmp/xray.zip -d "dist/$name"
+          chmod +x "dist/$name/xray"
+          if [ ! -x "dist/$name/xray" ]; then
+            echo "::error::The bundled Xray core is missing"
+            exit 1
+          fi
           cat > "dist/$name/README.txt" <<'EOF'
           MiliConfig for Linux (x64)
 
@@ -237,9 +247,11 @@ jobs:
           ~/.local/share/applications and ~/.local/share/icons and start it from
           your app menu.
 
-          This build carries everything except the tunnel: profiles, Cloudflare
-          deployments, DNS, exit locations, file import/export and updates. The
-          VPN tunnel runs in the Android build.
+          The tunnel runs here: Connect starts the bundled Xray core (xray and
+          its geo files ship next to the binary) with the settings you picked
+          and points the system proxy at 127.0.0.1:10808. Apps that ignore the
+          system proxy (some terminals, Flatpak apps) can be pointed at that
+          address by hand.
           EOF
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux)
@@ -290,15 +302,26 @@ jobs:
           $name = "miliconfig-$env:VERSION-windows-x64"
           New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
           Copy-Item "build\windows\x64\runner\Release\*" "dist\$name\" -Recurse
+          # The tunnel: the same Xray-core the Android app uses, run as a child process.
+          $xrayVersion = 'v26.11.9'
+          Invoke-WebRequest -UseBasicParsing \
+            -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" \
+            -OutFile "xray.zip"
+          Expand-Archive -Path "xray.zip" -DestinationPath "dist\$name" -Force
+          if (-not (Test-Path "dist\$name\xray.exe")) {
+            Write-Error 'The bundled Xray core is missing'
+            exit 1
+          }
           $readme = @(
             'MiliConfig for Windows (x64)',
             '',
             'Run MiliConfig.exe. The build is not code-signed yet, so SmartScreen may',
             'ask before it starts.',
             '',
-            'This build carries everything except the tunnel: profiles, Cloudflare',
-            'deployments, DNS, exit locations, file import/export and updates. The',
-            'VPN tunnel runs in the Android build.'
+            'The tunnel runs here: Connect starts the bundled Xray core (xray.exe and',
+            'its geo files ship next to MiliConfig.exe) with the settings you picked',
+            'and points the Windows proxy at 127.0.0.1:10808. Apps that ignore the',
+            'system proxy can be pointed at that address by hand.'
           ) -join "`r`n"
           Set-Content -Path "dist\$name\README.txt" -Value $readme
           Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"

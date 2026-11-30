@@ -33,11 +33,13 @@ Every release also carries desktop builds of the same client:
 | Windows x64 | `miliconfig-<version>-windows-x64.zip` — unzip and run `MiliConfig.exe` |
 | Linux x64 | `miliconfig-<version>-linux-x64.tar.gz` — unpack and run `./miliconfig` |
 
-The tunnel (Xray, Psiphon, Tor, Mihomo, the VPN service and the native scanner) lives in the
-Android app's native layer, so the desktop builds carry everything except it: profiles,
-Cloudflare deployments, DNS, exit locations, chain proxies, Mili Hub, file import/export, the
-tools and self-updates. The connection card says so and the connect button explains it instead
-of failing.
+The desktop builds carry their own tunnel: Connect starts the bundled Xray-core (it ships in
+the archive next to the binary, with its geo files) using the same config the Android build
+makes, minus the Android TUN inbound, and points the system proxy at `127.0.0.1:10808`. So
+profiles, Cloudflare deployments, DNS, exit locations, chain proxies, Mili Hub, file
+import/export, the tools and self-updates all work through the chosen node on Windows and
+Linux too. Apps that ignore the system proxy can be pointed at that address by hand. The core
+stops and the system proxy is restored on disconnect and when the window closes.
 
 Desktop extras: a navigation rail with `Ctrl+1…3` on wide windows, a `Ctrl+K` command palette,
 a remembered window size and position, native file dialogs, and updates that download their

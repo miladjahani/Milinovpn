@@ -1449,8 +1449,8 @@ class _ConnectionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       MiliLocale.t(
-                        'نسخه دسکتاپ: پروفایل، کلادفلر و ابزارها فعال‌اند؛ تونل در نسخه اندروید اجرا می‌شود.',
-                        'Desktop build: profiles, Cloudflare and the tools work here; the tunnel runs in the Android build.',
+                        'نسخه دسکتاپ: هسته Xray همراه برنامه اجرا می‌شود و پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود.',
+                        'Desktop build: the bundled Xray core runs here and the system proxy is set to 127.0.0.1:10808.',
                       ),
                       style: TextStyle(
                         fontSize: 10.5,

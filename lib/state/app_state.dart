@@ -9,7 +9,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../desktop/desktop_tunnel.dart';
 import '../desktop/desktop_updater.dart';
+import '../desktop/system_proxy.dart';
 import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
@@ -154,6 +156,9 @@ class AppState extends ChangeNotifier {
   final meshBackground = ValueNotifier<bool>(true);
 
   VpnStatus status = VpnStatus.disconnected;
+
+  /// The desktop tunnel: Xray-core as a child process instead of the Android VPN service.
+  final DesktopTunnel desktopTunnel = DesktopTunnel();
   String? error;
   DateTime? connectedAt;
 
@@ -564,6 +569,9 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    // The desktop tunnel is stopped by [shutdownDesktop] before the window closes; doing the
+    // async work here would run long after the widget tree is gone.
+    desktopTunnel.stop();
     _stateSub?.cancel();
     _mihomoStateSub?.cancel();
     _trafficTimer?.cancel();
@@ -827,14 +835,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> connect() async {
     if (isBusy) return;
-    if (!VpnChannel.isSupported) {
-      error =
-          'Tunneling runs in the Android build. This $platformLabel build edits '
-          'profiles, Cloudflare, DNS and the tools without a tunnel.';
-      status = VpnStatus.disconnected;
-      notifyListeners();
-      return;
-    }
+    // Desktop builds run the tunnel themselves (see [_connectDesktop]).
+    if (!VpnChannel.isSupported) return _connectDesktop();
     error = null;
     status = VpnStatus.connecting;
     notifyListeners();
@@ -877,11 +879,89 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
-    if (!VpnChannel.isSupported) return;
+    if (!VpnChannel.isSupported) return _disconnectDesktop();
     await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
   }
 
+  /// Desktop: starts the bundled Xray core with the same config the Android build makes, then
+  /// points the system's proxy at its mixed inbound (127.0.0.1:10808).
+  Future<void> _connectDesktop() async {
+    if (isBusy) return;
+    error = null;
+    exitDetail = null;
+    status = VpnStatus.connecting;
+    notifyListeners();
+    try {
+      // Psiphon, Tor and Mihomo run as Android-only exit processes; the desktop core handles
+      // the config-based types (Worker/VLESS, WARP, MASQUE, chain proxies).
+      if (isMihomo) {
+        throw StateError(
+          'Mihomo runs in the Android build. Pick a VLESS, WARP or MASQUE connection here.',
+        );
+      }
+      if (mode == ConnectionMode.psiphon || mode == ConnectionMode.tor) {
+        throw StateError(
+          'The Psiphon and Tor exits are Android-only. Choose a VLESS, WARP or MASQUE '
+          'connection on $platformLabel.',
+        );
+      }
+      final build = await buildConfig();
+      await desktopTunnel.start(build.config);
+      final note = await SystemProxy.enable(DesktopTunnel.proxyPort);
+      status = VpnStatus.connected;
+      connectedAt = DateTime.now();
+      exitDetail = note;
+      needsReconnect = false;
+      notifyListeners();
+      unawaited(refreshMyIps());
+      unawaited(refreshUsage());
+    } on DesktopTunnelException catch (e) {
+      await _stopDesktopTunnel();
+      status = VpnStatus.disconnected;
+      error = e.message;
+      notifyListeners();
+    } catch (e) {
+      await _stopDesktopTunnel();
+      status = VpnStatus.disconnected;
+      error = e is StateError ? e.message : '$e';
+      notifyListeners();
+    }
+  }
+
+  Future<void> _disconnectDesktop() async {
+    if (status == VpnStatus.disconnected && !desktopTunnel.isRunning) {
+      await SystemProxy.disable();
+      return;
+    }
+    await _stopDesktopTunnel();
+    status = VpnStatus.disconnected;
+    connectedAt = null;
+    exitDetail = null;
+    upSpeed = downSpeed = totalUp = totalDown = 0;
+    needsReconnect = false;
+    notifyListeners();
+  }
+
+  /// Stops the core and restores the system proxy without touching [status], so a failed
+  /// start can reset it itself.
+  Future<void> _stopDesktopTunnel() async {
+    await desktopTunnel.stop();
+    await SystemProxy.disable();
+  }
+
+  /// Called when the desktop window closes: a tunnel (or a system proxy) must never outlive
+  /// the app.
+  Future<void> shutdownDesktop() async {
+    if (isDesktopPlatform) await _disconnectDesktop();
+  }
+
   Future<void> reconnect() async {
+    if (!VpnChannel.isSupported) {
+      if (status == VpnStatus.disconnected) return _connectDesktop();
+      needsReconnect = false;
+      await desktopTunnel.stop();
+      return _connectDesktop();
+    }
     if (isMihomo) return connect();
     if (status == VpnStatus.disconnected) return connect();
     // Starting again replaces the running session in the service.
@@ -1383,8 +1463,8 @@ class AppState extends ChangeNotifier {
     if (easyRunning || isBusy) return;
     if (!VpnChannel.isSupported) {
       error =
-          'The smart engine needs the Android tunnel. This $platformLabel build '
-          'edits profiles, Cloudflare, DNS and the tools.';
+          'The smart engine scans and measures on Android. On $platformLabel use '
+          'Connect: it runs the local Xray core with the settings you picked.';
       notifyListeners();
       return;
     }

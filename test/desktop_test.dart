@@ -128,7 +128,7 @@ void main() {
     setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.linux);
     tearDown(() => debugDefaultTargetPlatformOverride = null);
 
-    test('starts without the Android channels and refuses to tunnel', () async {
+    test('starts without the Android channels and uses the desktop tunnel', () async {
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
       expect(VpnChannel.isSupported, isFalse);
@@ -137,9 +137,12 @@ void main() {
       await state.init();
       expect(state.status, VpnStatus.disconnected);
 
+      // No node is configured, so connecting fails in the config builder and nothing is left
+      // running rather than reaching for the Android channel.
       await state.connect();
-      expect(state.error, contains('Android build'));
       expect(state.status, VpnStatus.disconnected);
+      expect(state.error, isNotNull);
+      expect(state.desktopTunnel.isRunning, isFalse);
       state.dispose();
     });
   });

@@ -9,11 +9,12 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Desktop builds get a normal window: remembered size and position, minimum size.
-  await initDesktopWindow();
   await MiliLocale.init();
   final state = AppState();
   await state.init();
+  // Desktop builds get a normal window: remembered size and position, minimum size, and a
+  // tunnel that never outlives the window.
+  await initDesktopWindow(beforeClose: state.shutdownDesktop);
   runApp(MiliApp(state: state));
 }
 
