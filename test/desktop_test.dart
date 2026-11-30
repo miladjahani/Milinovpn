@@ -14,6 +14,19 @@ import 'package:mili_vpn/services/vpn_channel.dart';
 import 'package:mili_vpn/state/app_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// AppState without its background network calls: a plain test has no event loop turn left
+/// to collect a late failure, so ‎init()'s unawaited refreshes must not run here.
+class _OfflineState extends AppState {
+  @override
+  Future<void> refreshUsage() async {}
+
+  @override
+  Future<void> refreshLanIp() async {}
+
+  @override
+  Future<void> refreshMyIps() async {}
+}
+
 void main() {
   group('window state', () {
     test('reads back a size it wrote', () {
@@ -133,7 +146,7 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({});
       expect(VpnChannel.isSupported, isFalse);
 
-      final state = AppState();
+      final state = _OfflineState();
       await state.init();
       expect(state.status, VpnStatus.disconnected);
 
