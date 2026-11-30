@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/settings.dart';
+import '../services/easy_mode.dart';
 import '../services/my_ip.dart';
 import '../services/vpn_channel.dart';
 import '../services/xray_config.dart';
@@ -1460,6 +1461,8 @@ class _ConnectionCard extends StatelessWidget {
                     Text(
                       connected
                           ? elapsed
+                          : state.easyRunning
+                          ? '${MiliLocale.t(state.easyStage.fa, state.easyStage.en)}${state.easyDetail.isEmpty ? '' : ' · ${state.easyDetail}'}'
                           : (state.error ??
                                 MiliLocale.t(
                                   'برای اتصال، دکمه پخش را لمس کنید',
@@ -1642,6 +1645,32 @@ class _ConnectionCard extends StatelessWidget {
                   onTap: state.isConnected ? state.testPing : null,
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            // Easy mode is a button, not a setting: pressing it runs the smart engine,
+            // which measures the routes, connects to the best one and verifies the exit.
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                onPressed: busy || state.easyRunning || connected
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        state.easyConnect();
+                      },
+                icon: Icon(
+                  state.easyRunning
+                      ? Symbols.hourglass_top_rounded
+                      : Symbols.auto_awesome_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  MiliLocale.t(
+                    'اتصال هوشمند · حالت آسان',
+                    'Smart connect · Easy mode',
+                  ),
+                ),
+              ),
             ),
           ],
         ],
