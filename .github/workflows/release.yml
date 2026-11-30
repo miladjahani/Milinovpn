@@ -290,19 +290,20 @@ jobs:
           $name = "miliconfig-$env:VERSION-windows-x64"
           New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
           Copy-Item "build\windows\x64\runner\Release\*" "dist\$name\" -Recurse
-          Set-Content -Path "dist\$name\README.txt" -Value @'
-          MiliConfig for Windows (x64)
-
-          Run MiliConfig.exe. The build is not code-signed yet, so SmartScreen may
-          ask before it starts.
-
-          This build carries everything except the tunnel: profiles, Cloudflare
-          deployments, DNS, exit locations, file import/export and updates. The
-          VPN tunnel runs in the Android build.
-          '
+          $readme = @(
+            'MiliConfig for Windows (x64)',
+            '',
+            'Run MiliConfig.exe. The build is not code-signed yet, so SmartScreen may',
+            'ask before it starts.',
+            '',
+            'This build carries everything except the tunnel: profiles, Cloudflare',
+            'deployments, DNS, exit locations, file import/export and updates. The',
+            'VPN tunnel runs in the Android build.'
+          ) -join "`r`n"
+          Set-Content -Path "dist\$name\README.txt" -Value $readme
           Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
-          (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" |
-            Set-Content -Path "dist\SHA256SUMS-windows.txt"
+          $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content -Path "dist\SHA256SUMS-windows.txt"
 
       - uses: softprops/action-gh-release@v2
         with:
