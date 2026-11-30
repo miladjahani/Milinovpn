@@ -110,14 +110,18 @@ jobs:
       - name: Tests
         run: |
           set -o pipefail
-          flutter test --no-pub --timeout 120s 2>&1 | tee test-output.log
+          # One file at a time: several suites bind local ports, and a shared 2-core runner is
+          # not the place to discover a collision.
+          flutter test --no-pub --concurrency=1 --timeout 120s 2>&1 | tee test-output.log
 
       - name: Report failing tests
         if: failure()
         run: |
           if [ -f test-output.log ]; then
-            grep -E "\[E\]|Some tests failed|Failed to load" test-output.log | head -20 |
-              while IFS= read -r line; do echo "::error title=flutter test::$line"; done
+            # "Failing tests:" is followed by one "<file>: <test name>" line per failure.
+            awk '/Failing tests:/{flag=1;next} flag&&NF' test-output.log | head -10 |
+              while IFS= read -r line; do echo "::error title=flutter test::${line//%/}"; done
+            echo "::error title=flutter test tail::$(tail -12 test-output.log | tr '\n' ' ' | cut -c1-800)"
           fi
 
       - name: Build & Sign release APKs
