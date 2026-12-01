@@ -44,10 +44,12 @@ the system proxy at `127.0.0.1:10808` and says so, so Connect never fails just b
 interface could not be created. The core stops, and the routes, resolver and proxy are put
 back, on disconnect and when the window closes.
 
-Windows asks for administrator rights at launch when the account has them: a whole-system
-tunnel needs them, and asking up front beats failing on Connect. A standard account still
-starts and gets the proxy fallback with a message. The build is not code-signed yet, so
-SmartScreen may warn before it starts.
+Windows: a whole-system tunnel needs administrator rights, so at launch the app restarts
+itself with them (one UAC prompt) when the account belongs to Administrators. That cannot be
+declared in the executable's manifest — the linker writes its own and merging a second one
+fails the build — so the app asks Windows itself. A standard account is not prompted at every
+start: it runs as it is and gets the proxy fallback with a message. The build is not
+code-signed yet, so SmartScreen may warn before it starts.
 
 Desktop extras: a navigation rail with `Ctrl+1…3` on wide windows, a `Ctrl+K` command palette,
 a remembered window size and position, native file dialogs, and updates that download their

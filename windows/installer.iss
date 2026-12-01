@@ -25,7 +25,8 @@ AppUpdatesURL={#AppUrl}/releases
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-; A whole-system tunnel needs administrator rights: the app asks for them at launch.
+; A whole-system tunnel needs administrator rights: the installer needs them to write to
+; Program Files, and the app asks Windows for them itself at launch.
 PrivilegesRequired=admin
 LicenseFile=..\LICENSE
 OutputDir=..\dist

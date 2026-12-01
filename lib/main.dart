@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'desktop/elevation.dart';
 import 'desktop/window_setup.dart';
 import 'state/app_state.dart';
 import 'ui/mili_home_shell.dart';
@@ -7,8 +8,11 @@ import 'ui/mili_i18n.dart';
 import 'ui/setup_wizard.dart';
 import 'ui/theme.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Windows: a whole-system tunnel needs administrator rights, and the manifest cannot ask for
+  // them without breaking the link, so an elevated copy takes over here (see elevation.dart).
+  if (!await continueAfterElevation(arguments)) return;
   await MiliLocale.init();
   final state = AppState();
   await state.init();
