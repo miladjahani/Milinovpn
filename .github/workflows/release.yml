@@ -193,10 +193,42 @@ jobs:
           tag_name: v${{ env.VERSION }}
           name: MiliConfig ${{ env.VERSION }}
           body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
           files: |
             dist/*.apk
             dist/SHA256SUMS
             dist/SIGNING_CERT.txt
+
+      # A successful upload step is not proof the release is public: check it the way a user
+      # would. The warning is readable on the run page, so a silent miss names itself.
+      - name: Verify the release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$VERSION"
+          code=$(curl -s -o /tmp/release.json -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+          echo "::warning title=release $tag::HTTP $code $(head -c 250 /tmp/release.json | tr '\n' ' ')"
+          python3 - "$code" <<'PY'
+          import json, sys
+          code = sys.argv[1]
+          try:
+              data = json.load(open('/tmp/release.json'))
+          except Exception:
+              data = {}
+          if code != '200' or 'assets' not in data:
+              print('::error title=release missing::the release was not created')
+              raise SystemExit(1)
+          print('::notice::assets: ' + ', '.join(a['name'] for a in data['assets']))
+          if data.get('draft'):
+              print('::error title=release draft::the release is still a draft')
+              raise SystemExit(1)
+          PY
 
   # Linux and Windows builds run after the Android job created the release, then add their
   # archives to it. Each job prepares the assets pubspec.yaml lists that only exist at build
@@ -276,6 +308,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
+          draft: false
+          make_latest: true
           files: |
             dist/*linux-x64.tar.gz
             dist/SHA256SUMS-linux
@@ -321,9 +355,7 @@ jobs:
           Copy-Item "build\windows\x64\runner\Release\*" "dist\$name\" -Recurse
           # The tunnel: the same Xray-core the Android app uses, run as a child process.
           $xrayVersion = 'v26.11.9'
-          Invoke-WebRequest -UseBasicParsing \
-            -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" \
-            -OutFile "xray.zip"
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" -OutFile "xray.zip"
           Expand-Archive -Path "xray.zip" -DestinationPath "dist\$name" -Force
           if (-not (Test-Path "dist\$name\xray.exe")) {
             Write-Error 'The bundled Xray core is missing'
@@ -348,6 +380,8 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
+          draft: false
+          make_latest: true
           files: |
             dist/*windows-x64.zip
             dist/SHA256SUMS-windows.txt
