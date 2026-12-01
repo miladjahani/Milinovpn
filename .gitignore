@@ -70,3 +70,6 @@
 # Worker
 !/worker/worker.js
 !/worker/package.json
+
+# Release artifacts (installer, archives, bundles), built by CI or locally.
+/dist/

@@ -297,10 +297,14 @@ jobs:
           your app menu.
 
           The tunnel runs here: Connect starts the bundled Xray core (xray and
-          its geo files ship next to the binary) with the settings you picked
-          and points the system proxy at 127.0.0.1:10808. Apps that ignore the
-          system proxy (some terminals, Flatpak apps) can be pointed at that
-          address by hand.
+          its geo files ship next to the binary) with the settings you picked.
+
+          For the whole system, start it with root, e.g. sudo ./miliconfig: the
+          core then creates a TUN interface, moves the default routes into it and
+          points the system resolver at it, so every program is tunneled. Without
+          root it falls back to the system proxy at 127.0.0.1:10808 (some
+          terminals and Flatpak apps ignore that; point them at the address by
+          hand).
           EOF
           tar -czf "dist/$name.tar.gz" -C dist "$name"
           (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux)
@@ -347,35 +351,56 @@ jobs:
 
       - run: flutter build windows --release --no-pub
 
-      - name: Package the Windows build
+      # The installer ships the app bundle and its tunnel: the same Xray-core the Android
+      # app uses, run as a child process. Its Windows archive carries xray.exe together
+      # with wintun.dll (the TUN adapter) and the geo files, which is exactly what the
+      # whole-system tunnel creates the interface from.
+      - name: Bundle the tunnel core
         shell: pwsh
         run: |
-          $name = "miliconfig-$env:VERSION-windows-x64"
-          New-Item -ItemType Directory -Force -Path "dist\$name" | Out-Null
-          Copy-Item "build\windows\x64\runner\Release\*" "dist\$name\" -Recurse
-          # The tunnel: the same Xray-core the Android app uses, run as a child process.
+          New-Item -ItemType Directory -Force -Path "dist\bundle" | Out-Null
+          Copy-Item "build\windows\x64\runner\Release\*" "dist\bundle\" -Recurse
           $xrayVersion = 'v26.11.9'
           Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" -OutFile "xray.zip"
-          Expand-Archive -Path "xray.zip" -DestinationPath "dist\$name" -Force
-          if (-not (Test-Path "dist\$name\xray.exe")) {
-            Write-Error 'The bundled Xray core is missing'
+          Expand-Archive -Path "xray.zip" -DestinationPath "dist\bundle" -Force
+          foreach ($file in 'MiliConfig.exe', 'xray.exe', 'wintun.dll', 'geoip.dat', 'geosite.dat') {
+            if (-not (Test-Path "dist\bundle\$file")) {
+              Write-Error "The bundle is missing $file"
+              exit 1
+            }
+          }
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $iscc) {
+            Write-Error 'Inno Setup (ISCC.exe) was not found'
             exit 1
           }
-          $readme = @(
-            'MiliConfig for Windows (x64)',
-            '',
-            'Run MiliConfig.exe. The build is not code-signed yet, so SmartScreen may',
-            'ask before it starts.',
-            '',
-            'The tunnel runs here: Connect starts the bundled Xray core (xray.exe and',
-            'its geo files ship next to MiliConfig.exe) with the settings you picked',
-            'and points the Windows proxy at 127.0.0.1:10808. Apps that ignore the',
-            'system proxy can be pointed at that address by hand.'
-          ) -join "`r`n"
-          Set-Content -Path "dist\$name\README.txt" -Value $readme
-          Compress-Archive -Path "dist\$name" -DestinationPath "dist\$name.zip"
-          $hash = (Get-FileHash "dist\$name.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Set-Content -Path "dist\SHA256SUMS-windows.txt"
+          & $iscc "/DAppVersion=$env:VERSION" "windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Inno Setup failed ($LASTEXITCODE)"
+            exit 1
+          }
+          $exe = "dist\miliconfig-$env:VERSION-windows-x64-setup.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error 'The installer was not created'
+            exit 1
+          }
+          $mb = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          Write-Host "Installer: $exe ($mb MB)"
+          # A stub without the app or the core is a packaging mistake, not a release.
+          if ((Get-Item $exe).Length -lt 20MB) {
+            Write-Error "The installer is only $mb MB: the app or its core is missing"
+            exit 1
+          }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path -Leaf $exe)" | Set-Content -Path "dist\SHA256SUMS-windows.txt"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -383,5 +408,5 @@ jobs:
           draft: false
           make_latest: true
           files: |
-            dist/*windows-x64.zip
+            dist/*windows-x64-setup.exe
             dist/SHA256SUMS-windows.txt

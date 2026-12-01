@@ -1449,8 +1449,8 @@ class _ConnectionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       MiliLocale.t(
-                        'نسخه دسکتاپ: هسته Xray همراه برنامه اجرا می‌شود و پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود.',
-                        'Desktop build: the bundled Xray core runs here and the system proxy is set to 127.0.0.1:10808.',
+                        'نسخه دسکتاپ: هسته Xray همراه برنامه اجرا می‌شود و در حالت VPN یک کارت شبکهٔ مجازی می‌سازد؛ ترافیک کل سیستم از تونل عبور می‌کند. اگر دسترسی ادمین نباشد، پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود.',
+                        'Desktop build: the bundled Xray core runs here and, in VPN mode, creates a virtual adapter so the whole system goes through the tunnel. Without administrator rights it falls back to the system proxy on 127.0.0.1:10808.',
                       ),
                       style: TextStyle(
                         fontSize: 10.5,

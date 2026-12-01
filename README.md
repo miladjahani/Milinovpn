@@ -30,20 +30,28 @@ Every release also carries desktop builds of the same client:
 
 | Platform | Asset |
 | --- | --- |
-| Windows x64 | `miliconfig-<version>-windows-x64.zip` — unzip and run `MiliConfig.exe` |
+| Windows x64 | `miliconfig-<version>-windows-x64-setup.exe` — the installer (Start Menu entry and uninstaller included) |
 | Linux x64 | `miliconfig-<version>-linux-x64.tar.gz` — unpack and run `./miliconfig` |
 
-The desktop builds carry their own tunnel: Connect starts the bundled Xray-core (it ships in
-the archive next to the binary, with its geo files) using the same config the Android build
-makes, minus the Android TUN inbound, and points the system proxy at `127.0.0.1:10808`. So
-profiles, Cloudflare deployments, DNS, exit locations, chain proxies, Mili Hub, file
-import/export, the tools and self-updates all work through the chosen node on Windows and
-Linux too. Apps that ignore the system proxy can be pointed at that address by hand. The core
-stops and the system proxy is restored on disconnect and when the window closes.
+The desktop builds carry their own tunnel: Connect starts the bundled Xray-core (the installer
+puts `xray.exe`, `wintun.dll` and the geo files next to the app) with the same config the
+Android build makes. In VPN mode — the default — the core creates its own TUN interface,
+moves the default routes into it, keeps its own server connection out of it and, on Windows,
+blocks DNS and IP-version leaks with WFP filters. **The whole system is tunneled**: games,
+terminals, update services and apps that ignore proxies go through the node too. On Linux the
+same needs root (`sudo ./miliconfig`); without administrator/root rights the core falls back to
+the system proxy at `127.0.0.1:10808` and says so, so Connect never fails just because the
+interface could not be created. The core stops, and the routes, resolver and proxy are put
+back, on disconnect and when the window closes.
+
+Windows asks for administrator rights at launch when the account has them: a whole-system
+tunnel needs them, and asking up front beats failing on Connect. A standard account still
+starts and gets the proxy fallback with a message. The build is not code-signed yet, so
+SmartScreen may warn before it starts.
 
 Desktop extras: a navigation rail with `Ctrl+1…3` on wide windows, a `Ctrl+K` command palette,
 a remembered window size and position, native file dialogs, and updates that download their
-platform archive into Downloads.
+platform file (the Windows installer, the Linux archive) into Downloads.
 
 Build them locally (Linux needs GTK 3 and the X11 headers):
 
@@ -58,7 +66,9 @@ flutter build windows --release   # on Windows: build/windows/x64/runner/Release
 ```
 
 The release workflow builds both on GitHub runners (`ubuntu-latest`, `windows-latest`) after
-the Android job creates the release, and attaches the archives to it.
+the Android job creates the release, and attaches the installer and the archive to it. The
+Windows installer is built from `windows/installer.iss` with Inno Setup, which the runner
+already has.
 
 ## Building & Releasing APKs (GitHub Actions)
 

@@ -177,8 +177,8 @@ void main() {
               'browser_download_url': 'https://example.com/linux.tar.gz',
             },
             {
-              'name': 'miliconfig-9.9.9-windows-x64.zip',
-              'browser_download_url': 'https://example.com/windows.zip',
+              'name': 'miliconfig-9.9.9-windows-x64-setup.exe',
+              'browser_download_url': 'https://example.com/windows-setup.exe',
             },
           ],
         }),
@@ -190,10 +190,10 @@ void main() {
       final update = await UpdateChecker(releaseClient()).check(
         installed: '1.0.0',
         abis: const [],
-        desktopAssetSuffix: 'windows-x64.zip',
+        desktopAssetSuffix: 'windows-x64-setup.exe',
       );
-      expect(update?.desktopName, 'miliconfig-9.9.9-windows-x64.zip');
-      expect(update?.desktopUrl, 'https://example.com/windows.zip');
+      expect(update?.desktopName, 'miliconfig-9.9.9-windows-x64-setup.exe');
+      expect(update?.desktopUrl, 'https://example.com/windows-setup.exe');
       expect(update?.apkUrl, isNull);
     });
 

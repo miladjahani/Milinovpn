@@ -25,29 +25,11 @@ class SystemProxy {
         if (!prefs.containsKey(_kWindowsEnabled)) return;
         final wasEnabled = prefs.getBool(_kWindowsEnabled) ?? false;
         final server = prefs.getString(_kWindowsProxy) ?? '';
-        await _reg([
-          'add',
-          _winKey,
-          '/v',
-          'ProxyEnable',
-          '/t',
-          'REG_DWORD',
-          '/d',
-          wasEnabled ? '1' : '0',
-          '/f',
-        ]);
+        await _regSet('ProxyEnable', 'REG_DWORD', wasEnabled ? '1' : '0');
         if (server.isNotEmpty) {
-          await _reg([
-            'add',
-            _winKey,
-            '/v',
-            'ProxyServer',
-            '/t',
-            'REG_SZ',
-            '/d',
-            server,
-            '/f',
-          ]);
+          await _regSet('ProxyServer', 'REG_SZ', server);
+        } else {
+          await _regDelete('ProxyServer');
         }
         await prefs.remove(_kWindowsEnabled);
         await prefs.remove(_kWindowsProxy);
@@ -68,41 +50,55 @@ class SystemProxy {
   static Future<String> _enableWindows(int port) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final current = await _reg(['query', _winKey, '/v', 'ProxyEnable']);
-      final server = await _reg(['query', _winKey, '/v', 'ProxyServer']);
-      // Remember the user's own settings once, so disconnecting restores them.
+      // Remember the user's own settings once, so disconnecting restores them. A fresh
+      // profile has neither value, and `reg query /v` fails on a missing one — which used to
+      // abort the whole switch and leave the tunnel running behind an unchanged proxy — so
+      // read the key as a whole instead.
       if (!prefs.containsKey(_kWindowsEnabled)) {
-        await prefs.setBool(
-          _kWindowsEnabled,
-          current.contains(RegExp(r'0x1\b')),
-        );
-        await prefs.setString(_kWindowsProxy, _regValue(server));
+        final current = await _winSettings();
+        await prefs.setBool(_kWindowsEnabled, current.enable);
+        await prefs.setString(_kWindowsProxy, current.server);
       }
-      await _reg([
-        'add',
-        _winKey,
-        '/v',
+      await _regSet(
         'ProxyServer',
-        '/t',
         'REG_SZ',
-        '/d',
         'http=127.0.0.1:$port;https=127.0.0.1:$port;socks=127.0.0.1:$port',
-        '/f',
-      ]);
-      await _reg([
-        'add',
-        _winKey,
-        '/v',
-        'ProxyEnable',
-        '/t',
-        'REG_DWORD',
-        '/d',
-        '1',
-        '/f',
-      ]);
+      );
+      await _regSet('ProxyEnable', 'REG_DWORD', '1');
       return 'System proxy on 127.0.0.1:$port';
     } catch (e) {
       return 'Tunnel is on 127.0.0.1:$port. Windows proxy was not changed: $e';
+    }
+  }
+
+  /// The current WinINET proxy values; values that are not set read as off and empty.
+  static Future<({bool enable, String server})> _winSettings() async {
+    final out = await _reg(['query', _winKey]);
+    var enable = false;
+    var server = '';
+    for (final line in out.split('\n')) {
+      final parts = line.trim().split(RegExp(r'\s{2,}'));
+      if (parts.length < 3) continue;
+      final value = parts.last.trim();
+      switch (parts.first.trim()) {
+        case 'ProxyEnable':
+          enable = value.endsWith('1');
+        case 'ProxyServer':
+          server = value;
+      }
+    }
+    return (enable: enable, server: server);
+  }
+
+  static Future<void> _regSet(String name, String type, String value) =>
+      _reg(['add', _winKey, '/v', name, '/t', type, '/d', value, '/f']);
+
+  /// Removing a value that is not there is not an error worth reporting.
+  static Future<void> _regDelete(String name) async {
+    try {
+      await _reg(['delete', _winKey, '/v', name, '/f']);
+    } catch (_) {
+      // Already absent.
     }
   }
 
@@ -155,17 +151,6 @@ class SystemProxy {
       throw StateError('${result.stderr}'.trim());
     }
     return '${result.stdout}';
-  }
-
-  /// The value column of `reg query`, e.g. "ProxyServer    REG_SZ    10.0.0.1:8080".
-  static String _regValue(String query) {
-    for (final line in query.split('\n')) {
-      final trimmed = line.trim();
-      if (!trimmed.startsWith('REG_')) continue;
-      final parts = trimmed.split(RegExp(r'\s{2,}'));
-      if (parts.length >= 2) return parts.last.trim();
-    }
-    return '';
   }
 
   static String _unquote(String value) {

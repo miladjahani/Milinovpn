@@ -25,7 +25,7 @@ String? get desktopReleaseSuffix {
   if (!isDesktopPlatform) return null;
   return switch (defaultTargetPlatform) {
     TargetPlatform.linux => 'linux-$desktopArch.tar.gz',
-    TargetPlatform.windows => 'windows-x64.zip',
+    TargetPlatform.windows => 'windows-x64-setup.exe',
     _ => null,
   };
 }

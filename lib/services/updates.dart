@@ -50,7 +50,7 @@ class UpdateChecker {
   const UpdateChecker(this.client);
 
   /// The newer release, or null when [installed] is the latest. [abis]: the phone's, preferred
-  /// first. [desktopAssetSuffix]: set on desktop builds, matching the archive published for
+  /// first. [desktopAssetSuffix]: set on desktop builds, matching the file published for
   /// that platform.
   Future<AppUpdate?> check({
     required String installed,

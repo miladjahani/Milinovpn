@@ -13,8 +13,8 @@ class DesktopUpdateException implements Exception {
 }
 
 /// Self-updates for the desktop builds: Android hands an APK to the package installer, but a
-/// desktop build can only fetch the new archive, so it saves it into Downloads and shows it
-/// in the file manager.
+/// desktop build can only fetch the new file (the Windows installer or the Linux archive), so
+/// it saves it into Downloads and shows it in the file manager.
 class DesktopUpdater {
   final http.Client client;
   const DesktopUpdater(this.client);

@@ -883,8 +883,10 @@ class AppState extends ChangeNotifier {
     await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
   }
 
-  /// Desktop: starts the bundled Xray core with the same config the Android build makes, then
-  /// points the system's proxy at its mixed inbound (127.0.0.1:10808).
+  /// Desktop: starts the bundled Xray core with the same config the Android build makes. In VPN
+  /// mode the core creates its own TUN interface and takes over the system's routing table, so
+  /// every program is tunneled; where that is not permitted the core falls back to its mixed
+  /// inbound and the system proxy (127.0.0.1:10808) is pointed at it.
   Future<void> _connectDesktop() async {
     if (isBusy) return;
     error = null;
@@ -906,8 +908,23 @@ class AppState extends ChangeNotifier {
         );
       }
       final build = await buildConfig();
-      await desktopTunnel.start(build.config);
-      final note = await SystemProxy.enable(DesktopTunnel.proxyPort);
+      // VPN mode (the default) tunnels the whole machine; proxy mode keeps the system proxy.
+      final capture = await desktopTunnel.start(
+        build.config,
+        wholeSystem: !proxyMode,
+      );
+      final String note;
+      if (capture == TunnelMode.wholeSystem) {
+        // A proxy left over from an earlier session would double up on the tunnel.
+        await SystemProxy.disable();
+        note =
+            desktopTunnel.note ??
+            'Whole-system tunnel: every program goes through the VPN.';
+      } else {
+        note =
+            desktopTunnel.note ??
+            await SystemProxy.enable(DesktopTunnel.proxyPort);
+      }
       status = VpnStatus.connected;
       connectedAt = DateTime.now();
       exitDetail = note;
