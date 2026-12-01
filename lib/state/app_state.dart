@@ -547,6 +547,9 @@ class AppState extends ChangeNotifier {
       );
     }
     CloudflareClient.tunnelPort = () => isConnected ? LocalProxy.port : null;
+    // A desktop core that stops on its own (a crash, a lost adapter) must not leave the
+    // app showing protection that is gone.
+    desktopTunnel.onUnexpectedExit = _onDesktopCoreExit;
     notifyListeners();
     _redeployDue();
     unawaited(refreshUsage());
@@ -943,6 +946,20 @@ class AppState extends ChangeNotifier {
       error = e is StateError ? e.message : '$e';
       notifyListeners();
     }
+  }
+
+  /// The desktop core stopped by itself: put the machine back on its own settings and
+  /// offer a reconnect, instead of leaving the dashboard saying "Connected".
+  void _onDesktopCoreExit(String reason) {
+    if (!isDesktopPlatform) return;
+    if (status == VpnStatus.disconnected) return;
+    status = VpnStatus.disconnected;
+    connectedAt = null;
+    upSpeed = downSpeed = totalUp = totalDown = 0;
+    needsReconnect = true;
+    error = 'The tunnel core stopped unexpectedly: $reason';
+    unawaited(SystemProxy.disable());
+    notifyListeners();
   }
 
   Future<void> _disconnectDesktop() async {

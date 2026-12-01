@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'windows_tunnel.dart';
+
 /// How the desktop build captures traffic.
 enum TunnelMode {
   /// Nothing runs.
@@ -39,6 +41,10 @@ class DesktopTunnel {
   TunnelMode _mode = TunnelMode.off;
   String? _note;
 
+  /// Called when the core stops by itself (a crash, a lost adapter) rather than by
+  /// [stop] — the app uses it to stop showing protection that is no longer there.
+  void Function(String reason)? onUnexpectedExit;
+
   bool get isRunning => _process != null;
 
   /// The capture the running core uses; [TunnelMode.off] while nothing runs.
@@ -72,31 +78,71 @@ class DesktopTunnel {
     }
     await _killStaleCore();
 
+    final sniffing = sniffingFrom(config);
     final attempts = <_Attempt>[
       if (wholeSystem && !Platform.isMacOS)
-        for (final tun in DesktopTun.attempts(
-          sniffing: sniffingFrom(config),
-        ))
-          _Attempt(tun, tunnelConfig(config, tun: tun)),
+        // Windows has its own engine and checks (WindowsTunnel); Linux keeps the
+        // resolver-takeover ladder.
+        if (Platform.isWindows)
+          _Attempt(
+            label: WindowsTunnel.label,
+            tun: true,
+            config: tunnelConfig(
+              config,
+              tunInbound: WindowsTunnel.inbound(sniffing: sniffing),
+            ),
+          )
+        else
+          for (final tun in DesktopTun.attempts(sniffing: sniffing))
+            _Attempt(
+              label: tun.label,
+              tun: true,
+              config: tunnelConfig(config, tun: tun),
+            ),
       // Always the last attempt: the proxy carries what the TUN could not.
-      _Attempt(null, tunnelConfig(config)),
+      _Attempt(
+        label: 'system proxy',
+        tun: false,
+        config: tunnelConfig(config),
+      ),
     ];
 
     final failures = <String>[];
     for (final attempt in attempts) {
       try {
+        if (attempt.tun &&
+            Platform.isWindows &&
+            WindowsTunnel.wintunBeside(core) == null) {
+          throw const DesktopTunnelException(
+            'wintun.dll is missing next to the Xray core: reinstall MiliConfig '
+            '(the installer puts the driver beside MiliConfig.exe).',
+          );
+        }
         await _launch(core, attempt.config);
+        // Opening the proxy port only says the core loaded a config. On Windows the
+        // whole system is tunneled only while the adapter is up and the default route
+        // is inside it; if either is missing, every program is still on the open
+        // internet, so this attempt falls back to the system proxy instead of
+        // claiming a tunnel that is not there.
+        if (attempt.tun && Platform.isWindows) {
+          final state = await WindowsProbe.verify();
+          if (!state.passed) {
+            throw DesktopTunnelException(
+              state.reason ?? 'Windows did not route traffic into the tunnel.',
+            );
+          }
+        }
       } on DesktopTunnelException catch (e) {
-        failures.add('${attempt.tun?.label ?? 'system proxy'}: ${_reason(e.message)}');
+        failures.add('${attempt.label}: ${_reason(e.message)}');
         await stop();
         continue;
       }
-      _mode = attempt.tun == null ? TunnelMode.systemProxy : TunnelMode.wholeSystem;
+      _mode = attempt.tun ? TunnelMode.wholeSystem : TunnelMode.systemProxy;
       _note = switch (attempt.tun) {
-        null when failures.isEmpty => null,
-        null => 'Whole-system tunnel unavailable (${failures.last}). '
+        false when failures.isEmpty => null,
+        false => 'Whole-system tunnel unavailable (${failures.last}). '
             'Using the system proxy instead.',
-        _ => 'Whole-system tunnel: every program goes through the VPN.',
+        true => 'Whole-system tunnel: every program goes through the VPN.',
       };
       return _mode;
     }
@@ -129,13 +175,15 @@ class DesktopTunnel {
   static Map<String, dynamic> tunnelConfig(
     Map<String, dynamic> config, {
     DesktopTun? tun,
+    Map<String, dynamic>? tunInbound,
   }) {
     final out = jsonDecode(jsonEncode(config)) as Map<String, dynamic>;
     final inbounds = <Map<String, dynamic>>[
       for (final inbound in (out['inbounds'] as List? ?? const <dynamic>[]))
         if (inbound is Map<String, dynamic>) inbound,
     ].where((inbound) => inbound['protocol'] != 'tun').toList();
-    if (tun != null) inbounds.insert(0, tun.inbound);
+    final replacement = tunInbound ?? tun?.inbound;
+    if (replacement != null) inbounds.insert(0, replacement);
     out['inbounds'] = inbounds;
     return out;
   }
@@ -180,8 +228,14 @@ class DesktopTunnel {
     unawaited(
       process.exitCode.then((code) {
         if (identical(_process, process)) {
+          // The core died on its own: the tunnel, its routes and the system proxy
+          // are gone with it, so the app must stop calling itself protected.
           _process = null;
           startedAt = null;
+          _mode = TunnelMode.off;
+          _add('Core exited ($code).');
+          onUnexpectedExit?.call(_reason(_tail()));
+          return;
         }
         _add('Core exited ($code).');
       }),
@@ -261,7 +315,9 @@ class DesktopTunnel {
       if (!file.existsSync()) return;
       final pid = int.tryParse(file.readAsStringSync().trim());
       file.deleteSync();
-      if (pid == null || pid <= 0 || pid == pid) return;
+      // The pid file is only written with the core's pid, and [_looksLikeCore] checks
+      // it is still an xray before anything is killed.
+      if (pid == null || pid <= 0) return;
       if (!_looksLikeCore(pid)) return;
       if (Platform.isWindows) {
         await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
@@ -394,23 +450,23 @@ class DesktopTun {
     _ => 'whole-system tunnel',
   };
 
-  Map<String, dynamic> get inbound => {
-    'tag': 'tun',
-    'protocol': 'tun',
-    'settings': {
-      // An existing adapter with this name is reused on Windows, so a reconnect is quick.
-      'name': windows ? 'MiliConfig' : 'miliconfig0',
-      'desc': 'MiliConfig',
-      'mtu': 1500,
-      'gateway': [gateway],
-      if (windows) 'dns': [dns],
-      'autoSystemRoutingTable': ['0.0.0.0/0', '::/0'],
-      'autoOutboundsInterface': 'auto',
-      if (windows) 'autoSystemWfpBlockLeak': ['dns', 'misconfigtun'],
-      if (!windows && systemDns) 'autoSystemDnsToGateway': true,
-    },
-    if (sniffing.isNotEmpty) 'sniffing': sniffing,
-  };
+  Map<String, dynamic> get inbound => windows
+      // One definition for Windows: the engine the app actually runs there.
+      ? WindowsTunnel.inbound(sniffing: sniffing)
+      : {
+          'tag': 'tun',
+          'protocol': 'tun',
+          'settings': {
+            'name': 'miliconfig0',
+            'desc': 'MiliConfig',
+            'mtu': 1500,
+            'gateway': [gateway],
+            'autoSystemRoutingTable': ['0.0.0.0/0', '::/0'],
+            'autoOutboundsInterface': 'auto',
+            if (systemDns) 'autoSystemDnsToGateway': true,
+          },
+          if (sniffing.isNotEmpty) 'sniffing': sniffing,
+        };
 
   /// The profiles to try, best first. Windows takes one; Linux tries the resolver takeover and
   /// then plain routes, which works on distributions without systemd-resolved.
@@ -428,9 +484,14 @@ class DesktopTun {
 }
 
 class _Attempt {
-  final DesktopTun? tun;
+  final String label;
+  final bool tun;
   final Map<String, dynamic> config;
-  const _Attempt(this.tun, this.config);
+  const _Attempt({
+    required this.label,
+    required this.tun,
+    required this.config,
+  });
 }
 
 class DesktopTunnelException implements Exception {

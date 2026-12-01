@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -27,6 +28,7 @@ import 'interface_settings_page.dart';
 import 'log_page.dart';
 import 'mili_i18n.dart';
 import 'mili_toolbox_page.dart';
+import 'windows_tunnel_page.dart';
 import 'noises_page.dart';
 import 'per_app_page.dart';
 import 'routing_page.dart';
@@ -1449,8 +1451,8 @@ class _ConnectionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       MiliLocale.t(
-                        'نسخه دسکتاپ: هسته Xray همراه برنامه اجرا می‌شود و در حالت VPN یک کارت شبکهٔ مجازی می‌سازد؛ ترافیک کل سیستم از تونل عبور می‌کند. اگر دسترسی ادمین نباشد، پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود.',
-                        'Desktop build: the bundled Xray core runs here and, in VPN mode, creates a virtual adapter so the whole system goes through the tunnel. Without administrator rights it falls back to the system proxy on 127.0.0.1:10808.',
+                        'نسخه دسکتاپ: هستهٔ Xray همراه برنامه اجرا می‌شود و در حالت VPN (پیش‌فرض) کارت شبکهٔ مجازی می‌سازد؛ ترافیک کل سیستم از تونل عبور می‌کند. اگر ویندوز کارت را نسازد، پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود و «بررسی تونل ویندوز» می‌گوید چرا.',
+                        'Desktop build: the bundled Xray core runs here and, in VPN mode (the default), creates a virtual adapter so the whole system goes through the tunnel. If Windows cannot create it, the system proxy on 127.0.0.1:10808 is used and "Windows tunnel checks" says why.',
                       ),
                       style: TextStyle(
                         fontSize: 10.5,
@@ -1462,6 +1464,17 @@ class _ConnectionCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (defaultTargetPlatform == TargetPlatform.windows)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => showWindowsTunnelPage(context),
+                  icon: const Icon(Symbols.monitor_heart_rounded, size: 18),
+                  label: Text(
+                    MiliLocale.t('بررسی تونل ویندوز', 'Windows tunnel checks'),
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
           ],
           Row(
