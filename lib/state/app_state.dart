@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../desktop/desktop_net.dart';
 import '../desktop/desktop_tunnel.dart';
 import '../desktop/desktop_updater.dart';
 import '../desktop/system_proxy.dart';
@@ -813,7 +814,16 @@ class AppState extends ChangeNotifier {
       if (_trafficBusy) return;
       _trafficBusy = true;
       try {
-        if (isMihomo) {
+        if (!VpnChannel.isSupported) {
+          // A desktop build has no VPN service to count bytes: the machine's interfaces are
+          // sampled instead, so the speed card shows real traffic instead of 0 B/s.
+          final t = await DesktopNet.traffic();
+          if (!isConnected) return;
+          upSpeed = t.up;
+          downSpeed = t.down;
+          totalUp = t.totalUp;
+          totalDown = t.totalDown;
+        } else if (isMihomo) {
           final rate = await MihomoChannel.traffic();
           if (!isConnected) return;
           final total = await MihomoChannel.totalTraffic();
@@ -925,35 +935,61 @@ class AppState extends ChangeNotifier {
       final config = torExit
           ? WindowsEngines.withTorUpstream(build.config)
           : build.config;
-      // VPN mode (the default) tunnels the whole machine; proxy mode keeps the system proxy.
-      final capture = await desktopTunnel.start(config, wholeSystem: !proxyMode);
-      if (torExit) {
-        await windowsTor.start(
-          bridgeOption: device.torBridge,
-          customBridges: profile.tor.bridges,
-          builtInBridges: await _desktopTorBridges(),
-          region: device.exitRegion,
-        );
+      // The address this machine has on its own: a tunnel that still leaves with it is
+      // caught below instead of being shown as connected.
+      directIpInfo ??= await fetchDirectIpInfo().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => null,
+      );
+      final failures = <String>[];
+      // VPN mode first (the default); the proxy is both the fallback and the mode the user
+      // picked. Each attempt has to prove it carries traffic before it is called connected:
+      // a core that loads a config and opens its port says nothing about the exit working.
+      for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
+        final label = wholeSystem ? 'VPN mode' : 'proxy mode';
+        try {
+          await _startDesktopCore(
+            config,
+            wholeSystem: wholeSystem,
+            torExit: torExit,
+          );
+          final check = await DesktopNet.verify(
+            directIp: directIpInfo?.ip,
+            timeout: Duration(seconds: torExit ? 30 : 12),
+          );
+          if (!check.ok) {
+            throw DesktopTunnelException(
+              check.reason ?? 'the tunnel did not carry any traffic',
+            );
+          }
+          final note = desktopTunnel.mode == TunnelMode.wholeSystem
+              ? desktopTunnel.note ??
+                    'Whole-system tunnel: every program goes through the VPN.'
+              : await SystemProxy.enable(DesktopTunnel.proxyPort);
+          status = VpnStatus.connected;
+          connectedAt = DateTime.now();
+          exitDetail = failures.isEmpty
+              ? note
+              : '${failures.last} → $note';
+          needsReconnect = false;
+          notifyListeners();
+          unawaited(DesktopNet.resetTraffic());
+          unawaited(refreshMyIps());
+          unawaited(refreshUsage());
+          unawaited(testPing());
+          return;
+        } on WindowsEngineException catch (e) {
+          failures.add('$label: ${e.message}');
+          await _stopDesktopTunnel();
+        } on DesktopTunnelException catch (e) {
+          failures.add('$label: ${e.message}');
+          await _stopDesktopTunnel();
+        }
       }
-      final String note;
-      if (capture == TunnelMode.wholeSystem) {
-        // A proxy left over from an earlier session would double up on the tunnel.
-        await SystemProxy.disable();
-        note =
-            desktopTunnel.note ??
-            'Whole-system tunnel: every program goes through the VPN.';
-      } else {
-        note =
-            desktopTunnel.note ??
-            await SystemProxy.enable(DesktopTunnel.proxyPort);
-      }
-      status = VpnStatus.connected;
-      connectedAt = DateTime.now();
-      exitDetail = note;
-      needsReconnect = false;
-      notifyListeners();
-      unawaited(refreshMyIps());
-      unawaited(refreshUsage());
+      throw DesktopTunnelException(
+        'Neither the VPN nor the proxy could carry traffic:\n'
+        '${failures.join('\n')}',
+      );
     } on WindowsEngineException catch (e) {
       await _stopDesktopTunnel();
       status = VpnStatus.disconnected;
@@ -972,6 +1008,30 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Starts the desktop core for one capture mode, with Tor when it is the exit, and leaves
+  /// the system proxy in the state that mode needs.
+  Future<void> _startDesktopCore(
+    Map<String, dynamic> config, {
+    required bool wholeSystem,
+    required bool torExit,
+  }) async {
+    await desktopTunnel.start(config, wholeSystem: wholeSystem);
+    if (wholeSystem) {
+      // A proxy left over from an earlier session would double up on the tunnel.
+      await SystemProxy.disable();
+    }
+    if (torExit) {
+      // After the core: Tor's bridges leave through its relay inbound, which only exists
+      // once the core runs.
+      await windowsTor.start(
+        bridgeOption: device.torBridge,
+        customBridges: profile.tor.bridges,
+        builtInBridges: await _desktopTorBridges(),
+        region: device.exitRegion,
+      );
+    }
+  }
+
   /// Desktop Mihomo: the core owns the adapter when Windows allows it, and falls back to
   /// its mixed port plus the system proxy when it does not (a standard account, a missing
   /// driver), so a subscription always connects instead of failing.
@@ -979,40 +1039,60 @@ class AppState extends ChangeNotifier {
     if (mihomoSubscriptions.isEmpty) {
       throw StateError('Add a Mihomo subscription first');
     }
-    final wholeSystem = !proxyMode;
-    var capture = TunnelMode.wholeSystem;
-    String? fallbackReason;
-    try {
-      await windowsMihomo.start(
-        MihomoConfigBuilder.build(mihomoSubscriptions, desktopTun: true),
-        wholeSystem: true,
-        wintun: DesktopTunnel.wintunBesideBundledCore(),
-      );
-    } on WindowsEngineException catch (e) {
-      if (!wholeSystem) rethrow;
-      fallbackReason = e.message;
-      await windowsMihomo.start(
-        MihomoConfigBuilder.build(mihomoSubscriptions),
-        wholeSystem: false,
-      );
-      capture = TunnelMode.systemProxy;
+    final failures = <String>[];
+    for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
+      final label = wholeSystem ? 'Mihomo TUN' : 'Mihomo proxy';
+      try {
+        await windowsMihomo.start(
+          MihomoConfigBuilder.build(
+            mihomoSubscriptions,
+            desktopTun: wholeSystem,
+          ),
+          wholeSystem: wholeSystem,
+          wintun: wholeSystem
+              ? DesktopTunnel.wintunBesideBundledCore()
+              : null,
+        );
+        // Its port answers as soon as the config loads; only a request through it proves
+        // the subscription's own node works.
+        final check = await DesktopNet.verify(
+          port: WindowsEngines.mihomoMixedPort,
+        );
+        if (!check.ok) {
+          throw WindowsEngineException(
+            check.reason ?? 'the subscription carried no traffic',
+          );
+        }
+        final sysProxy = wholeSystem
+            ? null
+            : await SystemProxy.enable(WindowsEngines.mihomoMixedPort);
+        desktopTunnel.attachExternal(
+          wholeSystem: wholeSystem,
+          note: wholeSystem
+              ? 'Mihomo TUN: every program goes through the subscription.'
+              : [
+                  'Mihomo proxy on 127.0.0.1:${WindowsEngines.mihomoMixedPort}',
+                  if (failures.isNotEmpty) '(${failures.last})',
+                ].join(' '),
+        );
+        status = VpnStatus.connected;
+        connectedAt = DateTime.now();
+        exitDetail = [desktopTunnel.note, ?sysProxy].nonNulls.join(' ');
+        needsReconnect = false;
+        notifyListeners();
+        unawaited(DesktopNet.resetTraffic());
+        unawaited(refreshUsage());
+        unawaited(testPing());
+        return;
+      } on WindowsEngineException catch (e) {
+        failures.add('$label: ${e.message}');
+        await windowsMihomo.stop();
+        desktopTunnel.detachExternal();
+      }
     }
-    final sysProxy = capture == TunnelMode.systemProxy
-        ? await SystemProxy.enable(WindowsEngines.mihomoMixedPort)
-        : null;
-    desktopTunnel.attachExternal(
-      wholeSystem: capture == TunnelMode.wholeSystem,
-      note: capture == TunnelMode.wholeSystem
-          ? 'Mihomo TUN: every program goes through the subscription.'
-          : 'Mihomo proxy on 127.0.0.1:${WindowsEngines.mihomoMixedPort}'
-                '${fallbackReason == null ? '' : ' ($fallbackReason)'}',
+    throw WindowsEngineException(
+      'Mihomo connected neither as a TUN nor as a proxy:\n${failures.join('\n')}',
     );
-    status = VpnStatus.connected;
-    connectedAt = DateTime.now();
-    exitDetail = [desktopTunnel.note, ?sysProxy].nonNulls.join(' ');
-    needsReconnect = false;
-    notifyListeners();
-    unawaited(refreshUsage());
   }
 
   /// Tor Project's bundled bridges, grouped by transport, for the Windows Tor process.
@@ -1038,6 +1118,7 @@ class AppState extends ChangeNotifier {
     status = VpnStatus.disconnected;
     connectedAt = null;
     upSpeed = downSpeed = totalUp = totalDown = 0;
+    pingMs = null;
     needsReconnect = true;
     error = 'The tunnel core stopped unexpectedly: $reason';
     unawaited(windowsTor.stop());
@@ -1058,7 +1139,9 @@ class AppState extends ChangeNotifier {
     connectedAt = null;
     exitDetail = null;
     upSpeed = downSpeed = totalUp = totalDown = 0;
+    pingMs = null;
     needsReconnect = false;
+    unawaited(DesktopNet.resetTraffic());
     notifyListeners();
   }
 
@@ -1379,16 +1462,47 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> testPing() async {
-    if (!isConnected || pinging) return;
+    if (pinging) return;
+    // Android needs a running tunnel for its delay; a desktop build can also measure the
+    // node itself, which is what the button next to the node is asked for before connecting.
+    if (!isDesktopPlatform && !isConnected) return;
     pinging = true;
     notifyListeners();
     try {
-      pingMs = await VpnChannel.measureDelay();
+      if (isDesktopPlatform) {
+        final measured = isConnected
+            ? await DesktopNet.delay(
+                port: isMihomo
+                    ? WindowsEngines.mihomoMixedPort
+                    : LocalProxy.port,
+              )
+            : await _desktopNodeDelay();
+        pingMs = measured ?? -1;
+      } else {
+        pingMs = await VpnChannel.measureDelay();
+      }
     } catch (_) {
       pingMs = -1;
     }
     pinging = false;
     notifyListeners();
+  }
+
+  /// TCP latency to the selected exit's own endpoint (a node's server, the worker's host or
+  /// a WARP endpoint), measured here instead of through the Android channel.
+  Future<int?> _desktopNodeDelay() async {
+    final chain = exitChain;
+    if (chain != null) {
+      final address = _splitEndpoint(_chainEndpoint(chain.link));
+      if (address != null) return _tcpProbe(address.host, address.port);
+    }
+    final host = worker?.customDomain ?? worker?.host;
+    if (host != null) return _tcpProbe(host, 443);
+    final warp = _splitEndpoint(profile.warp.endpoints.firstOrNull ?? '');
+    if (warp != null) return _tcpProbe(warp.host, warp.port);
+    final masque = _splitEndpoint(profile.masque.endpoints.firstOrNull ?? '');
+    if (masque != null) return _tcpProbe(masque.host, masque.port);
+    return null;
   }
 
   /// Looks up the exit IPs through the tunnel (panel's "My IP").
@@ -1588,13 +1702,7 @@ class AppState extends ChangeNotifier {
   /// replaced by the next one, and every step is reported through [easyStage].
   Future<void> easyConnect() async {
     if (easyRunning || isBusy) return;
-    if (!VpnChannel.isSupported) {
-      error =
-          'The smart engine scans and measures on Android. On $platformLabel use '
-          'Connect: it runs the local Xray core with the settings you picked.';
-      notifyListeners();
-      return;
-    }
+    if (!VpnChannel.isSupported) return _easyConnectDesktop();
     if (isConnected) {
       await disconnect();
       return;
@@ -1651,15 +1759,96 @@ class AppState extends ChangeNotifier {
         if (connected) {
           _setEasyStage(EasyStage.verifying);
           if (await _verifyExit()) {
-            _easyVerified.add(candidate.mode.name);
+            _easyVerified.add(candidate.key);
             easyChoice = candidate;
             _setEasyStage(EasyStage.connected);
             return;
           }
         }
-        _easyFailures[candidate.mode.name] =
-            (_easyFailures[candidate.mode.name] ?? 0) + 1;
+        _easyFailures[candidate.key] = (_easyFailures[candidate.key] ?? 0) + 1;
         if (i < attempts.length - 1 || status != VpnStatus.disconnected) {
+          await disconnect();
+          await _waitForDisconnected();
+        }
+      }
+      _setEasyStage(
+        EasyStage.failed,
+        error ?? 'None of the routes produced a working exit',
+      );
+    } catch (e) {
+      error = e is StateError ? e.message : '$e';
+      _setEasyStage(EasyStage.failed, error!);
+    } finally {
+      easyRunning = false;
+      notifyListeners();
+    }
+  }
+
+  /// Smart connect on Windows and Linux: the same loop as Android's — check, measure, pick,
+  /// prove — over the routes a desktop build can really run. Psiphon has no desktop build and
+  /// is left out; every saved node and Proton profile is measured (not only the selected one),
+  /// and a route only counts as the winner after a request through the running tunnel comes
+  /// back with a different exit address.
+  Future<void> _easyConnectDesktop() async {
+    if (easyRunning || isBusy) return;
+    if (isConnected) {
+      await disconnect();
+      return;
+    }
+    easyRunning = true;
+    easyChoice = null;
+    error = null;
+    notifyListeners();
+    try {
+      _setEasyStage(EasyStage.checkingNetwork);
+      await Future<void>.delayed(Duration.zero);
+      directIpInfo = await fetchDirectIpInfo().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
+
+      if (isMihomo) {
+        _setEasyStage(EasyStage.connecting, 'Mihomo');
+        await connect();
+        if (status == VpnStatus.connected) {
+          _setEasyStage(EasyStage.verifying);
+          if (await _verifyExit(port: WindowsEngines.mihomoMixedPort)) {
+            _setEasyStage(EasyStage.connected);
+            return;
+          }
+        }
+        _setEasyStage(EasyStage.failed, error ?? 'Mihomo did not connect');
+        return;
+      }
+
+      _setEasyStage(EasyStage.measuring);
+      final candidates = await _measureEasyCandidates(allNodes: true);
+      if (candidates.isEmpty) {
+        throw StateError('No connection type is ready. Finish setup first.');
+      }
+      final attempts = easyAttempts(candidates);
+      for (var i = 0; i < attempts.length; i++) {
+        final candidate = attempts[i];
+        _setEasyStage(
+          EasyStage.connecting,
+          '${candidate.label} · ${i + 1}/${attempts.length}',
+        );
+        await _applyEasyCandidate(candidate);
+        await connect();
+        // A cold Tor or a fresh WARP registration can take a while on a desktop.
+        final connected = await _waitForConnected(const Duration(seconds: 45));
+        if (connected) {
+          _setEasyStage(EasyStage.verifying);
+          if (await _verifyExit()) {
+            _easyVerified.add(candidate.key);
+            easyChoice = candidate;
+            _setEasyStage(EasyStage.connected);
+            return;
+          }
+        }
+        _easyFailures[candidate.key] =
+            (_easyFailures[candidate.key] ?? 0) + 1;
+        if (status != VpnStatus.disconnected) {
           await disconnect();
           await _waitForDisconnected();
         }
@@ -1714,7 +1903,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<List<EasyCandidate>> _measureEasyCandidates() async {
+  /// Every route the app can try, with its measured latency.
+  ///
+  /// With [allNodes] each saved node and Proton profile becomes its own candidate, so the
+  /// engine picks the node that answers instead of the one that happened to be selected.
+  Future<List<EasyCandidate>> _measureEasyCandidates({
+    bool allNodes = false,
+  }) async {
     final candidates = <EasyCandidate>[];
 
     void add(
@@ -1727,7 +1922,9 @@ class AppState extends ChangeNotifier {
       String? chainName,
       String? chainLink,
     }) {
-      final key = mode.name;
+      // A failure is remembered against the exact route, so one dead node does not
+      // demote its whole protocol.
+      final key = chainId ?? chainName ?? mode.name;
       candidates.add(
         EasyCandidate(
           mode: mode,
@@ -1744,6 +1941,18 @@ class AppState extends ChangeNotifier {
       );
     }
 
+    void addNode(ChainProxy chain) {
+      final address = _splitEndpoint(_chainEndpoint(chain.link));
+      if (address == null) return;
+      add(
+        ConnectionMode.node,
+        chain.name,
+        endpoint: address.host,
+        port: address.port,
+        chainId: chain.id,
+      );
+    }
+
     final workerHost = worker?.customDomain ?? worker?.host;
     if (deployments.isNotEmpty && workerHost != null) {
       add(ConnectionMode.worker, 'Worker', endpoint: workerHost);
@@ -1756,32 +1965,31 @@ class AppState extends ChangeNotifier {
     if (profile.masque.account != null && masque != null) {
       add(ConnectionMode.masque, 'MASQUE', endpoint: masque.host, port: masque.port);
     }
-    final chain = exitChain;
-    if (chain != null) {
-      final address = _splitEndpoint(_chainEndpoint(chain.link));
-      if (address != null) {
+    if (allNodes) {
+      for (final chain in usableChains) {
+        addNode(chain);
+      }
+    } else if (exitChain case final chain?) {
+      addNode(chain);
+    }
+    final identity = protonIdentity;
+    if (identity != null) {
+      final profiles = allNodes
+          ? protonProfiles.take(16).toList()
+          : protonProfiles.take(1).toList();
+      for (final proton in profiles) {
         add(
           ConnectionMode.node,
-          chain.name,
-          endpoint: address.host,
-          port: address.port,
-          chainId: chain.id,
+          'Proton · ${proton.server.label}',
+          endpoint: proton.server.entryIp,
+          port: proton.port,
+          chainName: 'Proton · ${proton.server.label}',
+          chainLink: proton.link(identity),
         );
       }
     }
-    final proton = protonProfiles.firstOrNull;
-    final identity = protonIdentity;
-    if (proton != null && identity != null) {
-      add(
-        ConnectionMode.node,
-        'Proton · ${proton.server.label}',
-        endpoint: proton.server.entryIp,
-        port: proton.port,
-        chainName: 'Proton · ${proton.server.label}',
-        chainLink: proton.link(identity),
-      );
-    }
-    if (availableModes.contains(ConnectionMode.psiphon)) {
+    // Psiphon publishes no desktop build, so offering it there would only fail.
+    if (!isDesktopPlatform && availableModes.contains(ConnectionMode.psiphon)) {
       add(ConnectionMode.psiphon, 'Psiphon', staticLatency: 350);
     }
     if (availableModes.contains(ConnectionMode.tor)) {
@@ -1791,7 +1999,14 @@ class AppState extends ChangeNotifier {
     final measured = await Future.wait(
       candidates.map((c) async {
         if (c.host == null) return c;
-        return c.withLatency(await _tcpProbe(c.host!, c.port));
+        // Two samples, and the slower of the two: one dropped SYN on a filtered network
+        // used to mark a working node dead, and a lucky fast handshake is not stability.
+        final samples = await Future.wait([
+          _tcpProbe(c.host!, c.port),
+          _tcpProbe(c.host!, c.port),
+        ]);
+        final alive = samples.whereType<int>().toList()..sort();
+        return c.withLatency(alive.isEmpty ? null : alive.last);
       }),
     );
     return measured;
@@ -1836,22 +2051,31 @@ class AppState extends ChangeNotifier {
   /// True when a proxied lookup returns an IP that differs from the one seen
   /// before connecting. Only the address is checked here (short timeout); the
   /// full location/ISP lookup continues in the background for the dashboard.
-  Future<bool> _verifyExit() async {
-    final client = proxiedClient(LocalProxy.port);
-    try {
-      final ip = await fetchExitIp(client: client).timeout(
-        const Duration(seconds: 18),
-        onTimeout: () => null,
-      );
-      if (ip == null) return false;
-      if (directIpInfo != null && directIpInfo!.ip == ip) return false;
-      unawaited(refreshMyIps());
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close();
+  Future<bool> _verifyExit({int port = LocalProxy.port}) async {
+    // Twice: a cold TLS path (a fresh Tor circuit, a just-registered WARP peer) can miss
+    // the first request without the route being wrong.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+      final client = proxiedClient(port);
+      try {
+        final ip = await fetchExitIp(client: client).timeout(
+          const Duration(seconds: 18),
+          onTimeout: () => null,
+        );
+        if (ip == null) continue;
+        // The same address means the traffic never entered the tunnel.
+        if (directIpInfo != null && directIpInfo!.ip == ip) return false;
+        unawaited(refreshMyIps());
+        return true;
+      } catch (_) {
+        // The next attempt may get through.
+      } finally {
+        client.close();
+      }
     }
+    return false;
   }
 
   Future<int?> _tcpProbe(

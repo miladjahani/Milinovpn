@@ -75,11 +75,13 @@ void main() {
       _candidate(ConnectionMode.warp, latency: 400),
       _candidate(ConnectionMode.tor, latency: 200),
       _candidate(ConnectionMode.psiphon, latency: 100),
+      _candidate(ConnectionMode.masque, latency: 300),
     ]);
     expect(attempts, hasLength(easyAttemptLimit));
     expect(attempts.first.mode, ConnectionMode.psiphon);
-    // The dead worker route is ranked last and falls outside the three attempts.
-    expect(attempts.last.mode, ConnectionMode.warp);
+    // Answered routes come first, fastest first; the dead worker route is ranked last and
+    // falls outside the attempts.
+    expect(attempts.map((c) => c.latencyMs), [100, 200, 300, 400]);
     expect(attempts.map((c) => c.mode), isNot(contains(ConnectionMode.worker)));
   });
 

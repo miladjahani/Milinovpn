@@ -1694,7 +1694,13 @@ class _ConnectionCard extends StatelessWidget {
                             ? MiliLocale.t('تست پینگ', 'Test ping')
                             : '${state.pingMs} ms'),
                   active: state.pingMs != null && (state.pingMs ?? -1) > 0,
-                  onTap: state.isConnected ? state.testPing : null,
+                  // A desktop build can measure the node itself before connecting, which
+                  // is what this chip is for; Android needs the running tunnel.
+                  onTap: state.pinging
+                      ? null
+                      : (state.isConnected || isDesktopPlatform)
+                      ? state.testPing
+                      : null,
                 ),
               ],
             ),

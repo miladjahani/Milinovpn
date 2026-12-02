@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../desktop/desktop_net.dart';
 import '../desktop/desktop_tunnel.dart';
 import '../desktop/windows_engines.dart';
+import '../services/local_proxy.dart';
 import '../desktop/windows_tunnel.dart';
 import '../state/app_state.dart';
 import 'mili_i18n.dart';
@@ -40,6 +42,11 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
   String? _torVersion;
   String? _mihomoVersion;
 
+  /// What a request through the running tunnel really returned: the exit address and the
+  /// delay, or why nothing came back.
+  bool? _liveOk;
+  String? _liveDetail;
+
   @override
   void initState() {
     super.initState();
@@ -58,9 +65,35 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
     final mihomoVersion = mihomo == null
         ? null
         : await WindowsEngines.version(mihomo, arguments: const ['-v']);
+    // The engines' ports answer as soon as a config loads; only a request through one
+    // proves the machine is really inside the tunnel.
+    bool? liveOk;
+    String? liveDetail; 
+    for (final port in [LocalProxy.port, WindowsEngines.mihomoMixedPort]) {
+      if (!await DesktopNet.listening(port)) continue;
+      final check = await DesktopNet.verify(port: port);
+      if (check.ok) {
+        final delay = await DesktopNet.delay(port: port);
+        liveOk = true;
+        liveDetail = MiliLocale.t(
+          'آی‌پی خروجی ${check.exitIp} از پورت $port'
+              '${delay == null ? '' : ' · ${delay}ms'}',
+          'Exit ${check.exitIp} through port $port'
+              '${delay == null ? '' : ' · ${delay}ms'}',
+        );
+        break;
+      }
+      liveOk ??= false;
+      liveDetail = MiliLocale.t(
+        'پورت $port باز است ولی هیچ درخواستی از آن بیرون نرفت (${check.reason})',
+        'Port $port is open but no request got out (${check.reason})',
+      );
+    }
     if (!mounted) return;
     setState(() {
       _checking = false;
+      _liveOk = liveOk;
+      _liveDetail = liveDetail;
       _state = state;
       _core = core;
       _driver = driver;
@@ -160,6 +193,16 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
+                ),
+              if (_liveOk != null)
+                _CheckRow(
+                  title: MiliLocale.t(
+                    'ترافیک واقعی از تونل',
+                    'Traffic really leaves the tunnel',
+                  ),
+                  detail: _liveDetail ?? '',
+                  ok: _liveOk ?? false,
+                  pending: false,
                 ),
               _CheckRow(
                 title: MiliLocale.t('کارت مجازی و مسیر پیش‌فرض', 'Adapter and default route'),

@@ -96,6 +96,10 @@ class EasyCandidate {
     chainLink: chainLink,
   );
 
+  /// Identifies this exact route (a chain, a Proton profile, a connection type), so a
+  /// failure is remembered against the node that failed rather than its whole mode.
+  String get key => chainId ?? chainName ?? mode.name;
+
   /// Lower is better. A route that never answered costs [unreachableCost]; each
   /// recent failure adds [failurePenalty]; a verified exit gets a small bonus.
   double get score {
@@ -120,8 +124,9 @@ List<EasyCandidate> rankEasyCandidates(Iterable<EasyCandidate> candidates) {
   return ranked;
 }
 
-/// How many routes the engine tries before giving up.
-const easyAttemptLimit = 3;
+/// How many routes the engine tries before giving up. Four covers a blocked worker, a
+/// dead node, a WARP endpoint and still leaves one more honest attempt.
+const easyAttemptLimit = 4;
 
 /// A route that answered is preferred over one that never did, even when the
 /// unreachable one has a lower static estimate.

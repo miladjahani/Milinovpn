@@ -97,6 +97,10 @@ class DesktopTunnel {
       );
     }
     await _killStaleCore();
+    // A core that outlived its pid file (a crash, an older build, a second window) still
+    // holds the proxy port, and the new core then exits at startup with an opaque code:
+    // free the port first when the owner is provably our core.
+    await _freeProxyPort();
 
     final sniffing = sniffingFrom(config);
     final attempts = <_Attempt>[
@@ -358,6 +362,56 @@ class DesktopTunnel {
     }
   }
 
+  /// Kills the core that listens on [proxyPort] when it is provably Xray, so a start never
+  /// fails on a port a crashed session left behind.
+  static Future<void> _freeProxyPort() async {
+    try {
+      final pid = await _pidOnPort(proxyPort);
+      if (pid == null || pid <= 0) return;
+      if (!_looksLikeCore(pid)) return;
+      if (Platform.isWindows) {
+        await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
+      } else {
+        await Process.run('kill', ['$pid']);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    } catch (_) {
+      // No permission or no tool: the start below reports the real problem.
+    }
+  }
+
+  /// The pid listening on [port] (`netstat` on Windows, `ss`/`netstat` on Linux), or null.
+  static Future<int?> _pidOnPort(int port) async {
+    if (Platform.isWindows) {
+      final result = await Process.run('netstat', ['-ano', '-p', 'TCP']);
+      for (final line in '${result.stdout}'.split('\n')) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        if (parts.length < 5) continue;
+        if (!parts[1].endsWith(':$port')) continue;
+        if (!parts[3].toUpperCase().contains('LISTEN')) continue;
+        return int.tryParse(parts.last);
+      }
+      return null;
+    }
+    for (final command in const [
+      ['ss', '-lptnH'],
+      ['netstat', '-lptn'],
+    ]) {
+      try {
+        final result = await Process.run(command.first, command.sublist(1));
+        if (result.exitCode != 0) continue;
+        for (final line in '${result.stdout}'.split('\n')) {
+          if (!line.contains(':$port ')) continue;
+          final match = RegExp(r'pid=(\d+)').firstMatch(line);
+          if (match != null) return int.tryParse(match.group(1)!);
+        }
+      } catch (_) {
+        // Try the next tool.
+      }
+    }
+    return null;
+  }
+
   static bool _looksLikeCore(int pid) {
     try {
       if (Platform.isWindows) {
@@ -397,18 +451,27 @@ class DesktopTunnel {
   static File _pidFile() =>
       File('${_runtimeDir()}${Platform.pathSeparator}core.pid');
 
-  /// What actually went wrong: the core's last line, without its timestamp.
+  /// What actually went wrong: the core's last real line, without its timestamp.
+  ///
+  /// "Core exited (23)" only says the process ended. The line that says *why* (a port
+  /// already in use, a rejected config, a missing driver) comes before it, so a reason
+  /// that is just the exit line falls back to the last line with content instead.
   static String _reason(String message) {
+    final exitLine = RegExp(r'^Core exited \(\d+\)\.?$');
     final lines = message
         .split('\n')
-        .map((line) => line.trim())
-        .where((line) => line.isNotEmpty)
+        .map(
+          (line) => line
+              .trim()
+              .replaceFirst(
+                RegExp(r'^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?\s*'),
+                '',
+              ),
+        )
+        .where((line) => line.isNotEmpty && !exitLine.hasMatch(line))
         .toList();
     if (lines.isEmpty) return message;
-    return lines.last.replaceFirst(
-      RegExp(r'^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?\s*'),
-      '',
-    );
+    return lines.last;
   }
 
   String _tail([int lines = 6]) {
