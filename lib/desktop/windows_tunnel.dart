@@ -142,19 +142,23 @@ class WindowsTunnelState {
 class WindowsProbe {
   const WindowsProbe._();
 
-  static const _script = r'''
-$ErrorActionPreference = 'SilentlyContinue'
-$adapter = Get-NetAdapter -Name 'MiliConfig'
-if ($adapter) { Write-Output ("ADAPTER=" + $adapter.Status) } else { Write-Output "ADAPTER=none" }
-$v4 = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.ifAlias -eq 'MiliConfig' }
-if ($v4) { Write-Output "ROUTE4=yes" } else { Write-Output "ROUTE4=no" }
-$v6 = Get-NetRoute -DestinationPrefix '::/0' | Where-Object { $_.ifAlias -eq 'MiliConfig' }
-if ($v6) { Write-Output "ROUTE6=yes" } else { Write-Output "ROUTE6=no" }
+  /// The adapter name is a constant in the app, so interpolating it into the
+  /// script cannot carry a quote.
+  static String _script(String adapter) => '''
+\$ErrorActionPreference = 'SilentlyContinue'
+\$adapter = Get-NetAdapter -Name '$adapter'
+if (\$adapter) { Write-Output ("ADAPTER=" + \$adapter.Status) } else { Write-Output "ADAPTER=none" }
+\$v4 = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { \$_.ifAlias -eq '$adapter' }
+if (\$v4) { Write-Output "ROUTE4=yes" } else { Write-Output "ROUTE4=no" }
+\$v6 = Get-NetRoute -DestinationPrefix '::/0' | Where-Object { \$_.ifAlias -eq '$adapter' }
+if (\$v6) { Write-Output "ROUTE6=yes" } else { Write-Output "ROUTE6=no" }
 Write-Output ("BUILD=" + [Environment]::OSVersion.Version.Build)
 ''';
 
-  /// Asks Windows about the adapter. Never throws: an unanswered check is [unknown].
+  /// Asks Windows about [adapter] (Xray's `MiliConfig` by default, `MiliMihomo`
+  /// for the Mihomo engine). Never throws: an unanswered check is [unknown].
   static Future<WindowsTunnelState> verify({
+    String adapter = WindowsTunnel.adapterName,
     Duration timeout = const Duration(seconds: 12),
   }) async {
     if (!WindowsTunnel.isWindows) return const WindowsTunnelState.unknown();
@@ -163,7 +167,7 @@ Write-Output ("BUILD=" + [Environment]::OSVersion.Version.Build)
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        _script,
+        _script(adapter),
       ]).timeout(timeout);
       if (result.exitCode != 0) return const WindowsTunnelState.unknown();
       return parseReport('${result.stdout}');

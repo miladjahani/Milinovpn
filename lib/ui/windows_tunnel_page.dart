@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../desktop/desktop_tunnel.dart';
+import '../desktop/windows_engines.dart';
 import '../desktop/windows_tunnel.dart';
 import '../state/app_state.dart';
 import 'mili_i18n.dart';
@@ -34,6 +35,10 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
   String? _core;
   String? _driver;
   String? _version;
+  String? _tor;
+  String? _mihomo;
+  String? _torVersion;
+  String? _mihomoVersion;
 
   @override
   void initState() {
@@ -47,6 +52,12 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
     final state = await WindowsProbe.verify();
     final driver = core == null ? null : WindowsTunnel.wintunBeside(core);
     final version = core == null ? null : await WindowsTunnel.coreVersion(core);
+    final tor = WindowsEngines.torExecutable();
+    final mihomo = WindowsEngines.mihomoExecutable();
+    final torVersion = tor == null ? null : await WindowsEngines.version(tor);
+    final mihomoVersion = mihomo == null
+        ? null
+        : await WindowsEngines.version(mihomo, arguments: const ['-v']);
     if (!mounted) return;
     setState(() {
       _checking = false;
@@ -54,6 +65,10 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
       _core = core;
       _driver = driver;
       _version = version;
+      _tor = tor;
+      _mihomo = mihomo;
+      _torVersion = torVersion;
+      _mihomoVersion = mihomoVersion;
     });
   }
 
@@ -183,6 +198,43 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
                         ? MiliLocale.t('پیدا نشد', 'Not found')
                         : _core!),
                 ok: _core != null,
+                pending: _checking,
+              ),
+              _CheckRow(
+                title: MiliLocale.t('موتور Tor (tor.exe)', 'Tor engine (tor.exe)'),
+                detail: _torVersion ??
+                    _tor ??
+                    MiliLocale.t(
+                      'نصب نشده — نصب‌کنندهٔ جدید Tor را کنار برنامه می‌گذارد',
+                      'Not installed — the current installer ships Tor beside the app',
+                    ),
+                ok: _tor != null,
+                pending: _checking,
+              ),
+              _CheckRow(
+                title: MiliLocale.t(
+                  'موتور Mihomo (mihomo.exe)',
+                  'Mihomo engine (mihomo.exe)',
+                ),
+                detail: _mihomoVersion ??
+                    _mihomo ??
+                    MiliLocale.t(
+                      'نصب نشده — نصب‌کنندهٔ جدید Mihomo را کنار برنامه می‌گذارد',
+                      'Not installed — the current installer ships Mihomo beside the app',
+                    ),
+                ok: _mihomo != null,
+                pending: _checking,
+              ),
+              _CheckRow(
+                title: MiliLocale.t(
+                  'تونل کل سیستم (سبک NekoBox / Throne)',
+                  'Whole-system tunnel (NekoBox / Throne style)',
+                ),
+                detail: MiliLocale.t(
+                  'Mihomo کارت مجازی MiliMihomo را می‌سازد و مسیر پیش‌فرض را به آن می‌برد؛ Xray کارت MiliConfig را می‌سازد. اگر کارت ساخته نشود، پروکسی سیستم روشن می‌شود.',
+                  'Mihomo creates the MiliMihomo adapter and moves the default route into it; Xray creates MiliConfig. If neither adapter can be created, the system proxy is used.',
+                ),
+                ok: _mihomo != null || _core != null,
                 pending: _checking,
               ),
               if (state != null && state.checked && state.build != null)

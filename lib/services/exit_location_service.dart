@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:http/http.dart' as http;
 
 /// Gluetun's community-maintained Proton VPN server catalog. Proton's public
@@ -9,6 +10,10 @@ import 'package:http/http.dart' as http;
 /// public key is all a WireGuard handshake needs.
 const protonServerCatalogUrl =
     'https://raw.githubusercontent.com/qdm12/gluetun-servers/main/pkg/servers/protonvpn.json';
+
+/// The same catalog, refreshed by scripts/fetch_proton_locations.sh and shipped
+/// with the app, so the list works offline and before the first network fetch.
+const protonBundledCatalogAsset = 'assets/proton/proton_locations.json';
 
 /// The Cloudflare edge that served a Worker or Pages host, read from the
 /// `cf-ray` response header and (when available) `/cdn-cgi/trace`.
@@ -123,6 +128,16 @@ Future<List<ProtonLocation>> fetchProtonLocations({
   } finally {
     if (ownClient) httpClient.close();
   }
+}
+
+/// The catalog bundled with the app (every published Proton WireGuard server).
+///
+/// [load] exists for tests; the app reads the asset through [rootBundle].
+Future<List<ProtonLocation>> loadBundledProtonLocations({
+  Future<String> Function(String key)? load,
+}) async {
+  final source = await (load ?? rootBundle.loadString)(protonBundledCatalogAsset);
+  return parseProtonLocations(source);
 }
 
 /// Extracts the unique WireGuard servers from Gluetun's Proton JSON.

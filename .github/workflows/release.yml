@@ -355,15 +355,55 @@ jobs:
       # app uses, run as a child process. Its Windows archive carries xray.exe together
       # with wintun.dll (the TUN adapter) and the geo files, which is exactly what the
       # whole-system tunnel creates the interface from.
-      - name: Bundle the tunnel core
+      - name: Bundle the tunnel cores (Xray, Tor, Mihomo)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "dist\bundle" | Out-Null
           Copy-Item "build\windows\x64\runner\Release\*" "dist\bundle\" -Recurse
           $xrayVersion = 'v26.11.9'
           Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" -OutFile "xray.zip"
           Expand-Archive -Path "xray.zip" -DestinationPath "dist\bundle" -Force
+
+          # Tor Project's official Windows expert bundle (tor.exe + lyrebird + geoip).
+          # The published signed sums file decides the hash, so a tampered download fails.
+          $torVersion = '16.0.3'
+          $torFile = "tor-expert-bundle-windows-x86_64-$torVersion.tar.gz"
+          $torBase = "https://dist.torproject.org/torbrowser/$torVersion"
+          Invoke-WebRequest -UseBasicParsing -Uri "$torBase/$torFile" -OutFile $torFile
+          Invoke-WebRequest -UseBasicParsing -Uri "$torBase/sha256sums-signed-build.txt" -OutFile 'tor-sums.txt'
+          $expected = (Select-String -Path 'tor-sums.txt' -Pattern ([regex]::Escape($torFile)) | Select-Object -First 1).Line.Split(' ')[0]
+          $actual = (Get-FileHash $torFile -Algorithm SHA256).Hash.ToLower()
+          if (-not $expected -or $expected.ToLower() -ne $actual) {
+            Write-Error "Tor bundle hash mismatch: $actual"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "dist\bundle\engines\tor\data" | Out-Null
+          New-Item -ItemType Directory -Force -Path "tor-bundle" | Out-Null
+          tar -xzf $torFile -C "$PWD\tor-bundle"
+          Copy-Item "tor-bundle\tor\tor.exe" "dist\bundle\engines\tor\"
+          Copy-Item "tor-bundle\tor\pluggable_transports\lyrebird.exe" "dist\bundle\engines\tor\"
+          Copy-Item "tor-bundle\data\geoip" "dist\bundle\engines\tor\data\geoip"
+          Copy-Item "tor-bundle\data\geoip6" "dist\bundle\engines\tor\data\geoip6"
+
+          # Mihomo (Clash.Meta), the core NekoBox and Throne run: its own TUN adapter.
+          $mihomoVersion = 'v1.19.34'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-windows-amd64-$mihomoVersion.zip" -OutFile 'mihomo.zip'
+          New-Item -ItemType Directory -Force -Path "dist\bundle\engines\mihomo" | Out-Null
+          Expand-Archive -Path 'mihomo.zip' -DestinationPath "dist\bundle\engines\mihomo" -Force
+          if (-not (Test-Path "dist\bundle\engines\mihomo\mihomo.exe")) {
+            $found = Get-ChildItem "dist\bundle\engines\mihomo" -Filter '*.exe' | Select-Object -First 1
+            if (-not $found) { Write-Error 'mihomo.exe is missing from the archive'; exit 1 }
+            Rename-Item $found.FullName 'mihomo.exe'
+          }
+
           foreach ($file in 'MiliConfig.exe', 'xray.exe', 'wintun.dll', 'geoip.dat', 'geosite.dat') {
+            if (-not (Test-Path "dist\bundle\$file")) {
+              Write-Error "The bundle is missing $file"
+              exit 1
+            }
+          }
+          foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe') {
             if (-not (Test-Path "dist\bundle\$file")) {
               Write-Error "The bundle is missing $file"
               exit 1

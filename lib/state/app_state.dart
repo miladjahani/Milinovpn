@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../desktop/desktop_tunnel.dart';
 import '../desktop/desktop_updater.dart';
 import '../desktop/system_proxy.dart';
+import '../desktop/windows_engines.dart';
 import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
@@ -159,6 +160,10 @@ class AppState extends ChangeNotifier {
 
   /// The desktop tunnel: Xray-core as a child process instead of the Android VPN service.
   final DesktopTunnel desktopTunnel = DesktopTunnel();
+
+  /// Windows' own Tor and Mihomo processes (no-ops on other platforms).
+  final WindowsTor windowsTor = WindowsTor();
+  final WindowsMihomo windowsMihomo = WindowsMihomo();
   String? error;
   DateTime? connectedAt;
 
@@ -550,6 +555,10 @@ class AppState extends ChangeNotifier {
     // A desktop core that stops on its own (a crash, a lost adapter) must not leave the
     // app showing protection that is gone.
     desktopTunnel.onUnexpectedExit = _onDesktopCoreExit;
+    windowsTor.onUnexpectedExit = (reason) =>
+        _onDesktopCoreExit('Tor: $reason');
+    windowsMihomo.onUnexpectedExit = (reason) =>
+        _onDesktopCoreExit('Mihomo: $reason');
     notifyListeners();
     _redeployDue();
     unawaited(refreshUsage());
@@ -897,25 +906,35 @@ class AppState extends ChangeNotifier {
     status = VpnStatus.connecting;
     notifyListeners();
     try {
-      // Psiphon, Tor and Mihomo run as Android-only exit processes; the desktop core handles
-      // the config-based types (Worker/VLESS, WARP, MASQUE, chain proxies).
-      if (isMihomo) {
+      // Mihomo is its own core on every platform: on Windows it owns a TUN adapter the
+      // way NekoBox and Throne run it, instead of Xray's.
+      if (isMihomo) return await _connectDesktopMihomo();
+      if (mode == ConnectionMode.psiphon) {
         throw StateError(
-          'Mihomo runs in the Android build. Pick a VLESS, WARP or MASQUE connection here.',
+          'Psiphon has no official Windows build. Use Tor, VLESS, WARP, MASQUE or '
+          'Mihomo on $platformLabel.',
         );
       }
-      if (mode == ConnectionMode.psiphon || mode == ConnectionMode.tor) {
-        throw StateError(
-          'The Psiphon and Tor exits are Android-only. Choose a VLESS, WARP or MASQUE '
-          'connection on $platformLabel.',
-        );
-      }
+      final torExit =
+          mode == ConnectionMode.tor ||
+          XrayConfigBuilder.exitFor(mode, device, profile.chains) ==
+              ExitNode.tor;
       final build = await buildConfig();
+      // Tor's own relay connections bypass the TUN through Xray's tor-in inbound; without
+      // that rule a whole-system tunnel would route Tor back into itself.
+      final config = torExit
+          ? WindowsEngines.withTorUpstream(build.config)
+          : build.config;
       // VPN mode (the default) tunnels the whole machine; proxy mode keeps the system proxy.
-      final capture = await desktopTunnel.start(
-        build.config,
-        wholeSystem: !proxyMode,
-      );
+      final capture = await desktopTunnel.start(config, wholeSystem: !proxyMode);
+      if (torExit) {
+        await windowsTor.start(
+          bridgeOption: device.torBridge,
+          customBridges: profile.tor.bridges,
+          builtInBridges: await _desktopTorBridges(),
+          region: device.exitRegion,
+        );
+      }
       final String note;
       if (capture == TunnelMode.wholeSystem) {
         // A proxy left over from an earlier session would double up on the tunnel.
@@ -935,6 +954,11 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       unawaited(refreshMyIps());
       unawaited(refreshUsage());
+    } on WindowsEngineException catch (e) {
+      await _stopDesktopTunnel();
+      status = VpnStatus.disconnected;
+      error = e.message;
+      notifyListeners();
     } on DesktopTunnelException catch (e) {
       await _stopDesktopTunnel();
       status = VpnStatus.disconnected;
@@ -948,6 +972,64 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Desktop Mihomo: the core owns the adapter when Windows allows it, and falls back to
+  /// its mixed port plus the system proxy when it does not (a standard account, a missing
+  /// driver), so a subscription always connects instead of failing.
+  Future<void> _connectDesktopMihomo() async {
+    if (mihomoSubscriptions.isEmpty) {
+      throw StateError('Add a Mihomo subscription first');
+    }
+    final wholeSystem = !proxyMode;
+    var capture = TunnelMode.wholeSystem;
+    String? fallbackReason;
+    try {
+      await windowsMihomo.start(
+        MihomoConfigBuilder.build(mihomoSubscriptions, desktopTun: true),
+        wholeSystem: true,
+        wintun: DesktopTunnel.wintunBesideBundledCore(),
+      );
+    } on WindowsEngineException catch (e) {
+      if (!wholeSystem) rethrow;
+      fallbackReason = e.message;
+      await windowsMihomo.start(
+        MihomoConfigBuilder.build(mihomoSubscriptions),
+        wholeSystem: false,
+      );
+      capture = TunnelMode.systemProxy;
+    }
+    final sysProxy = capture == TunnelMode.systemProxy
+        ? await SystemProxy.enable(WindowsEngines.mihomoMixedPort)
+        : null;
+    desktopTunnel.attachExternal(
+      wholeSystem: capture == TunnelMode.wholeSystem,
+      note: capture == TunnelMode.wholeSystem
+          ? 'Mihomo TUN: every program goes through the subscription.'
+          : 'Mihomo proxy on 127.0.0.1:${WindowsEngines.mihomoMixedPort}'
+                '${fallbackReason == null ? '' : ' ($fallbackReason)'}',
+    );
+    status = VpnStatus.connected;
+    connectedAt = DateTime.now();
+    exitDetail = [desktopTunnel.note, ?sysProxy].nonNulls.join(' ');
+    needsReconnect = false;
+    notifyListeners();
+    unawaited(refreshUsage());
+  }
+
+  /// Tor Project's bundled bridges, grouped by transport, for the Windows Tor process.
+  Future<Map<String, List<String>>> _desktopTorBridges() async {
+    try {
+      final raw = await rootBundle.loadString('assets/tor/bridges.json');
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final lines = decoded['bridges'];
+      if (lines is! List) return const {};
+      return TorConfig.groupBridges(lines.whereType<String>());
+    } catch (_) {
+      // A build without the fetched bridges still has direct Tor and custom bridges.
+      return const {};
+    }
+  }
+
   /// The desktop core stopped by itself: put the machine back on its own settings and
   /// offer a reconnect, instead of leaving the dashboard saying "Connected".
   void _onDesktopCoreExit(String reason) {
@@ -958,16 +1040,20 @@ class AppState extends ChangeNotifier {
     upSpeed = downSpeed = totalUp = totalDown = 0;
     needsReconnect = true;
     error = 'The tunnel core stopped unexpectedly: $reason';
+    unawaited(windowsTor.stop());
+    unawaited(windowsMihomo.stop());
     unawaited(SystemProxy.disable());
     notifyListeners();
   }
 
   Future<void> _disconnectDesktop() async {
-    if (status == VpnStatus.disconnected && !desktopTunnel.isRunning) {
-      await SystemProxy.disable();
-      return;
-    }
+    final active =
+        status != VpnStatus.disconnected ||
+        desktopTunnel.isRunning ||
+        windowsTor.isRunning ||
+        windowsMihomo.isRunning;
     await _stopDesktopTunnel();
+    if (!active) return;
     status = VpnStatus.disconnected;
     connectedAt = null;
     exitDetail = null;
@@ -976,10 +1062,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Stops the core and restores the system proxy without touching [status], so a failed
-  /// start can reset it itself.
+  /// Stops every engine and restores the system proxy without touching [status], so a
+  /// failed start can reset it itself.
   Future<void> _stopDesktopTunnel() async {
+    await windowsMihomo.stop();
+    await windowsTor.stop();
     await desktopTunnel.stop();
+    desktopTunnel.detachExternal();
     await SystemProxy.disable();
   }
 
@@ -991,6 +1080,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> reconnect() async {
     if (!VpnChannel.isSupported) {
+      // A reconnect must replace the engines too, not stack a second Tor on the old one.
+      await windowsTor.stop();
+      await windowsMihomo.stop();
+      desktopTunnel.detachExternal();
       if (status == VpnStatus.disconnected) return _connectDesktop();
       needsReconnect = false;
       await desktopTunnel.stop();

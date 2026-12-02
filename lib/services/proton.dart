@@ -464,7 +464,7 @@ Future<int?> probeProtonLatency(
 Future<List<ProtonPing>> pingProtonServers(
   List<ProtonServer> servers, {
   int concurrency = 12,
-  int limit = 48,
+  int limit = 64,
   Duration timeout = const Duration(milliseconds: 1400),
   Future<int?> Function(String host)? probe,
 }) async {
@@ -527,7 +527,9 @@ Future<ProtonGeneration> generateProtonProfiles({
   ProtonApi? api,
   http.Client? client,
   int port = protonDefaultPort,
-  int maxProfiles = 20,
+  // Proton's free tier is a handful of countries; the directory lists the rest.
+  // Keep enough measured profiles that a busy free server is never the only pick.
+  int maxProfiles = 40,
   void Function(ProtonStage stage)? onStage,
   Future<int?> Function(String host)? probe,
 }) async {

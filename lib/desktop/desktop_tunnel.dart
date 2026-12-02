@@ -41,11 +41,31 @@ class DesktopTunnel {
   TunnelMode _mode = TunnelMode.off;
   String? _note;
 
+  /// True while another process (the Mihomo engine) carries the tunnel, so the
+  /// dashboard and the checks page describe the same capture.
+  bool _external = false;
+
   /// Called when the core stops by itself (a crash, a lost adapter) rather than by
   /// [stop] — the app uses it to stop showing protection that is no longer there.
   void Function(String reason)? onUnexpectedExit;
 
-  bool get isRunning => _process != null;
+  bool get isRunning => _process != null || _external;
+
+  /// Records the capture of an engine this class does not own (Mihomo on
+  /// Windows), so the UI shows one tunnel state instead of two.
+  void attachExternal({required bool wholeSystem, String? note}) {
+    _external = true;
+    _mode = wholeSystem ? TunnelMode.wholeSystem : TunnelMode.systemProxy;
+    _note = note;
+  }
+
+  /// Forgets an external capture once its engine has been stopped.
+  void detachExternal() {
+    if (!_external) return;
+    _external = false;
+    _mode = TunnelMode.off;
+    _note = null;
+  }
 
   /// The capture the running core uses; [TunnelMode.off] while nothing runs.
   TunnelMode get mode => _mode;
@@ -156,6 +176,7 @@ class DesktopTunnel {
     final process = _process;
     _process = null;
     startedAt = null;
+    _external = false;
     _mode = TunnelMode.off;
     if (process == null) return;
     // SIGTERM on Linux and macOS lets the core put the resolver back (autoSystemDnsToGateway);
@@ -243,6 +264,13 @@ class DesktopTunnel {
 
     await _waitForProxy();
     startedAt = DateTime.now();
+  }
+
+  /// The `wintun.dll` beside the bundled Xray core, which the Mihomo engine reuses for its
+  /// own adapter; null when no core (or no driver) is installed.
+  static String? wintunBesideBundledCore() {
+    final core = findCore();
+    return core == null ? null : WindowsTunnel.wintunBeside(core);
   }
 
   /// The bundled core: next to the executable in release builds (the installer puts it there),

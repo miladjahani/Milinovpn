@@ -15,8 +15,10 @@ import 'mili_i18n.dart';
 /// Proton VPN without an account.
 ///
 /// The live path generates profiles from Proton's official credentialless
-/// session; the public Gluetun directory stays as a read-only fallback when the
-/// API cannot be reached and no certificate is stored yet.
+/// session; the full public directory (every WireGuard server Proton publishes,
+/// with its country and city) is listed below it, and the catalog bundled with
+/// the app is used when the network is unreachable. Tapping any location makes
+/// it the Node-mode exit directly, so a slow session never hides the list.
 class ProtonTab extends StatefulWidget {
   const ProtonTab({super.key});
 
@@ -29,7 +31,10 @@ class _ProtonTabState extends State<ProtonTab> {
   List<ProtonLocation>? _locations;
   String? _directoryError;
   bool _loadingDirectory = true;
+  bool _usingBundled = false;
+  DateTime? _loadedAt;
   String _query = '';
+  String? _country;
 
   @override
   void initState() {
@@ -54,9 +59,28 @@ class _ProtonTabState extends State<ProtonTab> {
         : http.Client();
     try {
       final locations = await fetchProtonLocations(client: client);
-      if (mounted) setState(() => _locations = locations);
+      if (!mounted) return;
+      setState(() {
+        _locations = locations;
+        _usingBundled = false;
+        _loadedAt = DateTime.now();
+      });
     } catch (e) {
-      if (mounted) setState(() => _directoryError = '$e');
+      // The catalog bundled with the app keeps every country usable offline, and
+      // the tab says the live list could not be refreshed.
+      try {
+        final bundled = await loadBundledProtonLocations();
+        if (!mounted) return;
+        setState(() {
+          _locations = bundled;
+          _usingBundled = true;
+          _directoryError = '$e';
+        });
+      } catch (fallbackError) {
+        if (mounted) {
+          setState(() => _directoryError = '$e · $fallbackError');
+        }
+      }
     } finally {
       client.close();
       if (mounted) setState(() => _loadingDirectory = false);
@@ -160,19 +184,19 @@ class _ProtonTabState extends State<ProtonTab> {
         .toList();
   }
 
+  /// Every location that matches both the country picker and the search box.
   List<ProtonLocation> _filteredLocations() {
     final all = _locations ?? const <ProtonLocation>[];
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return all;
-    return all
-        .where(
-          (l) =>
-              l.country.toLowerCase().contains(q) ||
-              l.city.toLowerCase().contains(q) ||
-              l.server.toLowerCase().contains(q) ||
-              l.hostname.toLowerCase().contains(q),
-        )
-        .toList();
+    final country = _country;
+    return all.where((l) {
+      if (country != null && l.country != country) return false;
+      if (q.isEmpty) return true;
+      return l.country.toLowerCase().contains(q) ||
+          l.city.toLowerCase().contains(q) ||
+          l.server.toLowerCase().contains(q) ||
+          l.hostname.toLowerCase().contains(q);
+    }).toList();
   }
 
   void _copy(ProtonLocation location) {
@@ -198,214 +222,384 @@ class _ProtonTabState extends State<ProtonTab> {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final profiles = _filteredProfiles(state.protonProfiles);
+    final all = _locations ?? const <ProtonLocation>[];
     final locations = _filteredLocations();
+    final countries = (all.map((l) => l.country).toSet().toList()..sort());
     final stage = state.protonStage;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: 0.65),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Symbols.shield_rounded, color: scheme.primary, size: 22),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      MiliLocale.t(
-                        'پروفایل‌های پروتون (بدون حساب)',
-                        'Proton profiles (no account)',
-                      ),
-                      style: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                MiliLocale.t(
-                  'کلید این دستگاه یک‌بار با نشست رسمی «credentialless» پروتون ثبت می‌شود و بعد بدون حساب به سرورهای رایگان وصل می‌شوید. پروتون WireGuard است، پس در حالت «نود مستقیم» استفاده می‌شود.',
-                  'This device key is registered once through Proton\'s official credentialless session, then free servers work without an account. Proton is WireGuard, so it runs in Direct Node mode.',
-                ),
-                style: TextStyle(
-                  fontSize: 10.5,
-                  height: 1.55,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 10),
-              if (state.protonGenerating) ...[
-                LinearProgressIndicator(
-                  minHeight: 3,
-                  color: scheme.primary,
-                ),
-                const SizedBox(height: 7),
-                Text(
-                  stage == null
-                      ? MiliLocale.t('در حال آماده‌سازی…', 'Preparing…')
-                      : MiliLocale.t(stage.fa, stage.en),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.primary,
+    return RefreshIndicator(
+      onRefresh: _loadDirectory,
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.65),
                   ),
                 ),
-              ] else
-                Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FilledButton.icon(
-                      onPressed: _generate,
-                      icon: Icon(
-                        state.protonProfiles.isEmpty
-                            ? Symbols.bolt_rounded
-                            : Symbols.refresh_rounded,
-                        size: 17,
+                    Row(
+                      children: [
+                        Icon(
+                          Symbols.shield_rounded,
+                          color: scheme.primary,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            MiliLocale.t(
+                              'پروفایل‌های پروتون (بدون حساب)',
+                              'Proton profiles (no account)',
+                            ),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      MiliLocale.t(
+                        'کلید این دستگاه یک‌بار با نشست رسمی «credentialless» پروتون ثبت می‌شود و بعد سرورهای رایگان بدون حساب کار می‌کنند. فهرست زیر همهٔ سرورهای منتشرشدهٔ پروتون است (۱۴۹ کشور)؛ لوکیشن‌های مخصوص اشتراک فقط با همان اشتراک ترافیک می‌دهند. پروتون WireGuard است، پس در حالت «نود مستقیم» استفاده می‌شود.',
+                        'This device key is registered once through Proton\'s official credentialless session; free servers then work without an account. The list below is every server Proton publishes (149 countries); subscription-only locations only carry traffic with that subscription. Proton is WireGuard, so it runs in Direct Node mode.',
                       ),
-                      label: Text(
-                        state.protonProfiles.isEmpty
-                            ? MiliLocale.t('ساخت پروفایل پروتون', 'Generate Proton profiles')
-                            : MiliLocale.t('بروزرسانی پروفایل‌ها', 'Refresh profiles'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.55,
+                        color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    if (state.protonProfiles.isNotEmpty) ...[
-                      const SizedBox(width: 10),
+                    const SizedBox(height: 10),
+                    if (state.protonGenerating) ...[
+                      LinearProgressIndicator(
+                        minHeight: 3,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(height: 7),
                       Text(
-                        MiliLocale.t(
-                          '${state.protonProfiles.length} سرور',
-                          '${state.protonProfiles.length} servers',
-                        ),
+                        stage == null
+                            ? MiliLocale.t('در حال آماده‌سازی…', 'Preparing…')
+                            : MiliLocale.t(stage.fa, stage.en),
                         style: TextStyle(
                           fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ] else
+                      Row(
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _generate,
+                            icon: Icon(
+                              state.protonProfiles.isEmpty
+                                  ? Symbols.bolt_rounded
+                                  : Symbols.refresh_rounded,
+                              size: 17,
+                            ),
+                            label: Text(
+                              state.protonProfiles.isEmpty
+                                  ? MiliLocale.t(
+                                      'ساخت پروفایل پروتون',
+                                      'Generate Proton profiles',
+                                    )
+                                  : MiliLocale.t(
+                                      'بروزرسانی پروفایل‌ها',
+                                      'Refresh profiles',
+                                    ),
+                            ),
+                          ),
+                          if (state.protonProfiles.isNotEmpty) ...[
+                            const SizedBox(width: 10),
+                            Text(
+                              MiliLocale.t(
+                                '${state.protonProfiles.length} سرور',
+                                '${state.protonProfiles.length} servers',
+                              ),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    if (state.protonError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        MiliLocale.t(
+                          'خطا: ${state.protonError}',
+                          'Error: ${state.protonError}',
+                        ),
+                        style: TextStyle(fontSize: 10.5, color: scheme.error),
+                      ),
+                    ],
+                    if (state.protonUsingBundled) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        MiliLocale.t(
+                          'لیست زنده پروتون دریافت نشد؛ از سرورهای همراه برنامه استفاده شد. این سرورها را می‌توانید همین‌جا انتخاب کنید.',
+                          'The live Proton list could not be fetched; the bundled servers are shown and usable here.',
+                        ),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: scheme.tertiary,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                    if (state.protonCertificateExpiry != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        MiliLocale.t(
+                          'اعتبار کلید: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
+                          'Key valid until: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
+                        ),
+                        style: TextStyle(
+                          fontSize: 9.5,
                           color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ],
                   ],
                 ),
-              if (state.protonError != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  MiliLocale.t(
-                    'خطا: ${state.protonError}',
-                    'Error: ${state.protonError}',
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        prefixIcon: const Icon(
+                          Symbols.search_rounded,
+                          size: 20,
+                        ),
+                        hintText: MiliLocale.t(
+                          'جستجوی کشور، شهر یا سرور…',
+                          'Search country, city or server…',
+                        ),
+                      ),
+                      onChanged: (value) => setState(() => _query = value),
+                    ),
                   ),
-                  style: TextStyle(fontSize: 10.5, color: scheme.error),
-                ),
-              ],
-              if (state.protonUsingBundled) ...[
-                const SizedBox(height: 8),
-                Text(
+                  const SizedBox(width: 8),
+                  _CountryPicker(
+                    countries: countries,
+                    selected: _country,
+                    onSelected: (value) => setState(() => _country = value),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (state.protonProfiles.isNotEmpty) ...[
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 16, 6),
+              sliver: SliverToBoxAdapter(
+                child: Text(
                   MiliLocale.t(
-                    'لیست زنده پروتون دریافت نشد؛ از لیست سرورهای همراه برنامه استفاده شد. این سرورها را می‌توانید همین‌جا انتخاب کنید.',
-                    'The live Proton list could not be fetched; the bundled servers are shown and usable here.',
+                    '${profiles.length} پروفایل آماده (سریع‌ترین اول)',
+                    '${profiles.length} ready profiles (fastest first)',
                   ),
                   style: TextStyle(
-                    fontSize: 10,
-                    color: scheme.tertiary,
-                    height: 1.5,
-                  ),
-                ),
-              ],
-              if (state.protonCertificateExpiry != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  MiliLocale.t(
-                    'اعتبار کلید: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
-                    'Key valid until: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
-                  ),
-                  style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: 10.5,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _search,
-          decoration: InputDecoration(
-            isDense: true,
-            prefixIcon: const Icon(Symbols.search_rounded, size: 20),
-            hintText: MiliLocale.t(
-              'جستجوی کشور، شهر یا سرور…',
-              'Search country, city or server…',
-            ),
-          ),
-          onChanged: (value) => setState(() => _query = value),
-        ),
-        const SizedBox(height: 10),
-        if (state.protonProfiles.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: 4, bottom: 6),
-            child: Text(
-              MiliLocale.t(
-                '${profiles.length} پروفایل آماده (سریع‌ترین اول)',
-                '${profiles.length} ready profiles (fastest first)',
-              ),
-              style: TextStyle(
-                fontSize: 10.5,
-                color: scheme.onSurfaceVariant,
               ),
             ),
-          ),
-          for (final profile in profiles)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: _ProtonProfileRow(
-                profile: profile,
-                onUse: () => _use(profile),
-              ),
-            ),
-        ] else ...[
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: 4, bottom: 6),
-            child: Text(
-              MiliLocale.t(
-                'لوکیشن‌های پروتون (برای انتخاب لمس کنید)',
-                'Proton locations (tap to use)',
-              ),
-              style: TextStyle(
-                fontSize: 10.5,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-          if (_loadingDirectory)
-            const LinearProgressIndicator(minHeight: 3)
-          else if (_directoryError != null)
-            Text(
-              MiliLocale.t(
-                'کاتالوگ دریافت نشد: $_directoryError',
-                'Could not load the directory: $_directoryError',
-              ),
-              style: TextStyle(fontSize: 10.5, color: scheme.error),
-            )
-          else
-            for (final location in locations)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: _ProtonLocationRow(
-                  location: location,
-                  onUse: () => _useLocation(location),
-                  onCopy: () => _copy(location),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: SliverList.builder(
+                itemCount: profiles.length,
+                itemBuilder: (context, index) => Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: _ProtonProfileRow(
+                    profile: profiles[index],
+                    onUse: () => _use(profiles[index]),
+                  ),
                 ),
               ),
+            ),
+          ],
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
+            sliver: SliverToBoxAdapter(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          MiliLocale.t(
+                            'همهٔ لوکیشن‌های پروتون (برای انتخاب لمس کنید)',
+                            'All Proton locations (tap to use)',
+                          ),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (all.isNotEmpty)
+                              MiliLocale.t(
+                                '${locations.length} از ${all.length} لوکیشن · ${countries.length} کشور',
+                                '${locations.length} of ${all.length} locations · ${countries.length} countries',
+                              )
+                            else
+                              MiliLocale.t(
+                                'در حال خواندن کاتالوگ…',
+                                'Reading the catalog…',
+                              ),
+                            if (_loadedAt != null)
+                              ' · ${_loadedAt!.toLocal().toString().substring(11, 16)}',
+                          ].join(),
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t(
+                      'بروزرسانی کاتالوگ',
+                      'Update the catalog',
+                    ),
+                    onPressed: _loadingDirectory ? null : _loadDirectory,
+                    icon: _loadingDirectory
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Symbols.refresh_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_directoryError != null)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
+              sliver: SliverToBoxAdapter(
+                child: Text(
+                  _usingBundled
+                      ? MiliLocale.t(
+                          'کاتالوگ زنده بروز نشد؛ فهرست همراه برنامه نمایش داده می‌شود. برای تلاش دوباره دکمهٔ بروزرسانی را بزنید. ($_directoryError)',
+                          'The live catalog could not be refreshed; the bundled list is shown. Use the update button to try again. ($_directoryError)',
+                        )
+                      : MiliLocale.t(
+                          'کاتالوگ دریافت نشد: $_directoryError',
+                          'Could not load the directory: $_directoryError',
+                        ),
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.5,
+                    color: _usingBundled ? scheme.tertiary : scheme.error,
+                  ),
+                ),
+              ),
+            ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+            sliver: SliverList.builder(
+              itemCount: locations.length,
+              itemBuilder: (context, index) => Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: _ProtonLocationRow(
+                  location: locations[index],
+                  onUse: () => _useLocation(locations[index]),
+                  onCopy: () => _copy(locations[index]),
+                ),
+              ),
+            ),
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// A compact country picker over the whole catalog, so thousands of locations
+/// stay navigable without scrolling.
+class _CountryPicker extends StatelessWidget {
+  final List<String> countries;
+  final String? selected;
+  final ValueChanged<String?> onSelected;
+
+  const _CountryPicker({
+    required this.countries,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      tooltip: MiliLocale.t('انتخاب کشور', 'Choose a country'),
+      enabled: countries.isNotEmpty,
+      initialValue: selected ?? '',
+      onSelected: (value) => onSelected(value.isEmpty ? null : value),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: '',
+          child: Text(MiliLocale.t('همهٔ کشورها', 'All countries')),
+        ),
+        for (final country in countries)
+          PopupMenuItem(value: country, child: Text(country)),
       ],
+      child: Container(
+        height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Symbols.public_rounded, size: 18, color: scheme.primary),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 110),
+              child: Text(
+                selected ?? MiliLocale.t('کشور', 'Country'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Icon(Symbols.arrow_drop_down_rounded, size: 20, color: scheme.onSurfaceVariant),
+          ],
+        ),
+      ),
     );
   }
 }

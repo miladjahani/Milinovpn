@@ -1451,8 +1451,8 @@ class _ConnectionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       MiliLocale.t(
-                        'نسخه دسکتاپ: هستهٔ Xray همراه برنامه اجرا می‌شود و در حالت VPN (پیش‌فرض) کارت شبکهٔ مجازی می‌سازد؛ ترافیک کل سیستم از تونل عبور می‌کند. اگر ویندوز کارت را نسازد، پروکسی سیستم روی 127.0.0.1:10808 تنظیم می‌شود و «بررسی تونل ویندوز» می‌گوید چرا.',
-                        'Desktop build: the bundled Xray core runs here and, in VPN mode (the default), creates a virtual adapter so the whole system goes through the tunnel. If Windows cannot create it, the system proxy on 127.0.0.1:10808 is used and "Windows tunnel checks" says why.',
+                        'ویندوز موتورهای خودش را دارد: Xray کارت MiliConfig را می‌سازد، Tor به‌صورت tor.exe نیتیو با پل‌ها اجرا می‌شود و Mihomo مانند NekoBox و Throne کارت MiliMihomo را می‌گیرد؛ تونل کل سیستم است و اگر کارتی ساخته نشود، پروکسی سیستم روشن می‌شود. «بررسی تونل ویندوز» دقیقاً می‌گوید کدام‌یک فعال است.',
+                        'Windows runs its own engines: Xray creates the MiliConfig adapter, Tor runs as a native tor.exe with bridges, and Mihomo takes the MiliMihomo adapter the way NekoBox and Throne do. The result is a whole-system tunnel; if no adapter can be created, the system proxy is used. "Windows tunnel checks" says which one is active.',
                       ),
                       style: TextStyle(
                         fontSize: 10.5,
