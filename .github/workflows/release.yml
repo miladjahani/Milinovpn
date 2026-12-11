@@ -367,7 +367,7 @@ jobs:
 
           # Tor Project's official Windows expert bundle (tor.exe + lyrebird + geoip).
           # The published signed sums file decides the hash, so a tampered download fails.
-          $torVersion = '16.0.3'
+          $torVersion = '16.0.4'
           $torFile = "tor-expert-bundle-windows-x86_64-$torVersion.tar.gz"
           $torBase = "https://dist.torproject.org/torbrowser/$torVersion"
           Invoke-WebRequest -UseBasicParsing -Uri "$torBase/$torFile" -OutFile $torFile
