@@ -148,7 +148,6 @@ class MihomoGroupInfo {
           ? Map<String, dynamic>.from(decoded['proxies'] as Map)
           : Map<String, dynamic>.from(decoded);
       final delays = <String, int?>{};
-      final groups = <MihomoGroupInfo>[];
       for (final entry in source.entries) {
         final value = entry.value;
         if (value is! Map) continue;
@@ -158,21 +157,25 @@ class MihomoGroupInfo {
           final last = history.last;
           if (last is Map) delay = (last['delay'] as num?)?.toInt();
         }
-        delays[entry.key] = delay;
+        delays['${entry.key}'] = delay;
       }
+      final groups = <MihomoGroupInfo>[];
       for (final entry in source.entries) {
         final value = entry.value;
         if (value is! Map) continue;
         final all = value['all'];
         if (all is! List) continue;
-        final nodes = <MihomoNodeInfo>[
-          for (final node in all)
-            if ('$node'.isNotEmpty)
-              MihomoNodeInfo('$node', delays['$node']),
-        ];
+        // Keep a sane ceiling so a huge provider cannot freeze the UI thread.
+        final nodes = <MihomoNodeInfo>[];
+        for (final node in all) {
+          final name = '$node'.trim();
+          if (name.isEmpty) continue;
+          if (nodes.length >= 500) break;
+          nodes.add(MihomoNodeInfo(name, delays[name]));
+        }
         groups.add(
           MihomoGroupInfo(
-            name: entry.key,
+            name: '${entry.key}',
             now: value['now']?.toString(),
             nodes: nodes,
             isSelector: '${value['type'] ?? ''}'.toLowerCase().contains('selector'),
@@ -204,7 +207,18 @@ class MihomoController {
   /// Every group the core holds, or an empty list when it is not running.
   static Future<List<MihomoGroupInfo>> groups() async {
     try {
-      if (_usesChannel) return MihomoGroupInfo.parse(await MihomoChannel.proxies());
+      if (_usesChannel) {
+        // The core downloads its providers after setup; the first read can be
+        // empty, so retry a few times instead of showing "no nodes" forever.
+        for (var attempt = 0; attempt < 4; attempt++) {
+          final parsed = MihomoGroupInfo.parse(await MihomoChannel.proxies());
+          if (parsed.isNotEmpty && parsed.any((g) => g.nodes.isNotEmpty)) {
+            return parsed;
+          }
+          if (attempt < 3) await Future.delayed(const Duration(milliseconds: 1200));
+        }
+        return MihomoGroupInfo.parse(await MihomoChannel.proxies());
+      }
       final response = await http
           .get(Uri.parse('$controllerBase/proxies'))
           .timeout(const Duration(seconds: 4));

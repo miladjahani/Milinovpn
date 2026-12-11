@@ -958,7 +958,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> disconnect() async {
     if (!VpnChannel.isSupported) return _disconnectDesktop();
-    await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
+    try {
+      await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
+    } catch (_) {
+      // The core may already be gone; the UI must not stay "connected".
+    } finally {
+      status = VpnStatus.disconnected;
+      error = null;
+      connectedAt = null;
+      needsReconnect = false;
+      _trafficTimer?.cancel();
+      notifyListeners();
+    }
   }
 
   /// Desktop: starts the bundled Xray core with the same config the Android build makes. In VPN
@@ -1206,11 +1217,11 @@ class AppState extends ChangeNotifier {
   /// Stops every engine and restores the system proxy without touching [status], so a
   /// failed start can reset it itself.
   Future<void> _stopDesktopTunnel() async {
-    await windowsMihomo.stop();
-    await windowsTor.stop();
-    await desktopTunnel.stop();
+    try { await windowsMihomo.stop(); } catch (_) {}
+    try { await windowsTor.stop(); } catch (_) {}
+    try { await desktopTunnel.stop(); } catch (_) {}
     desktopTunnel.detachExternal();
-    await SystemProxy.disable();
+    try { await SystemProxy.disable(); } catch (_) {}
   }
 
   /// Called when the desktop window closes: a tunnel (or a system proxy) must never outlive
