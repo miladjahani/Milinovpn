@@ -35,6 +35,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
   int _tested = 0;
   int _total = 0;
   List<MiliScanResult> _liveResults = const [];
+  bool _measuring = false;
 
   int _livePort = 443;
   int _liveSample = 80;
@@ -119,9 +120,8 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
         'concurrency': _liveConcurrency,
       });
     }
-    final pool = List<MiliIpEntry>.of(
-      data.byCountry(_selectedCountry),
-    )..shuffle();
+    final pool = List<MiliIpEntry>.of(data.byCountry(_selectedCountry))
+      ..shuffle();
     final sample = (_liveSample <= 0 ? pool : pool.take(_liveSample)).toList();
     setState(() {
       _scanning = true;
@@ -146,7 +146,12 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
             });
           },
           onDone: () {
-            if (mounted) setState(() => _scanning = false);
+            if (!mounted) return;
+            setState(() => _scanning = false);
+            // A ping only says the port answered; the download stage then puts
+            // real bytes through the fastest few edges and re-ranks by speed.
+            final top = List<MiliScanResult>.of(_liveResults.take(3));
+            if (top.isNotEmpty) unawaited(_measureSpeeds(top));
           },
           onError: (_) {
             if (mounted) setState(() => _scanning = false);
@@ -158,6 +163,31 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
     _liveScanner.cancel();
     _scanSub?.cancel();
     setState(() => _scanning = false);
+  }
+
+  /// Runs a real download through each candidate edge and keeps the rate on its
+  /// row. It is sequential on purpose: three parallel downloads would share the
+  /// same link and report a fraction of the truth.
+  Future<void> _measureSpeeds(List<MiliScanResult> candidates) async {
+    if (_measuring) return;
+    _measuring = true;
+    try {
+      for (final candidate in candidates) {
+        final mbps = await _liveScanner.measureSpeed(candidate);
+        if (!mounted) return;
+        if (mbps == null) continue;
+        setState(() {
+          _liveResults = rankScanResults([
+            for (final result in _liveResults)
+              result.key == candidate.key
+                  ? result.copyWith(mbps: mbps)
+                  : result,
+          ]);
+        });
+      }
+    } finally {
+      _measuring = false;
+    }
   }
 
   Future<void> _pickCountry(MiliIpPoolData data) async {
@@ -197,8 +227,10 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
                   ),
                   items: const [443, 2053, 2083, 2087, 2096, 8443]
                       .map(
-                        (value) =>
-                            DropdownMenuItem(value: value, child: Text('$value')),
+                        (value) => DropdownMenuItem(
+                          value: value,
+                          child: Text('$value'),
+                        ),
                       )
                       .toList(),
                   onChanged: (value) =>
@@ -231,8 +263,10 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
                   ),
                   items: const [800, 1400, 2000, 3000]
                       .map(
-                        (value) =>
-                            DropdownMenuItem(value: value, child: Text('$value')),
+                        (value) => DropdownMenuItem(
+                          value: value,
+                          child: Text('$value'),
+                        ),
                       )
                       .toList(),
                   onChanged: (value) =>
@@ -246,8 +280,10 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
                   ),
                   items: const [8, 16, 32, 48]
                       .map(
-                        (value) =>
-                            DropdownMenuItem(value: value, child: Text('$value')),
+                        (value) => DropdownMenuItem(
+                          value: value,
+                          child: Text('$value'),
+                        ),
                       )
                       .toList(),
                   onChanged: (value) =>
@@ -262,9 +298,9 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
               child: Text(MiliLocale.t('انصراف', 'Cancel')),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(
-                context,
-              ).pop((port, sample, timeout, concurrency)),
+              onPressed: () =>
+                  Navigator.of(context)
+                      .pop((port, sample, timeout, concurrency)),
               child: Text(MiliLocale.t('ذخیره', 'Save')),
             ),
           ],
@@ -697,7 +733,10 @@ class _LiveScanCard extends StatelessWidget {
                 alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
                   onPressed: onShowAll,
-                  icon: const Icon(Symbols.format_list_bulleted_rounded, size: 17),
+                  icon: const Icon(
+                    Symbols.format_list_bulleted_rounded,
+                    size: 17,
+                  ),
                   label: Text(
                     MiliLocale.t(
                       'مشاهده همه (${results.length})',
@@ -831,10 +870,7 @@ class _MiniStat extends StatelessWidget {
             ),
             Text(
               label,
-              style: TextStyle(
-                fontSize: 8.5,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 8.5, color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -895,7 +931,10 @@ class _ResultRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
             ),
             child: Text(
-              '${result.pingMs} ms',
+              result.mbps == null
+                  ? '${result.pingMs} ms'
+                  : '${result.pingMs} ms · ${result.mbps!.toStringAsFixed(1)} Mbps',
+              maxLines: 1,
               style: TextStyle(
                 fontSize: 9.5,
                 fontWeight: FontWeight.w800,
@@ -972,10 +1011,7 @@ class _PoolActionCard extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w800,
-            ),
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 3),
           Text(
@@ -1000,30 +1036,15 @@ class _DeepScanCard extends StatelessWidget {
   const _DeepScanCard({required this.onOpen});
 
   static const _protocols = [
-    (
-      ScanProtocol.warp,
-      'WARP',
-      'WireGuard · UDP',
-      Symbols.shield_rounded,
-    ),
+    (ScanProtocol.warp, 'WARP', 'WireGuard · UDP', Symbols.shield_rounded),
     (
       ScanProtocol.masqueH2,
       'MASQUE H2',
       'HTTP/2 tunnel',
       Symbols.swap_horiz_rounded,
     ),
-    (
-      ScanProtocol.vless,
-      'VLESS',
-      'TLS REAL tunnel',
-      Symbols.bolt_rounded,
-    ),
-    (
-      ScanProtocol.masqueH3,
-      'MASQUE H3',
-      'QUIC · UDP',
-      Symbols.speed_rounded,
-    ),
+    (ScanProtocol.vless, 'VLESS', 'TLS REAL tunnel', Symbols.bolt_rounded),
+    (ScanProtocol.masqueH3, 'MASQUE H3', 'QUIC · UDP', Symbols.speed_rounded),
   ];
 
   @override
@@ -1094,9 +1115,7 @@ class _ProtocolTile extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: accent.withValues(alpha: 0.22),
-            ),
+            border: Border.all(color: accent.withValues(alpha: 0.22)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1111,11 +1130,7 @@ class _ProtocolTile extends StatelessWidget {
                     filled: true,
                   ),
                   const Spacer(),
-                  Icon(
-                    Symbols.north_east_rounded,
-                    size: 15,
-                    color: accent,
-                  ),
+                  Icon(Symbols.north_east_rounded, size: 15, color: accent),
                 ],
               ),
               const SizedBox(height: 10),
@@ -1130,10 +1145,7 @@ class _ProtocolTile extends StatelessWidget {
                 data.$3,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 8.5,
-                  color: scheme.onSurfaceVariant,
-                ),
+                style: TextStyle(fontSize: 8.5, color: scheme.onSurfaceVariant),
               ),
             ],
           ),
@@ -1159,7 +1171,9 @@ class _CountryFilterBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final info = countries.where((country) => country.code == selected).firstOrNull;
+    final info = countries
+        .where((country) => country.code == selected)
+        .firstOrNull;
     final label = info == null
         ? MiliLocale.t('همه کشورها', 'All countries')
         : '${countryFlag(info.code)}  ${info.name}';
@@ -1228,10 +1242,7 @@ class _CountryScanSheet extends StatefulWidget {
   final List<MiliCountryInfo> countries;
   final String selected;
 
-  const _CountryScanSheet({
-    required this.countries,
-    required this.selected,
-  });
+  const _CountryScanSheet({required this.countries, required this.selected});
 
   @override
   State<_CountryScanSheet> createState() => _CountryScanSheetState();
@@ -1273,9 +1284,8 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
           children: [
             Text(
               MiliLocale.t('اسکن به تفکیک کشور', 'Scan by country'),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-              ),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 3),
             Text(
@@ -1293,7 +1303,10 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
             BentoSearchField(
               controller: _search,
               value: _query,
-              hint: MiliLocale.t('جستجوی کشور یا کد…', 'Search country or code…'),
+              hint: MiliLocale.t(
+                'جستجوی کشور یا کد…',
+                'Search country or code…',
+              ),
               onChanged: (value) => setState(() => _query = value),
               onClear: () {
                 _search.clear();
@@ -1318,8 +1331,7 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
                       onTap: () => _pick(''),
                     );
                   }
-                  final country =
-                      filtered[index - (query.isEmpty ? 1 : 0)];
+                  final country = filtered[index - (query.isEmpty ? 1 : 0)];
                   return _CountryRow(
                     flag: countryFlag(country.code),
                     title: country.name,
@@ -1393,7 +1405,11 @@ class _CountryRow extends StatelessWidget {
                 ),
               ),
               if (selected)
-                Icon(Symbols.check_circle_rounded, size: 19, color: scheme.primary),
+                Icon(
+                  Symbols.check_circle_rounded,
+                  size: 19,
+                  color: scheme.primary,
+                ),
             ],
           ),
         ),
@@ -1418,11 +1434,7 @@ class _ScannerFootnote extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
       child: Row(
         children: [
-          Icon(
-            Symbols.info_rounded,
-            size: 14,
-            color: scheme.onSurfaceVariant,
-          ),
+          Icon(Symbols.info_rounded, size: 14, color: scheme.onSurfaceVariant),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -1589,9 +1601,7 @@ class _PoolSheetState extends State<_PoolSheet> {
               ChoiceChip(
                 selected: _country.isEmpty,
                 visualDensity: VisualDensity.compact,
-                label: Text(
-                  MiliLocale.t('همه', 'All'),
-                ),
+                label: Text(MiliLocale.t('همه', 'All')),
                 onSelected: (_) => setState(() => _country = ''),
               ),
               for (final country in widget.data.countries)
@@ -1603,8 +1613,7 @@ class _PoolSheetState extends State<_PoolSheet> {
                     label: Text(
                       '${countryFlag(country.code)} ${country.code} (${country.count})',
                     ),
-                    onSelected: (_) =>
-                        setState(() => _country = country.code),
+                    onSelected: (_) => setState(() => _country = country.code),
                   ),
                 ),
             ],

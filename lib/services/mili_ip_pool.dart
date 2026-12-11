@@ -8,12 +8,28 @@ class MiliIpEntry {
   final String ip;
   final String country;
 
-  const MiliIpEntry({required this.ip, required this.country});
+  /// Port the source list reported for this endpoint (default 443).
+  final int port;
 
-  factory MiliIpEntry.fromJson(Map<String, dynamic> j) => MiliIpEntry(
-    ip: '${j['ip'] ?? ''}'.trim(),
-    country: '${j['country'] ?? ''}'.trim().toUpperCase(),
-  );
+  const MiliIpEntry({
+    required this.ip,
+    required this.country,
+    this.port = 443,
+  });
+
+  factory MiliIpEntry.fromJson(Map<String, dynamic> j) {
+    final rawPort = (j['port'] as num?)?.toInt() ?? 443;
+    return MiliIpEntry(
+      ip: '${j['ip'] ?? ''}'.trim(),
+      country: '${j['country'] ?? ''}'.trim().toUpperCase(),
+      port: rawPort > 0 && rawPort < 65536 ? rawPort : 443,
+    );
+  }
+
+  bool get isIpv6 => ip.contains(':');
+
+  /// `ip:port`, with IPv6 wrapped in brackets so it is a valid endpoint.
+  String get endpoint => isIpv6 ? '[$ip]:$port' : '$ip:$port';
 }
 
 class MiliCountryInfo {
@@ -146,10 +162,18 @@ class MiliIpPoolData {
   }
 
   /// Picks [count] random unique IPs (optionally filtered by [countryCode]).
+  ///
+  /// The picked IPs are written into proxy profiles, which always dial port
+  /// 443, so IPv4 entries on 443 are used first and anything else only fills
+  /// the remaining slots. IPv6 literals are left to the scanner.
   List<String> pickRandom({int count = 8, String? countryCode, Random? rng}) {
-    final pool = byCountry(countryCode).map((e) => e.ip).toList();
-    pool.shuffle(rng ?? Random());
-    return pool.take(count).toList();
+    final pool = byCountry(countryCode).where((e) => !e.isIpv6).toList();
+    final random = rng ?? Random();
+    pool.shuffle(random);
+    final preferred = pool.where((e) => e.port == 443);
+    final other = pool.where((e) => e.port != 443);
+    final ordered = [...preferred, ...other].map((e) => e.ip).toList();
+    return ordered.take(count).toList();
   }
 }
 

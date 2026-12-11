@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import '../services/masque.dart';
 import '../services/warp.dart';
+import 'bento_size.dart';
 
 // region json helpers
 
@@ -589,11 +590,11 @@ class VlessSettings {
       upstreamProxy: _strOrNull(j['upstreamProxy']),
       proxyIps: _strList(j['proxyIps'], d.proxyIps),
       fallbackUrl: _strOrNull(j['fallbackUrl']),
-      placement: _choice(
-        _str(j['placement'], d.placement),
-        const {'auto', 'smart', 'targeted'},
-        d.placement,
-      ),
+      placement: _choice(_str(j['placement'], d.placement), const {
+        'auto',
+        'smart',
+        'targeted',
+      }, d.placement),
       placementRegion: _str(j['placementRegion'], d.placementRegion),
     );
   }
@@ -1277,8 +1278,10 @@ class DeviceSettings {
 
   /// Every bento size the dashboard understands. `1x2` is a tall half-width
   /// card and `2x3` is a full-width hero, so a card can be any of five shapes
-  /// instead of three.
-  static const dashboardSizeChoices = {'1x1', '1x2', '2x1', '2x2', '2x3'};
+  /// instead of three. Decimal shapes such as `1.5x1.5` are valid as well:
+  /// [BentoSize.tryParse] accepts half steps between the presets.
+  static bool isDashboardSize(String value) =>
+      BentoSize.tryParse(value) != null;
 
   /// The selected deployment: `<account id>/<workers or pages>`; empty for the first one.
   final String deployment;
@@ -1354,7 +1357,10 @@ class DeviceSettings {
       lanSharing: _bool(lan['enabled'], d.lanSharing),
       lanUsername: _strOrNull(lan['username']),
       lanPassword: _strOrNull(lan['password']),
-      engine: _choice(_str(j['engine'], d.engine), const {'xray', 'mihomo'}, d.engine),
+      engine: _choice(_str(j['engine'], d.engine), const {
+        'xray',
+        'mihomo',
+      }, d.engine),
       connectionType: switch (type) {
         'normal' || 'fragment' => 'worker',
         'warpPro' => 'warp',
@@ -1368,11 +1374,12 @@ class DeviceSettings {
         const {'normal', 'fragment', 'browserDialer'},
         d.workerVariant,
       ),
-      workerProtocol: _choice(
-        connection['workerProtocol'],
-        const {'vless_ws', 'vless_xhttp', 'trojan_ws', 'shadowsocks_ws'},
-        d.workerProtocol,
-      ),
+      workerProtocol: _choice(connection['workerProtocol'], const {
+        'vless_ws',
+        'vless_xhttp',
+        'trojan_ws',
+        'shadowsocks_ws',
+      }, d.workerProtocol),
       warpVariant: _choice(
         _str(connection['warpVariant'], legacyVariant('warpPro', 'obfuscated')),
         const {'normal', 'obfuscated'},
@@ -1401,7 +1408,10 @@ class DeviceSettings {
         'JetBrainsMono',
         'system',
       }, d.fontFamily),
-      fontScale: _double(theme['fontScale'], d.fontScale).clamp(0.9, 1.3).toDouble(),
+      fontScale: _double(
+        theme['fontScale'],
+        d.fontScale,
+      ).clamp(0.9, 1.3).toDouble(),
       dashboardCards: _strList(
         dashboard['cards'],
         d.dashboardCards,
@@ -1409,27 +1419,26 @@ class DeviceSettings {
       dashboardSizes: {
         ...d.dashboardSizes,
         for (final e in dashboardSizes.entries)
-          if (dashboardCardIds.contains(e.key) &&
-              dashboardSizeChoices.contains('${e.value}'))
-            e.key: '${e.value}',
+          if (dashboardCardIds.contains(e.key) && isDashboardSize('${e.value}'))
+            e.key: BentoSize.parse('${e.value}').id,
       },
       motionEnabled: _bool(ui['motion'], d.motionEnabled),
-      pageTransition: _choice(
-        ui['pageTransition'],
-        const {'fade', 'zoom', 'slide'},
-        d.pageTransition,
-      ),
-      tabTransition: _choice(
-        ui['tabTransition'],
-        const {'fade', 'slide', 'scale', 'lift'},
-        d.tabTransition,
-      ),
+      pageTransition: _choice(ui['pageTransition'], const {
+        'fade',
+        'zoom',
+        'slide',
+      }, d.pageTransition),
+      tabTransition: _choice(ui['tabTransition'], const {
+        'fade',
+        'slide',
+        'scale',
+        'lift',
+      }, d.tabTransition),
       meshBackground: _bool(ui['mesh'], d.meshBackground),
       deployment: _str(j['deployment'], d.deployment),
       scanners: {
         for (final e in _map(j['scanners']).entries)
-          if (e.value is Map)
-            e.key: Map<String, dynamic>.from(e.value as Map),
+          if (e.value is Map) e.key: Map<String, dynamic>.from(e.value as Map),
       },
       setupDone: _bool(j['setupDone'], d.setupDone),
     );
@@ -1469,10 +1478,7 @@ class DeviceSettings {
       'font': fontFamily,
       'fontScale': fontScale,
     },
-    'dashboard': {
-      'cards': dashboardCards,
-      'sizes': dashboardSizes,
-    },
+    'dashboard': {'cards': dashboardCards, 'sizes': dashboardSizes},
     'ui': {
       'motion': motionEnabled,
       'pageTransition': pageTransition,

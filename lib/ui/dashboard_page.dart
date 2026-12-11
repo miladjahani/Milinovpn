@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../models/bento_size.dart';
 import '../models/settings.dart';
 import '../platform_support.dart';
 import '../services/easy_mode.dart';
@@ -120,113 +121,209 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
 
   void _setSize(BuildContext context, AppState state, String id) {
     final scheme = Theme.of(context).colorScheme;
+    final current = BentoSize.parse(state.device.dashboardSizes[id]);
+    void save(BentoSize size) {
+      final next = Map<String, String>.of(state.device.dashboardSizes)
+        ..[id] = size.id;
+      state.write('device.dashboard.sizes', next);
+    }
+
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
       builder: (context) {
-        final current = state.device.dashboardSizes[id] ?? '1x1';
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  MiliLocale.t('اندازه کارت', 'Card size'),
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  MiliLocale.t(
-                    'چیدمان بنتو را دقیقاً مطابق سلیقه‌ات بساز.',
-                    'Shape the bento layout exactly the way you want.',
-                  ),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 9,
-                  runSpacing: 9,
+        var columns = current.columns;
+        var rows = current.rows;
+        return StatefulBuilder(
+          builder: (context, update) {
+            final preview = BentoSize(columns, rows);
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final (size, label, ratio) in const [
-                      ('1x1', 'کوچک', '1 × 1'),
-                      ('1x2', 'بلند', '1 × 2'),
-                      ('2x1', 'پهن', '2 × 1'),
-                      ('2x2', 'بزرگ', '2 × 2'),
-                      ('2x3', 'قهرمان', '2 × 3'),
-                    ]) ...[
-                      SizedBox(
-                        width: (MediaQuery.sizeOf(context).width - 36 - 27) / 3,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () {
-                            final next = Map<String, String>.of(
-                              state.device.dashboardSizes,
-                            )..[id] = size;
-                            state.write('device.dashboard.sizes', next);
-                            Navigator.of(context).pop();
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: current == size
-                                  ? scheme.primaryContainer
-                                  : scheme.surfaceContainerHigh,
+                    Text(
+                      MiliLocale.t('اندازه کارت', 'Card size'),
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      MiliLocale.t(
+                        'چیدمان بنتو را دقیقاً مطابق سلیقه‌ات بساز؛ نیم‌بر و اندازه‌های اعشاری هم هست.',
+                        'Shape the bento layout exactly the way you want; half steps and decimal sizes are here too.',
+                      ),
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 9,
+                      runSpacing: 9,
+                      children: [
+                        for (final (size, label, ratio) in const [
+                          (BentoSize(1, 1), 'کوچک', '1 × 1'),
+                          (BentoSize(1, 2), 'بلند', '1 × 2'),
+                          (BentoSize(2, 1), 'پهن', '2 × 1'),
+                          (BentoSize(2, 2), 'بزرگ', '2 × 2'),
+                          (BentoSize(2, 3), 'قهرمان', '2 × 3'),
+                        ]) ...[
+                          SizedBox(
+                            width:
+                                (MediaQuery.sizeOf(context).width - 36 - 27) /
+                                3,
+                            child: InkWell(
                               borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: current == size
-                                    ? scheme.primary
-                                    : scheme.outlineVariant,
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                Container(
-                                  height: 42,
-                                  width: double.infinity,
-                                  decoration: BoxDecoration(
-                                    color: scheme.primary.withValues(
-                                      alpha: current == size ? 0.20 : 0.08,
-                                    ),
-                                    borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                save(size);
+                                Navigator.of(context).pop();
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 220),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: current == size
+                                      ? scheme.primaryContainer
+                                      : scheme.surfaceContainerHigh,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: current == size
+                                        ? scheme.primary
+                                        : scheme.outlineVariant,
                                   ),
-                                  child: Center(
-                                    child: Text(
-                                      ratio,
-                                      style: TextStyle(
-                                        color: scheme.primary,
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 11,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      height: 42,
+                                      width: double.infinity,
+                                      decoration: BoxDecoration(
+                                        color: scheme.primary.withValues(
+                                          alpha: current == size ? 0.20 : 0.08,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Center(
+                                        child: Text(
+                                          ratio,
+                                          style: TextStyle(
+                                            color: scheme.primary,
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 11,
+                                          ),
+                                        ),
                                       ),
                                     ),
-                                  ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      label,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  label,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            MiliLocale.t('اندازه اعشاری', 'Decimal size'),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
+                        Text(
+                          '${preview.id} · ${BentoSize.format(preview.columns)} × ${BentoSize.format(preview.rows)}',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            color: scheme.primary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      MiliLocale.t(
+                        'عرض (نیم‌بر × ۰٫۵)',
+                        'Width (half steps × 0.5)',
                       ),
-                    ],
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Slider(
+                      value: columns,
+                      min: BentoSize.minColumns,
+                      max: BentoSize.maxColumns,
+                      divisions: 6,
+                      label: BentoSize.format(columns),
+                      onChanged: (value) => update(() => columns = value),
+                    ),
+                    Text(
+                      MiliLocale.t('ارتفاع', 'Height'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Slider(
+                      value: rows,
+                      min: BentoSize.minRows,
+                      max: BentoSize.maxRows,
+                      divisions: 10,
+                      label: BentoSize.format(rows),
+                      onChanged: (value) => update(() => rows = value),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => update(() {
+                              columns = BentoSize.presets.first.columns;
+                              rows = BentoSize.presets.first.rows;
+                            }),
+                            child: Text(MiliLocale.t('بازنشانی', 'Reset')),
+                          ),
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () {
+                              save(preview);
+                              Navigator.of(context).pop();
+                            },
+                            child: Text(
+                              MiliLocale.t('اعمال اندازه', 'Apply size'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -261,19 +358,15 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
     final scheme = theme.colorScheme;
     final connected = state.isConnected;
     final busy = state.isBusy;
-    final failed = state.status == VpnStatus.disconnected && state.error != null;
+    final failed =
+        state.status == VpnStatus.disconnected && state.error != null;
     final cards = state.device.dashboardCards;
     final hidden = DeviceSettings.dashboardCardIds
         .where((id) => !cards.contains(id))
         .toList();
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        miliHomeTopInset(context) + 8,
-        16,
-        108,
-      ),
+      padding: EdgeInsets.fromLTRB(16, miliHomeTopInset(context) + 8, 16, 108),
       children: [
         const UpdateBanner(),
         if (state.needsReconnect)
@@ -337,8 +430,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
             final half = (width - kBentoGap) / 2;
             final children = <Widget>[];
             for (final id in cards) {
-              final size = state.device.dashboardSizes[id] ?? '1x1';
-              final cardWidth = size.startsWith('1') ? half : full;
+              final bento = BentoSize.parse(state.device.dashboardSizes[id]);
+              final cardWidth = bento.width(width, kBentoGap);
               children.add(
                 _BentoEditSlot(
                   key: ValueKey(id),
@@ -350,20 +443,13 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                   onResize: () => _setSize(context, state, id),
                   onHide: () => _hideCard(state, id),
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: switch (size) {
-                        '1x2' => 320,
-                        '2x1' => 178,
-                        '2x2' => 264,
-                        '2x3' => 396,
-                        _ => 158,
-                      },
-                    ),
+                    constraints: BoxConstraints(minHeight: bento.minHeight),
                     child: _buildCard(
                       context,
                       state,
                       id,
-                      compact: size.startsWith('1'),
+                      compact: bento.compact,
+                      size: bento,
                     ),
                   ),
                 ),
@@ -406,6 +492,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
     AppState state,
     String id, {
     required bool compact,
+    required BentoSize size,
   }) {
     return switch (id) {
       'connection' => _ConnectionCard(
@@ -428,6 +515,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
       'toolbox' => _ToolboxCard(
         state: state,
         compact: compact,
+        size: size,
         onOpenScanner: widget.onOpenScanner,
       ),
       'engine' => _InfoCard(
@@ -617,9 +705,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
   }
 
   void _openPage(Widget page) {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => page));
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
   }
 
   Future<void> _showCardsSheet(BuildContext context, AppState state) async {
@@ -706,9 +792,7 @@ class _DashboardHeading extends StatelessWidget {
               color: scheme.primaryContainer.withValues(alpha: 0.7),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
-                side: BorderSide(
-                  color: scheme.primary.withValues(alpha: 0.22),
-                ),
+                side: BorderSide(color: scheme.primary.withValues(alpha: 0.22)),
               ),
               child: IconButton(
                 tooltip: MiliLocale.t('ویرایش داشبورد', 'Edit dashboard'),
@@ -817,9 +901,7 @@ class _BentoEditSlot extends StatelessWidget {
         width: width,
         child: TweenAnimationBuilder<double>(
           tween: Tween(begin: 0.96, end: 1),
-          duration: animate
-              ? const Duration(milliseconds: 280)
-              : Duration.zero,
+          duration: animate ? const Duration(milliseconds: 280) : Duration.zero,
           curve: Curves.easeOutBack,
           builder: (context, value, child) =>
               Transform.scale(scale: value, child: child),
@@ -958,8 +1040,7 @@ class _Wiggle extends StatefulWidget {
   State<_Wiggle> createState() => _WiggleState();
 }
 
-class _WiggleState extends State<_Wiggle>
-    with SingleTickerProviderStateMixin {
+class _WiggleState extends State<_Wiggle> with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 180),
@@ -1020,10 +1101,7 @@ class _HiddenCardSlot extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(kBentoRadius),
-            border: Border.all(
-              color: scheme.outlineVariant,
-              width: 1,
-            ),
+            border: Border.all(color: scheme.outlineVariant, width: 1),
             color: scheme.surfaceContainerLow.withValues(alpha: 0.45),
           ),
           child: Column(
@@ -1130,7 +1208,10 @@ class _HiddenCardSlot extends StatelessWidget {
     MiliLocale.t('حساب‌های کلادفلر', 'Cloudflare accounts'),
     Symbols.cloud_rounded,
   ),
-  'tor' => (MiliLocale.t('پل تور', 'Tor bridges'), Symbols.travel_explore_rounded),
+  'tor' => (
+    MiliLocale.t('پل تور', 'Tor bridges'),
+    Symbols.travel_explore_rounded,
+  ),
   'appearance' => (
     MiliLocale.t('ظاهر و تم', 'Appearance'),
     Symbols.palette_rounded,
@@ -1187,7 +1268,9 @@ class _DashboardCardFrame extends StatelessWidget {
               Icon(
                 icon,
                 size: 16,
-                color: highlight ? (accent ?? scheme.primary) : scheme.onSurfaceVariant,
+                color: highlight
+                    ? (accent ?? scheme.primary)
+                    : scheme.onSurfaceVariant,
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -1364,19 +1447,15 @@ class _ConnectionCard extends StatelessWidget {
         : state.mode == ConnectionMode.worker
         ? '${modeName(state.mode)} · ${protocolLabel(state.device.workerProtocol)}'
         : modeName(state.mode);
-    void openEngine() => Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const EngineSettingsPage()),
-    );
+    void openEngine() => Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const EngineSettingsPage()));
 
     return BentoSurface(
       highlight: connected,
       accent: connected ? scheme.primary : null,
       onTap: state.isMihomo
           ? openEngine
-          : () => openCoreStatusSheet(
-              context,
-              onManageNodes: onManageNodes,
-            ),
+          : () => openCoreStatusSheet(context, onManageNodes: onManageNodes),
       padding: const EdgeInsets.all(17),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1492,7 +1571,10 @@ class _ConnectionCard extends StatelessWidget {
                   children: [
                     Text(
                       switch (state.status) {
-                        VpnStatus.connected => MiliLocale.t('متصل', 'Connected'),
+                        VpnStatus.connected => MiliLocale.t(
+                          'متصل',
+                          'Connected',
+                        ),
                         VpnStatus.connecting => MiliLocale.t(
                           'در حال اتصال',
                           'Connecting',
@@ -1501,9 +1583,10 @@ class _ConnectionCard extends StatelessWidget {
                           'در حال قطع',
                           'Disconnecting',
                         ),
-                        VpnStatus.disconnected => state.error != null
-                            ? MiliLocale.t('خطا', 'Failed')
-                            : MiliLocale.t('متوقف', 'Stopped'),
+                        VpnStatus.disconnected =>
+                          state.error != null
+                              ? MiliLocale.t('خطا', 'Failed')
+                              : MiliLocale.t('متوقف', 'Stopped'),
                       },
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontSize: compact ? 23 : 29,
@@ -1621,11 +1704,7 @@ class _ConnectionCard extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
                 child: Row(
                   children: [
-                    Icon(
-                      Symbols.hub_rounded,
-                      size: 18,
-                      color: scheme.primary,
-                    ),
+                    Icon(Symbols.hub_rounded, size: 18, color: scheme.primary),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -1633,7 +1712,10 @@ class _ConnectionCard extends StatelessWidget {
                         children: [
                           Text(
                             state.isMihomo
-                                ? MiliLocale.t('اشتراک‌های Mihomo', 'Mihomo subscriptions')
+                                ? MiliLocale.t(
+                                    'اشتراک‌های Mihomo',
+                                    'Mihomo subscriptions',
+                                  )
                                 : exitLabel(state),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1682,10 +1764,10 @@ class _ConnectionCard extends StatelessWidget {
                   onTap: state.isBusy
                       ? null
                       : () => state.setAppMode(
-                            state.device.appMode == AppMode.vpn
-                                ? AppMode.proxy
-                                : AppMode.vpn,
-                          ),
+                          state.device.appMode == AppMode.vpn
+                              ? AppMode.proxy
+                              : AppMode.vpn,
+                        ),
                 ),
                 BettboxChip(
                   icon: Symbols.exit_to_app_rounded,
@@ -1858,9 +1940,9 @@ class _QuotaCard extends StatelessWidget {
     return _DashboardCardFrame(
       title: MiliLocale.t('سهمیه ورکر · ۲۴ ساعت', 'Worker quota · 24h'),
       icon: Symbols.cloud_done_rounded,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const CfAccountsPage()),
-      ),
+      onTap: () =>
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const CfAccountsPage())),
       action: IconButton(
         visualDensity: VisualDensity.compact,
         onPressed: state.loadingUsage ? null : state.refreshUsage,
@@ -1899,9 +1981,7 @@ class _QuotaCard extends StatelessWidget {
                         fontSize: compact ? 20 : 25,
                         fontWeight: FontWeight.w900,
                         letterSpacing: -0.5,
-                        fontFeatures: const [
-                          FontFeature.tabularFigures(),
-                        ],
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     if (!compact) ...[
@@ -1911,9 +1991,7 @@ class _QuotaCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 10,
                           color: scheme.onSurfaceVariant,
-                          fontFeatures: const [
-                            FontFeature.tabularFigures(),
-                          ],
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
@@ -2066,17 +2144,17 @@ class _NetworkCardState extends State<_NetworkCard> {
                         ? (network.isEmpty ? place : '$place · $network')
                         : (state.isConnected
                               ? MiliLocale.t('خروجی تونل', 'Tunnel exit')
-                              : MiliLocale.t('اتصال مستقیم', 'Direct connection')))
+                              : MiliLocale.t(
+                                  'اتصال مستقیم',
+                                  'Direct connection',
+                                )))
                   : MiliLocale.t(
                       'برای نمایش آی‌پی دوبار بزنید',
                       'Double-tap to reveal the IP',
                     ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 9.5,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -2113,11 +2191,7 @@ class _QuickCard extends StatelessWidget {
           child: Column(
             children: [
               for (var i = 0; i < actions.length; i++) ...[
-                _QuickRow(
-                  action: actions[i],
-                  state: state,
-                  compact: compact,
-                ),
+                _QuickRow(action: actions[i], state: state, compact: compact),
                 if (i < actions.length - 1)
                   Divider(
                     height: 10,
@@ -2198,7 +2272,9 @@ class _QuickRow extends StatelessWidget {
                 height: 15,
                 padding: const EdgeInsets.all(2),
                 decoration: BoxDecoration(
-                  color: _value ? scheme.primary : scheme.surfaceContainerHighest,
+                  color: _value
+                      ? scheme.primary
+                      : scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Align(
@@ -2210,7 +2286,9 @@ class _QuickRow extends StatelessWidget {
                     height: 11,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: _value ? scheme.onPrimary : scheme.onSurfaceVariant,
+                      color: _value
+                          ? scheme.onPrimary
+                          : scheme.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -2231,11 +2309,16 @@ class _QuickRow extends StatelessWidget {
 class _ToolboxCard extends StatelessWidget {
   final AppState state;
   final bool compact;
+
+  /// The card's own footprint: a bigger card shows more tools, with larger
+  /// icons and labels, so the toolbox always matches the space it has.
+  final BentoSize size;
   final VoidCallback onOpenScanner;
 
   const _ToolboxCard({
     required this.state,
     required this.compact,
+    required this.size,
     required this.onOpenScanner,
   });
 
@@ -2258,68 +2341,109 @@ class _ToolboxCard extends StatelessWidget {
         MiliLocale.t('وضعیت هسته', 'Core status'),
         () => openCoreStatusSheet(context),
       ),
+      (Symbols.radar_rounded, MiliLocale.t('اسکنر', 'Scanner'), onOpenScanner),
       (
-        Symbols.radar_rounded,
-        MiliLocale.t('اسکنر', 'Scanner'),
-        onOpenScanner,
+        Symbols.dns_rounded,
+        MiliLocale.t('DNS', 'DNS'),
+        () =>
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const DnsPage())),
+      ),
+      (
+        Symbols.alt_route_rounded,
+        MiliLocale.t('مسیریابی', 'Routing'),
+        () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const RoutingHubPage())),
+      ),
+      (
+        Symbols.article_rounded,
+        MiliLocale.t('لاگ زنده', 'Live logs'),
+        () =>
+            Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const LogPage())),
+      ),
+      (
+        Symbols.apps_rounded,
+        MiliLocale.t('همه ابزارها', 'All tools'),
+        () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const MiliToolboxPage())),
       ),
     ];
+    final visible = tools.take(size.toolSlots).toList();
+    // Half-width cards stack two tiles per row; wider ones use four.
+    final columns = size.columns <= 1 ? 2 : 4;
+    final iconSize = size.toolIconSize;
+    final labelSize = size.toolLabelSize;
     return _DashboardCardFrame(
       title: MiliLocale.t('جعبه‌ابزار', 'Toolbox'),
       icon: Symbols.construction_rounded,
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const MiliToolboxPage()),
-      ),
+      onTap: () =>
+          Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const MiliToolboxPage())),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              for (var i = 0; i < tools.length; i++) ...[
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: tools[i].$3,
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 5 : 8,
-                        vertical: compact ? 9 : 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh.withValues(
-                          alpha: 0.54,
-                        ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const gap = 7.0;
+              final itemWidth =
+                  (constraints.maxWidth - gap * (columns - 1)) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (var i = 0; i < visible.length; i++)
+                    SizedBox(
+                      width: itemWidth,
+                      child: InkWell(
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: scheme.outlineVariant.withValues(alpha: 0.55),
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(
-                            tools[i].$1,
-                            size: compact ? 17 : 20,
-                            color: i == 0 ? scheme.primary : scheme.onSurfaceVariant,
+                        onTap: visible[i].$3,
+                        child: Container(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 5 : 8,
+                            vertical: compact ? 9 : 11,
                           ),
-                          const SizedBox(height: 6),
-                          Text(
-                            tools[i].$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: compact ? 8.5 : 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: scheme.onSurface,
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerHigh.withValues(
+                              alpha: 0.54,
+                            ),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: scheme.outlineVariant.withValues(
+                                alpha: 0.55,
+                              ),
                             ),
                           ),
-                        ],
+                          child: Column(
+                            children: [
+                              Icon(
+                                visible[i].$1,
+                                size: iconSize,
+                                color: i == 0
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                visible[i].$2,
+                                maxLines: 2,
+                                textAlign: TextAlign.center,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: labelSize,
+                                  height: 1.15,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                if (i < tools.length - 1) const SizedBox(width: 7),
-              ],
-            ],
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           Row(
@@ -2406,10 +2530,7 @@ class _DashboardFooter extends StatelessWidget {
                     ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 9.8,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 9.8, color: scheme.onSurfaceVariant),
             ),
           ),
           TextButton.icon(
@@ -2444,9 +2565,8 @@ class _DashboardCardsSheet extends StatelessWidget {
           children: [
             Text(
               MiliLocale.t('کارت‌های داشبورد', 'Dashboard cards'),
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w900,
-              ),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 4),
             Text(
@@ -2524,7 +2644,10 @@ class _DashboardCardsSheet extends StatelessWidget {
                 },
                 icon: const Icon(Symbols.restart_alt_rounded, size: 18),
                 label: Text(
-                  MiliLocale.t('بازگردانی چیدمان پیش‌فرض', 'Restore default layout'),
+                  MiliLocale.t(
+                    'بازگردانی چیدمان پیش‌فرض',
+                    'Restore default layout',
+                  ),
                 ),
               ),
             ),
