@@ -4,9 +4,12 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
+import '../services/mihomo_channel.dart';
+import '../services/mihomo_controller.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
+import 'mihomo_routes_page.dart';
 import 'mili_i18n.dart';
 
 /// Manage the alternate Mihomo core: its own encrypted subscription list,
@@ -21,6 +24,42 @@ class MihomoPage extends StatefulWidget {
 
 class _MihomoPageState extends State<MihomoPage> {
   bool _busy = false;
+  bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Usage and expiry come from the panels' own header; ask once when the page
+    // opens, so the numbers are current without a tap.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshInfo(AppScope.read(context));
+    });
+  }
+
+  Future<void> _refreshInfo(AppState state) async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    await state.refreshMihomoProviderInfo();
+    if (mounted) setState(() => _refreshing = false);
+  }
+
+  Future<void> _refreshProvider(AppState state) async {
+    if (!state.isConnected || !state.isMihomo) {
+      await _refreshInfo(state);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      for (var i = 0; i < state.mihomoSubscriptions.length; i++) {
+        await MihomoChannel.refreshProvider('mili_$i');
+      }
+      await _refreshInfo(state);
+    } catch (_) {
+      // The provider is updated again on the next connection.
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _addSubscription(AppState state) async {
     final url = TextEditingController();
@@ -239,6 +278,40 @@ class _MihomoPageState extends State<MihomoPage> {
                     ],
                   ),
                 ),
+                const SizedBox(height: 12),
+                BentoSurface(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const MihomoRoutesPage()),
+                  ),
+                  child: ListTile(
+                    leading: const Icon(Symbols.alt_route_rounded, size: 21),
+                    title: Text(
+                      MiliLocale.t('مسیرها و نودها', 'Routes and nodes'),
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    subtitle: Text(
+                      MiliLocale.t(
+                        'هوش مصنوعی، پخش ویدیو، توسعه و شبکه‌های اجتماعی؛ هر کدام با نود خودش',
+                        'AI, streaming, development and social, each with its own node',
+                      ),
+                      maxLines: 2,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: BentoTag(
+                      MiliLocale.t(
+                        '${state.mihomoRoutes.groups.where((g) => g.enabled).length} مسیر',
+                        '${state.mihomoRoutes.groups.where((g) => g.enabled).length} routes',
+                      ),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 14),
                 Row(
                   children: [
@@ -250,6 +323,17 @@ class _MihomoPageState extends State<MihomoPage> {
                           fontWeight: FontWeight.w900,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: MiliLocale.t('به‌روزرسانی حجم', 'Refresh usage'),
+                      onPressed: _refreshing ? null : () => _refreshInfo(state),
+                      icon: _refreshing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Symbols.refresh_rounded, size: 19),
                     ),
                     TextButton.icon(
                       onPressed: _busy ? null : () => _addSubscription(state),
@@ -315,19 +399,51 @@ class _MihomoPageState extends State<MihomoPage> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              subtitle: Text(
-                                Uri.tryParse(item.url)?.host ?? item.url,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    Uri.tryParse(item.url)?.host ?? item.url,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  _ProviderUsage(
+                                    info: state.mihomoProviderInfo[item.url],
+                                  ),
+                                ],
                               ),
-                              trailing: IconButton(
-                                tooltip: MiliLocale.t('حذف', 'Remove'),
-                                onPressed: _busy ? null : () => _remove(state, item),
-                                icon: const Icon(Symbols.delete_rounded, size: 19),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: MiliLocale.t(
+                                      'به‌روزرسانی اشتراک',
+                                      'Refresh subscription',
+                                    ),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _refreshProvider(state),
+                                    icon: const Icon(
+                                      Symbols.sync_rounded,
+                                      size: 19,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: MiliLocale.t('حذف', 'Remove'),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _remove(state, item),
+                                    icon: const Icon(
+                                      Symbols.delete_rounded,
+                                      size: 19,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -351,6 +467,78 @@ class _MihomoPageState extends State<MihomoPage> {
           ),
         );
       },
+    );
+  }
+}
+
+/// What a panel says about its own plan: used, left and the days to the end.
+class _ProviderUsage extends StatelessWidget {
+  final MihomoProviderInfo? info;
+
+  const _ProviderUsage({required this.info});
+
+  static String _size(int bytes) {
+    if (bytes <= 0) return '0';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+    }
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final value = info;
+    if (value == null) {
+      return Text(
+        MiliLocale.t('حجم و انقضا خوانده نشده', 'Usage and expiry not read yet'),
+        style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
+      );
+    }
+    final days = value.daysLeft;
+    final parts = <String>[
+      if (value.total > 0)
+        MiliLocale.t(
+          '${_size(value.used)} از ${_size(value.total)}',
+          '${_size(value.used)} of ${_size(value.total)}',
+        )
+      else if (value.used > 0)
+        MiliLocale.t('${_size(value.used)} مصرف', '${_size(value.used)} used'),
+      if (days != null)
+        days >= 0
+            ? MiliLocale.t('$days روز مانده', '$days days left')
+            : MiliLocale.t('منقضی شده', 'Expired'),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (value.fraction != null) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: value.fraction,
+              minHeight: 4,
+              backgroundColor: scheme.surfaceContainerHighest,
+            ),
+          ),
+          const SizedBox(height: 4),
+        ],
+        Text(
+          value.error != null && parts.isEmpty
+              ? value.error!
+              : parts.join(' · '),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 9.5,
+            height: 1.35,
+            color: value.error != null ? scheme.error : scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }

@@ -16,6 +16,8 @@ import '../desktop/system_proxy.dart';
 import '../desktop/windows_engines.dart';
 import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
+import '../models/mihomo_routes.dart';
+import '../services/mihomo_controller.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
 import '../platform_support.dart';
@@ -49,6 +51,8 @@ class AppState extends ChangeNotifier {
   static const _kDevice = 'device';
   static const _kSecretAccounts = 'cloudflareAccounts';
   static const _kMihomoSubs = 'mihomoSubscriptions';
+  static const _kMihomoRoutes = 'mihomoRoutes';
+  static const _kMihomoProviderInfo = 'mihomoProviderInfo';
   static const _kProtonIdentity = 'protonIdentity';
   static const _kProtonProfiles = 'protonProfiles';
   static const _kProtonCertificate = 'protonCertificateExpiry';
@@ -76,6 +80,13 @@ class AppState extends ChangeNotifier {
   /// The independent Mihomo engine's subscriptions. Kept encrypted like the
   /// Cloudflare credentials because subscription URLs often carry tokens.
   List<MihomoSubscription> mihomoSubscriptions = [];
+
+  /// The Mihomo engine's routes (AI, streaming, development, social, global),
+  /// each with its own node. Not secret: it holds names and domains only.
+  MihomoRoutes mihomoRoutes = MihomoRoutes.defaults;
+
+  /// The usage and expiry the subscription panels last reported, by URL.
+  Map<String, MihomoProviderInfo> mihomoProviderInfo = const {};
 
   /// Every deployment of the accounts in use: those with both Workers and Pages deployed.
   List<({SavedCfAccount account, Deployment deployment})> get deployments => [
@@ -431,6 +442,47 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Replaces the Mihomo routes and keeps the next connection in step.
+  Future<void> saveMihomoRoutes(MihomoRoutes value) async {
+    mihomoRoutes = value;
+    await _prefs.setString(_kMihomoRoutes, value.encode());
+    if (isConnected && isMihomo) needsReconnect = true;
+    notifyListeners();
+  }
+
+  /// Downloads the usage and expiry of every Mihomo subscription that can
+  /// report them. A failure keeps the last numbers and says why.
+  Future<void> refreshMihomoProviderInfo() async {
+    if (mihomoSubscriptions.isEmpty) return;
+    final next = Map<String, MihomoProviderInfo>.of(mihomoProviderInfo);
+    var changed = false;
+    await Future.wait([
+      for (final item in mihomoSubscriptions)
+        MihomoController.subscriptionInfo(item.url).then((info) {
+          if (info.ok) {
+            next[item.url] = info;
+            changed = true;
+          } else {
+            next[item.url] = MihomoProviderInfo(
+              upload: next[item.url]?.upload ?? 0,
+              download: next[item.url]?.download ?? 0,
+              total: next[item.url]?.total ?? 0,
+              expire: next[item.url]?.expire ?? 0,
+              error: info.error,
+            );
+            changed = true;
+          }
+        }),
+    ]);
+    if (!changed) return;
+    mihomoProviderInfo = Map.unmodifiable(next);
+    await _prefs.setString(
+      _kMihomoProviderInfo,
+      MihomoProviderInfo.encodeMap(mihomoProviderInfo),
+    );
+    notifyListeners();
+  }
+
   void setThemeColor(ThemeColor value) =>
       write('device.theme.color', value.name);
 
@@ -499,6 +551,10 @@ class AppState extends ChangeNotifier {
     _stored = Profile.fromJson(_decodeMap(_prefs.getString(_kProfile)))
         .updated('vless', null);
     device = DeviceSettings.fromJson(_decodeMap(_prefs.getString(_kDevice)));
+    mihomoRoutes = MihomoRoutes.decode(_prefs.getString(_kMihomoRoutes));
+    mihomoProviderInfo = MihomoProviderInfo.decodeMap(
+      _prefs.getString(_kMihomoProviderInfo),
+    );
     if (_prefs.containsKey('configOverrides')) {
       await _prefs.remove('configOverrides');
     }
@@ -867,8 +923,8 @@ class AppState extends ChangeNotifier {
         if (mihomoSubscriptions.isEmpty) {
           throw StateError('Add a Mihomo subscription first');
         }
-        await MihomoChannel.setup(
-          MihomoConfigBuilder.build(mihomoSubscriptions),
+                    await MihomoChannel.setup(
+          MihomoConfigBuilder.build(mihomoSubscriptions, routes: mihomoRoutes),
         );
         await MihomoChannel.start();
         return;
@@ -1046,7 +1102,9 @@ class AppState extends ChangeNotifier {
         await windowsMihomo.start(
           MihomoConfigBuilder.build(
             mihomoSubscriptions,
+            routes: mihomoRoutes,
             desktopTun: wholeSystem,
+            desktopController: true,
           ),
           wholeSystem: wholeSystem,
           wintun: wholeSystem

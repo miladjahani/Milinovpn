@@ -15,6 +15,7 @@ MiliConfig VPN brings customizable Cloudflare Workers & Pages deployment, **VLES
 
 - **One-Tap Cloudflare Deployment:** Guided Setup Wizard deploys private Workers & Pages directly from the app using your own Cloudflare account (with Domain Fronting, ECH, and Tor fallback).
 - **Multi-Protocol Core:** Native Go Xray-core (`xray/`), Psiphon (`psiphon/`), Tor + lyrebird, WARP, MASQUE and Serverless, each with live status and node selection.
+- **Mihomo with routes:** the alternate Clash/Mihomo engine gives each purpose its own node — AI, streaming, development, social and the rest — picks it by hand or by speed, reads live node delays from the running core on Android and Windows, and shows each subscription's used traffic, plan and expiry days.
 - **Bento Dashboard & Settings:** three focused tabs (Dashboard, Scanner, Settings), a modular 1x1/2x1/2x2 dashboard with drag-and-resize editing, expandable tools for speed, core, IP/DNS and configurable quick settings, plus a unified expressive settings centre.
 - **Built-in REAL Scanner (`scanner/`):** Scan live Cloudflare IPs and WARP/MASQUE endpoints tuned to your ISP.
 - **Mili Hub Built-In:**
