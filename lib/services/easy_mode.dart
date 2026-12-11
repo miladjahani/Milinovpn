@@ -70,6 +70,12 @@ class EasyCandidate {
   final String? chainName;
   final String? chainLink;
 
+  /// Worker mode: the deployment this route dials and the wire protocol it uses.
+  /// The smart engine walks every protocol of a deployment before it gives up on
+  /// the host, the way a user would try each setting by hand.
+  final String? deploymentKey;
+  final String? workerProtocol;
+
   const EasyCandidate({
     required this.mode,
     required this.label,
@@ -81,6 +87,8 @@ class EasyCandidate {
     this.chainId,
     this.chainName,
     this.chainLink,
+    this.deploymentKey,
+    this.workerProtocol,
   });
 
   EasyCandidate withLatency(int? value) => EasyCandidate(
@@ -94,22 +102,32 @@ class EasyCandidate {
     chainId: chainId,
     chainName: chainName,
     chainLink: chainLink,
+    deploymentKey: deploymentKey,
+    workerProtocol: workerProtocol,
   );
 
-  /// Identifies this exact route (a chain, a Proton profile, a connection type), so a
-  /// failure is remembered against the node that failed rather than its whole mode.
-  String get key => chainId ?? chainName ?? mode.name;
+  /// Identifies this exact route (a chain, a Proton profile, a deployment on one
+  /// protocol), so a failure is remembered against the node that failed rather
+  /// than its whole mode.
+  String get key =>
+      chainId ??
+      chainName ??
+      (deploymentKey == null ? mode.name : '$deploymentKey:$workerProtocol');
 
   /// Lower is better. A route that never answered costs [unreachableCost]; each
   /// recent failure adds [failurePenalty]; a verified exit gets a small bonus.
+  /// Worker and Pages deployments get [deploymentBonus] on top: the app is built
+  /// around them, and they are the routes the user wants first.
   double get score {
     final base = (latencyMs ?? unreachableCost).toDouble();
-    return base + failures * failurePenalty - (verified ? verifiedBonus : 0);
+    final preferred = mode == ConnectionMode.worker ? deploymentBonus : 0;
+    return base + failures * failurePenalty - (verified ? verifiedBonus : 0) - preferred;
   }
 
   static const unreachableCost = 4000;
   static const failurePenalty = 600;
   static const verifiedBonus = 150;
+  static const deploymentBonus = 120;
 }
 
 /// Orders [candidates] for the smart engine: available routes first, best score
@@ -124,9 +142,10 @@ List<EasyCandidate> rankEasyCandidates(Iterable<EasyCandidate> candidates) {
   return ranked;
 }
 
-/// How many routes the engine tries before giving up. Four covers a blocked worker, a
-/// dead node, a WARP endpoint and still leaves one more honest attempt.
-const easyAttemptLimit = 4;
+/// How many routes the engine tries before giving up. Six covers a blocked worker
+/// protocol, a second worker protocol, a Pages deployment, a dead node, a WARP
+/// endpoint and still leaves one more honest attempt.
+const easyAttemptLimit = 6;
 
 /// A route that answered is preferred over one that never did, even when the
 /// unreachable one has a lower static estimate.

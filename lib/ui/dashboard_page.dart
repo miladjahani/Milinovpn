@@ -150,14 +150,19 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                Row(
+                Wrap(
+                  spacing: 9,
+                  runSpacing: 9,
                   children: [
                     for (final (size, label, ratio) in const [
                       ('1x1', 'کوچک', '1 × 1'),
+                      ('1x2', 'بلند', '1 × 2'),
                       ('2x1', 'پهن', '2 × 1'),
                       ('2x2', 'بزرگ', '2 × 2'),
+                      ('2x3', 'قهرمان', '2 × 3'),
                     ]) ...[
-                      Expanded(
+                      SizedBox(
+                        width: (MediaQuery.sizeOf(context).width - 36 - 27) / 3,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(18),
                           onTap: () {
@@ -216,7 +221,6 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                           ),
                         ),
                       ),
-                      if (size != '2x2') const SizedBox(width: 9),
                     ],
                   ],
                 ),
@@ -347,11 +351,13 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                   onHide: () => _hideCard(state, id),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: size == '2x2'
-                          ? 264
-                          : size == '2x1'
-                          ? 178
-                          : 158,
+                      minHeight: switch (size) {
+                        '1x2' => 320,
+                        '2x1' => 178,
+                        '2x2' => 264,
+                        '2x3' => 396,
+                        _ => 158,
+                      },
                     ),
                     child: _buildCard(
                       context,

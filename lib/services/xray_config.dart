@@ -1295,7 +1295,10 @@ class XrayConfigBuilder {
       if (hosts.isNotEmpty) 'hosts': hosts,
       'servers': servers,
       'queryStrategy': isWarp && !ipv6 ? 'UseIPv4' : 'UseSystem',
-      if (isServerlessPacket || isServerlessDns) 'enableParallelQuery': true,
+      // Ask every resolver at once and take the first answer that arrives. One
+      // blocked DoH endpoint (8.8.8.8 is filtered on some networks, Windows included)
+      // no longer turns every lookup — and so every TLS handshake — into a failure.
+      'enableParallelQuery': true,
       'tag': 'dns',
     };
   }

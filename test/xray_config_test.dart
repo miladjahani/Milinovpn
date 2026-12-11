@@ -915,10 +915,11 @@ void main() {
       ]);
       expect(dns['hosts']['dns.google'], ['8.8.8.8', '8.8.4.4']);
       expect(dns['hosts']['cloudflare-dns.com'], ['cloudflare.com']);
-      // Other types keep serial queries.
+      // Every mode races its resolvers: one blocked DoH endpoint must not stop a
+      // worker deployment from resolving its own host.
       final worker =
           (await builder({}).build(ConnectionMode.worker)).config['dns'] as Map;
-      expect(worker['enableParallelQuery'], isNull);
+      expect(worker['enableParallelQuery'], isTrue);
     },
   );
 

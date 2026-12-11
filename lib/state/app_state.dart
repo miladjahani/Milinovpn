@@ -1921,10 +1921,16 @@ class AppState extends ChangeNotifier {
       String? chainId,
       String? chainName,
       String? chainLink,
+      String? deploymentKey,
+      String? workerProtocol,
     }) {
       // A failure is remembered against the exact route, so one dead node does not
-      // demote its whole protocol.
-      final key = chainId ?? chainName ?? mode.name;
+      // demote its whole protocol, and one blocked worker protocol does not hide
+      // the deployment's other protocols.
+      final key =
+          chainId ??
+          chainName ??
+          (deploymentKey == null ? mode.name : '$deploymentKey:$workerProtocol');
       candidates.add(
         EasyCandidate(
           mode: mode,
@@ -1937,6 +1943,8 @@ class AppState extends ChangeNotifier {
           chainId: chainId,
           chainName: chainName,
           chainLink: chainLink,
+          deploymentKey: deploymentKey,
+          workerProtocol: workerProtocol,
         ),
       );
     }
@@ -1953,9 +1961,51 @@ class AppState extends ChangeNotifier {
       );
     }
 
-    final workerHost = worker?.customDomain ?? worker?.host;
-    if (deployments.isNotEmpty && workerHost != null) {
-      add(ConnectionMode.worker, 'Worker', endpoint: workerHost);
+    // Worker and Pages deployments are the routes this app is built around, so the
+    // engine gives each of them the full setting ladder: the protocol in use first,
+    // then the other three. A blocked WebSocket path still leaves XHTTP, Trojan and
+    // Shadowsocks to try on the same host, which is exactly what a user would do by
+    // hand in Settings.
+    const workerProtocols = <String>[
+      'vless_ws',
+      'vless_xhttp',
+      'trojan_ws',
+      'shadowsocks_ws',
+    ];
+    final ladder = <String>[
+      device.workerProtocol,
+      for (final p in workerProtocols)
+        if (p != device.workerProtocol) p,
+    ];
+    final chosenKey = selected == null
+        ? null
+        : deploymentKey(selected!.account, selected!.deployment);
+    final deployTargets = allNodes
+        ? deployments.take(3).toList()
+        : deployments
+              .where(
+                (d) =>
+                    chosenKey == null ||
+                    deploymentKey(d.account, d.deployment) == chosenKey,
+              )
+              .take(1)
+              .toList();
+    for (final target in deployTargets) {
+      final host = target.deployment.customDomain ?? target.deployment.host;
+      final pages = target.deployment.type == WorkerType.pages;
+      final key = deploymentKey(target.account, target.deployment);
+      // The selected deployment tries every protocol; the others get the protocol
+      // already in use, so a long list of deployments cannot exhaust the attempts.
+      final protocols = allNodes && chosenKey == key ? ladder : ladder.take(1);
+      for (final protocol in protocols) {
+        add(
+          ConnectionMode.worker,
+          '${pages ? 'Pages' : 'Worker'} · ${_protocolShortName(protocol)}',
+          endpoint: host,
+          deploymentKey: key,
+          workerProtocol: protocol,
+        );
+      }
     }
     final warp = _splitEndpoint(profile.warp.endpoints.firstOrNull ?? '');
     if (profile.warp.account != null && warp != null) {
@@ -2012,7 +2062,27 @@ class AppState extends ChangeNotifier {
     return measured;
   }
 
+  /// A short protocol name for the easy-mode label.
+  static String _protocolShortName(String protocol) => switch (protocol) {
+    'vless_xhttp' => 'XHTTP',
+    'trojan_ws' => 'Trojan',
+    'shadowsocks_ws' => 'SS',
+    _ => 'VLESS',
+  };
+
   Future<void> _applyEasyCandidate(EasyCandidate candidate) async {
+    if (candidate.workerProtocol != null) {
+      write('device.connection.workerProtocol', candidate.workerProtocol);
+    }
+    if (candidate.deploymentKey != null) {
+      final target = deployments
+          .where(
+            (d) =>
+                deploymentKey(d.account, d.deployment) == candidate.deploymentKey,
+          )
+          .firstOrNull;
+      if (target != null) selectDeployment(target.account, target.deployment);
+    }
     if (candidate.chainLink != null) {
       final chain = ChainProxy(
         id: newChainId(),

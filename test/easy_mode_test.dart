@@ -19,7 +19,7 @@ EasyCandidate _candidate(
 void main() {
   test('ranks the fastest answered route first', () {
     final ranked = rankEasyCandidates([
-      _candidate(ConnectionMode.worker, latency: 120),
+      _candidate(ConnectionMode.worker, latency: 300),
       _candidate(ConnectionMode.warp, latency: 40),
       _candidate(ConnectionMode.psiphon, latency: 300),
     ]);
@@ -76,12 +76,14 @@ void main() {
       _candidate(ConnectionMode.tor, latency: 200),
       _candidate(ConnectionMode.psiphon, latency: 100),
       _candidate(ConnectionMode.masque, latency: 300),
+      _candidate(ConnectionMode.node, latency: 500),
+      _candidate(ConnectionMode.serverless, latency: 600),
     ]);
     expect(attempts, hasLength(easyAttemptLimit));
     expect(attempts.first.mode, ConnectionMode.psiphon);
     // Answered routes come first, fastest first; the dead worker route is ranked last and
-    // falls outside the attempts.
-    expect(attempts.map((c) => c.latencyMs), [100, 200, 300, 400]);
+    // falls outside the attempts even with the worker bonus.
+    expect(attempts.map((c) => c.latencyMs), [100, 200, 300, 400, 500, 600]);
     expect(attempts.map((c) => c.mode), isNot(contains(ConnectionMode.worker)));
   });
 

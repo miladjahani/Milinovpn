@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../services/local_proxy.dart';
+import '../services/speed_test.dart';
 import '../services/my_ip.dart';
 import '../state/app_state.dart';
 import 'bettbox_widgets.dart';
@@ -142,65 +143,52 @@ class _SpeedTestToolState extends State<_SpeedTestTool> {
   double _mbps = 0;
   int? _latencyMs;
   int _downloadedBytes = 0;
+  double _upMbps = 0;
+  int _uploadedBytes = 0;
+  String _stage = '';
   String? _error;
   final List<double> _samples = List<double>.filled(16, 0, growable: true);
   int _rev = 0;
 
   Future<void> _run() async {
+    if (_running) return;
     setState(() {
       _running = true;
       _mbps = 0;
+      _upMbps = 0;
       _latencyMs = null;
       _downloadedBytes = 0;
+      _uploadedBytes = 0;
       _error = null;
       _samples.fillRange(0, _samples.length, 0);
       _rev++;
     });
     final client = _clientForState(context);
-    try {
-      // 1. Measure HTTP latency
-      final pingSw = Stopwatch()..start();
-      await client
-          .get(Uri.parse('https://speed.cloudflare.com/__down?bytes=0'))
-          .timeout(const Duration(seconds: 10));
-      pingSw.stop();
-      if (mounted) setState(() => _latencyMs = pingSw.elapsedMilliseconds);
-
-      // 2. Measure download throughput (10 MB Cloudflare speed endpoint)
-      final req = http.Request(
-        'GET',
-        Uri.parse('https://speed.cloudflare.com/__down?bytes=10000000'),
-      );
-      final resp = await client.send(req).timeout(const Duration(seconds: 25));
-      final sw = Stopwatch()..start();
-      int bytes = 0;
-      int lastMarkMs = 0;
-      await for (final chunk in resp.stream) {
-        if (!mounted || !_running) break;
-        bytes += chunk.length;
-        final ms = sw.elapsedMilliseconds;
-        if (ms - lastMarkMs >= 200 && ms > 0) {
-          lastMarkMs = ms;
-          final curMbps = (bytes * 8) / (ms * 1000.0);
-          _samples.add(curMbps * 1024);
-          if (_samples.length > 20) _samples.removeAt(0);
-          setState(() {
-            _downloadedBytes = bytes;
-            _mbps = curMbps;
-            _rev++;
-          });
-        }
-      }
-      sw.stop();
-      if (mounted && sw.elapsedMilliseconds > 0) {
+    final runner = SpeedTestRunner(
+      onProgress: (report, stage) {
+        if (!mounted) return;
         setState(() {
-          _downloadedBytes = bytes;
-          _mbps = (bytes * 8) / (sw.elapsedMilliseconds * 1000.0);
+          if (report.pingMs != null) _latencyMs = report.pingMs;
+          if (report.downMbps > 0) {
+            _mbps = report.downMbps;
+            _downloadedBytes = report.bytesDown;
+            _samples.add(report.downMbps);
+            if (_samples.length > 20) _samples.removeAt(0);
+          }
+          if (report.upMbps > 0) {
+            _upMbps = report.upMbps;
+            _uploadedBytes = report.bytesUp;
+          }
+          _stage = stage;
           _rev++;
         });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      },
+    );
+    try {
+      final report = await runner.run(client);
+      if (mounted) setState(() => _error = report.failureNotice);
+    } catch (error) {
+      if (mounted) setState(() => _error = describeNetworkError(error));
     } finally {
       client.close();
       if (mounted) setState(() => _running = false);
@@ -258,15 +246,50 @@ class _SpeedTestToolState extends State<_SpeedTestTool> {
                 height: 70,
               ),
               const SizedBox(height: 12),
-              Text(
-                MiliLocale.t(
-                  'داده دریافت‌شده: ${formatBytes(_downloadedBytes)}',
-                  'Downloaded: ${formatBytes(_downloadedBytes)}',
-                ),
-                style: _tabular.copyWith(
-                  fontSize: 12,
-                  color: scheme.onSurfaceVariant,
-                ),
+              Row(
+                children: [
+                  Icon(
+                    Symbols.arrow_downward_rounded,
+                    size: 14,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    MiliLocale.t(
+                      'دانلود: ${_mbps.toStringAsFixed(1)} Mbps · ${formatBytes(_downloadedBytes)}',
+                      'Download: ${_mbps.toStringAsFixed(1)} Mbps · ${formatBytes(_downloadedBytes)}',
+                    ),
+                    style: _tabular.copyWith(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(
+                    Symbols.arrow_upward_rounded,
+                    size: 14,
+                    color: scheme.tertiary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    MiliLocale.t(
+                      _uploadedBytes > 0
+                          ? 'آپلود: ${_upMbps.toStringAsFixed(1)} Mbps · ${formatBytes(_uploadedBytes)}'
+                          : 'آپلود: در حال اندازه‌گیری…',
+                      _uploadedBytes > 0
+                          ? 'Upload: ${_upMbps.toStringAsFixed(1)} Mbps · ${formatBytes(_uploadedBytes)}'
+                          : 'Upload: not measured yet',
+                    ),
+                    style: _tabular.copyWith(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
               if (_error != null) ...[
                 const SizedBox(height: 6),

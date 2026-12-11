@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/settings.dart';
 import '../services/local_proxy.dart';
 import '../services/my_ip.dart';
+import '../services/speed_test.dart';
 import '../services/vpn_channel.dart';
 import '../services/xray_config.dart';
 import '../state/app_state.dart';
@@ -270,7 +271,6 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
   Future<void> _run() async {
     if (_running) return;
     final state = AppScope.read(context);
-    final messenger = ScaffoldMessenger.of(context);
     setState(() {
       _running = true;
       _stage = MiliLocale.t('اندازه‌گیری تأخیر…', 'Measuring latency…');
@@ -287,116 +287,54 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
     final client = state.isConnected
         ? proxiedClient(LocalProxy.port)
         : http.Client();
-    try {
-      final latencies = <int>[];
-      var failures = 0;
-      for (var i = 0; i < 8; i++) {
-        final stopwatch = Stopwatch()..start();
-        try {
-          await client
-              .get(
-                Uri.parse(
-                  'https://speed.cloudflare.com/__down?bytes=0&t=${DateTime.now().microsecondsSinceEpoch}',
-                ),
-                headers: const {'Cache-Control': 'no-store'},
-              )
-              .timeout(const Duration(seconds: 8));
-          stopwatch.stop();
-          latencies.add(stopwatch.elapsedMilliseconds);
-        } catch (_) {
-          failures++;
-        }
-      }
-      if (latencies.isNotEmpty) {
-        final ping = latencies.reduce((a, b) => a + b) / latencies.length;
-        var jitterTotal = 0.0;
-        for (var i = 1; i < latencies.length; i++) {
-          jitterTotal += (latencies[i] - latencies[i - 1]).abs();
-        }
-        if (mounted) {
-          setState(() {
-            _ping = ping.round();
-            _jitter = latencies.length > 1
-                ? (jitterTotal / (latencies.length - 1)).round()
-                : 0;
-            _loss = ((failures / 8) * 100).round();
-          });
-        }
-      } else {
-        failures = 8;
-      }
-      if (!mounted) return;
-
-      setState(() => _stage = MiliLocale.t('تست دانلود…', 'Testing download…'));
-      final downloadStopwatch = Stopwatch()..start();
-      final request = http.Request('GET', Uri.parse(_servers[_server].downloadUrl))
-        ..headers['Cache-Control'] = 'no-store';
-      final response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 32));
-      var downloaded = 0;
-      var lastSampleAt = 0;
-      await for (final chunk in response.stream) {
-        if (!mounted || !_running) break;
-        downloaded += chunk.length;
-        final elapsed = downloadStopwatch.elapsedMilliseconds;
-        if (elapsed - lastSampleAt >= 250 && elapsed > 0) {
-          lastSampleAt = elapsed;
-          final mbps = downloaded * 8 / elapsed / 1000;
-          if (mounted) {
-            setState(() {
-              _down = mbps;
-              _samples.add(mbps);
-              if (_samples.length > 32) _samples.removeAt(0);
-              _revision++;
-            });
-          }
-        }
-      }
-      downloadStopwatch.stop();
-      final finalDown = downloadStopwatch.elapsedMilliseconds <= 0
-          ? 0.0
-          : downloaded * 8 / downloadStopwatch.elapsedMilliseconds / 1000;
-      if (mounted) setState(() => _down = finalDown);
-
-      if (_servers[_server].supportsUpload) {
+    // Every stage reports on its own: a blocked download still leaves a real
+    // upload number, and a dead mirror is replaced instead of shown as zero.
+    final runner = SpeedTestRunner(
+      onProgress: (report, stage) {
         if (!mounted) return;
-        setState(() => _stage = MiliLocale.t('تست آپلود…', 'Testing upload…'));
-        final payload = Uint8List(4 * 1024 * 1024);
-        final uploadStopwatch = Stopwatch()..start();
-        final upload = await client
-            .post(
-              Uri.parse('https://speed.cloudflare.com/__up'),
-              headers: const {'Content-Type': 'application/octet-stream'},
-              body: payload,
-            )
-            .timeout(const Duration(seconds: 30));
-        uploadStopwatch.stop();
-        if (upload.statusCode < 400 && mounted) {
-          setState(() {
-            _up =
-                payload.length *
-                8 /
-                uploadStopwatch.elapsedMilliseconds /
-                1000;
-          });
-        }
-      }
-
-      if (mounted) {
-        final result = _SpeedResult(
+        setState(() {
+          _stage = switch (stage) {
+            'latency' => MiliLocale.t('اندازه‌گیری تأخیر…', 'Measuring latency…'),
+            'download' => MiliLocale.t('تست دانلود…', 'Testing download…'),
+            'upload' => MiliLocale.t('تست آپلود…', 'Testing upload…'),
+            _ => MiliLocale.t('پایان تست', 'Finishing the test…'),
+          };
+          if (report.pingMs != null) _ping = report.pingMs;
+          _jitter = report.jitterMs;
+          _loss = report.lossPercent;
+          if (report.downMbps > 0) {
+            _down = report.downMbps;
+            _samples.add(report.downMbps);
+            if (_samples.length > 48) _samples.removeAt(0);
+            _revision++;
+          }
+          if (report.upMbps > 0) _up = report.upMbps;
+        });
+      },
+    );
+    try {
+      final report = await runner.run(client, startMirror: _server);
+      if (!mounted) return;
+      setState(() {
+        _down = report.downMbps;
+        _up = report.upMbps;
+        _ping = report.pingMs ?? _ping;
+        _error = report.failureNotice;
+        _stage = '';
+      });
+      await _saveResult(
+        _SpeedResult(
           at: DateTime.now(),
-          down: _down,
-          up: _up,
-          ping: _ping ?? 0,
-          jitter: _jitter,
-          loss: _loss,
-          server: _servers[_server].name,
-        );
-        await _saveResult(result);
-      }
+          down: report.downMbps,
+          up: report.upMbps,
+          ping: report.pingMs ?? 0,
+          jitter: report.jitterMs,
+          loss: report.lossPercent,
+          server: report.server.isEmpty ? _servers[_server].name : report.server,
+        ),
+      );
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) setState(() => _error = describeNetworkError(error));
     } finally {
       client.close();
       if (mounted) {
@@ -404,8 +342,6 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
           _running = false;
           _stage = '';
         });
-      } else {
-        messenger.hideCurrentSnackBar();
       }
     }
   }

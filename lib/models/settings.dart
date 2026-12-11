@@ -1275,7 +1275,10 @@ class DeviceSettings {
     'about': '1x1',
   };
 
-  static const dashboardSizeChoices = {'1x1', '2x1', '2x2'};
+  /// Every bento size the dashboard understands. `1x2` is a tall half-width
+  /// card and `2x3` is a full-width hero, so a card can be any of five shapes
+  /// instead of three.
+  static const dashboardSizeChoices = {'1x1', '1x2', '2x1', '2x2', '2x3'};
 
   /// The selected deployment: `<account id>/<workers or pages>`; empty for the first one.
   final String deployment;
