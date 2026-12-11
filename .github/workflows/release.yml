@@ -197,6 +197,8 @@ jobs:
           prerelease: false
           make_latest: true
           fail_on_unmatched_files: true
+          # A re-run of a release that exists must replace its assets, not fail on them.
+          overwrite_files: true
           files: |
             dist/*.apk
             dist/SHA256SUMS
@@ -314,6 +316,7 @@ jobs:
           tag_name: v${{ env.VERSION }}
           draft: false
           make_latest: true
+          overwrite_files: true
           files: |
             dist/*linux-x64.tar.gz
             dist/SHA256SUMS-linux
@@ -333,7 +336,18 @@ jobs:
         with:
           node-version: lts/*
 
-      - uses: subosito/flutter-action@v2
+      # Downloading the SDK is the one step that fails for reasons outside the repo, so it
+      # gets a second try instead of losing the Windows installer for the whole release.
+      - id: flutter-first-try
+        uses: subosito/flutter-action@v2
+        continue-on-error: true
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - if: steps.flutter-first-try.outcome == 'failure'
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.7
           channel: stable
@@ -447,6 +461,7 @@ jobs:
           tag_name: v${{ env.VERSION }}
           draft: false
           make_latest: true
+          overwrite_files: true
           files: |
             dist/*windows-x64-setup.exe
             dist/SHA256SUMS-windows.txt
