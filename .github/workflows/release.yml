@@ -337,8 +337,9 @@ jobs:
           node-version: lts/*
 
       # Downloading the SDK is the one step that fails for reasons outside the repo, so it
-      # gets a second try instead of losing the Windows installer for the whole release.
-      - id: flutter-first-try
+      # gets three tries instead of losing the Windows installer for the whole release.
+      # Each try may fail without stopping the job; the check below reports it once.
+      - id: flutter-try-1
         uses: subosito/flutter-action@v2
         continue-on-error: true
         with:
@@ -346,12 +347,32 @@ jobs:
           channel: stable
           cache: true
 
-      - if: steps.flutter-first-try.outcome == 'failure'
+      - if: steps.flutter-try-1.outcome == 'failure'
+        id: flutter-try-2
         uses: subosito/flutter-action@v2
+        continue-on-error: true
         with:
           flutter-version: 3.47.7
           channel: stable
           cache: true
+
+      - if: steps.flutter-try-1.outcome == 'failure' && steps.flutter-try-2.outcome == 'failure'
+        id: flutter-try-3
+        uses: subosito/flutter-action@v2
+        continue-on-error: true
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: Flutter is available
+        shell: bash
+        run: |
+          if ! command -v flutter >/dev/null 2>&1; then
+            echo "::error::The Flutter SDK could not be downloaded after three tries; the Windows installer was not built."
+            exit 1
+          fi
+          flutter --version
 
       - name: Assets the desktop build needs
         shell: bash
