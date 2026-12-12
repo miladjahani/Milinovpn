@@ -198,6 +198,26 @@ tun:
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;
       final label = route.groupName;
+      // A hand-picked node can die while the tunnel stays up, and a `select`
+      // group never moves by itself. Every select route therefore carries a
+      // url-test companion as its first member, so the core can switch to a
+      // living node without the user reconnecting.
+      final autoLabel = label.startsWith('$groupName-')
+          ? '$groupName-AUTO-${label.substring(groupName.length + 1)}'
+          : '$label auto';
+      if (route.mode != MihomoRouteMode.auto) {
+        groups
+          ..writeln('  - name: $autoLabel')
+          ..writeln('    type: url-test')
+          ..writeln('    url: ${_yaml(healthUrl)}')
+          ..writeln('    interval: $healthInterval')
+          ..writeln('    tolerance: 50');
+        if (useList.isNotEmpty) {
+          groups
+            ..writeln('    use:')
+            ..writeln(useList);
+        }
+      }
       groups
         ..writeln('  - name: $label')
         ..writeln('    type: ${route.mode == MihomoRouteMode.auto ? 'url-test' : 'select'}');
@@ -206,6 +226,10 @@ tun:
           ..writeln('    url: ${_yaml(healthUrl)}')
           ..writeln('    interval: $healthInterval')
           ..writeln('    tolerance: 50');
+      } else {
+        groups
+          ..writeln('    proxies:')
+          ..writeln('      - ${_yaml(autoLabel)}');
       }
       // A purpose route never falls back to direct: its domains either go
       // through a subscription node or nowhere, whatever the lock says.
