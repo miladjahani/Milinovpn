@@ -7,6 +7,8 @@
 # Project
 !/.gitignore
 !/README.md
+!/docs/
+!/docs/**
 !/RELEASE_NOTES.md
 !/LICENSE
 !/pubspec.yaml
