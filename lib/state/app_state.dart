@@ -993,6 +993,9 @@ class AppState extends ChangeNotifier {
             'The Mihomo subscription loaded no node. Check the URL and try again.',
           );
         }
+        // Fill the dashboard delay card at once, so it is in step with the
+        // connection instead of staying empty until the ping button is pressed.
+        await _refreshMihomoPing();
         return;
       }
       if (!await VpnChannel.prepare(vpn: !proxyMode)) {
@@ -1020,6 +1023,25 @@ class AppState extends ChangeNotifier {
       status = VpnStatus.disconnected;
       error = e is StateError ? e.message : '$e';
       notifyListeners();
+    }
+  }
+
+  /// Asks the Mihomo core to test its nodes and shows the best delay.
+  Future<void> _refreshMihomoPing() async {
+    try {
+      final groups = await MihomoController.testGroup(
+        MihomoConfigBuilder.groupName,
+      );
+      final delays = <int>[
+        for (final group in groups)
+          for (final node in group.nodes)
+            if (node.delay != null && node.delay! > 0) node.delay!,
+      ];
+      if (delays.isEmpty) return;
+      pingMs = delays.reduce((a, b) => a < b ? a : b);
+      notifyListeners();
+    } catch (_) {
+      // Testing is best effort; the ping button retries.
     }
   }
 
