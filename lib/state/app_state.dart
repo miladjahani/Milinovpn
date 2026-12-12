@@ -966,7 +966,21 @@ class AppState extends ChangeNotifier {
         }
         _activeEngine = 'mihomo';
         await MihomoChannel.setup(
-          MihomoConfigBuilder.build(mihomoSubscriptions, routes: mihomoRoutes),
+          MihomoConfigBuilder.build(
+            mihomoSubscriptions,
+            routes: mihomoRoutes,
+            mixedPort: device.mihomoMixedPort,
+            mode: device.mihomoMode,
+            logLevel: device.mihomoLogLevel,
+            ipv6: device.mihomoIpv6,
+            unifiedDelay: device.mihomoUnifiedDelay,
+            tcpConcurrent: device.mihomoTcpConcurrent,
+            allowLan: device.mihomoAllowLan,
+            testUrlOverride: device.mihomoTestUrl,
+            healthInterval: device.mihomoHealthInterval,
+            healthTimeout: device.mihomoHealthTimeout,
+            providerInterval: device.mihomoProviderInterval,
+          ),
         );
         await MihomoChannel.start();
         // A running TUN is not a working connection: the subscription is
@@ -1193,6 +1207,17 @@ class AppState extends ChangeNotifier {
             routes: mihomoRoutes,
             desktopTun: wholeSystem,
             desktopController: true,
+            mixedPort: device.mihomoMixedPort,
+            mode: device.mihomoMode,
+            logLevel: device.mihomoLogLevel,
+            ipv6: device.mihomoIpv6,
+            unifiedDelay: device.mihomoUnifiedDelay,
+            tcpConcurrent: device.mihomoTcpConcurrent,
+            allowLan: device.mihomoAllowLan,
+            testUrlOverride: device.mihomoTestUrl,
+            healthInterval: device.mihomoHealthInterval,
+            healthTimeout: device.mihomoHealthTimeout,
+            providerInterval: device.mihomoProviderInterval,
           ),
           wholeSystem: wholeSystem,
           wintun: wholeSystem

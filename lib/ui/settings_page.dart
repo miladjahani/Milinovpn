@@ -13,6 +13,7 @@ import 'cf_accounts_page.dart';
 import 'cloudflare_scanner_page.dart';
 import 'dns_page.dart';
 import 'expressive.dart';
+import 'mihomo_settings_page.dart';
 import 'mili_i18n.dart';
 import 'fragments_page.dart';
 import 'noises_page.dart';
@@ -683,6 +684,22 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => const NoisesPage(section: 'serverless.'),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Symbols.hub_rounded),
+                title: Text(MiliLocale.t('تنظیمات Mihomo', 'Mihomo settings')),
+                subtitle: Text(
+                  MiliLocale.t(
+                    'حالت، لاگ، IPv6، LAN و تست نودها',
+                    'Mode, log, IPv6, LAN and node tests',
+                  ),
+                ),
+                trailing: const Icon(Symbols.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const MihomoSettingsPage(),
                   ),
                 ),
               ),

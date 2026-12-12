@@ -1293,6 +1293,21 @@ class DeviceSettings {
   /// The setup wizard was finished (whatever it skipped).
   final bool setupDone;
 
+  /// Mihomo's own settings, written into the generated YAML. They follow
+  /// Bowel's model: a routing mode, a log level, IPv6, LAN access and the
+  /// health-check cadence (see docs/ENGINEERING_BASELINE.md).
+  final String mihomoMode;
+  final String mihomoLogLevel;
+  final bool mihomoIpv6;
+  final bool mihomoUnifiedDelay;
+  final bool mihomoTcpConcurrent;
+  final bool mihomoAllowLan;
+  final int mihomoMixedPort;
+  final String mihomoTestUrl;
+  final int mihomoHealthInterval;
+  final int mihomoHealthTimeout;
+  final int mihomoProviderInterval;
+
   const DeviceSettings({
     this.appMode = AppMode.vpn,
     this.logLevel = 'warning',
@@ -1329,6 +1344,17 @@ class DeviceSettings {
     this.deployment = '',
     this.scanners = const {},
     this.setupDone = false,
+    this.mihomoMode = 'rule',
+    this.mihomoLogLevel = 'warning',
+    this.mihomoIpv6 = true,
+    this.mihomoUnifiedDelay = true,
+    this.mihomoTcpConcurrent = true,
+    this.mihomoAllowLan = false,
+    this.mihomoMixedPort = 7892,
+    this.mihomoTestUrl = 'https://www.gstatic.com/generate_204',
+    this.mihomoHealthInterval = 300,
+    this.mihomoHealthTimeout = 5000,
+    this.mihomoProviderInterval = 86400,
   });
 
   static DeviceSettings fromJson(Map<String, dynamic> j) {
@@ -1341,6 +1367,7 @@ class DeviceSettings {
     final ui = _map(j['ui']);
     final dashboard = _map(j['dashboard']);
     final dashboardSizes = _map(dashboard['sizes']);
+    final mihomo = _map(j['mihomo']);
     final region = _str(exit['region'], d.exitRegion);
     final bridge = _str(connection['torBridge'], d.torBridge);
     // Older connection types that had a separate Fragment or WARP Pro mode.
@@ -1441,6 +1468,38 @@ class DeviceSettings {
           if (e.value is Map) e.key: Map<String, dynamic>.from(e.value as Map),
       },
       setupDone: _bool(j['setupDone'], d.setupDone),
+      mihomoMode: _choice(mihomo['mode'], const {
+        'rule',
+        'global',
+        'direct',
+      }, d.mihomoMode),
+      mihomoLogLevel: _choice(mihomo['logLevel'], const {
+        'silent',
+        'error',
+        'warning',
+        'info',
+        'debug',
+      }, d.mihomoLogLevel),
+      mihomoIpv6: _bool(mihomo['ipv6'], d.mihomoIpv6),
+      mihomoUnifiedDelay: _bool(mihomo['unifiedDelay'], d.mihomoUnifiedDelay),
+      mihomoTcpConcurrent: _bool(mihomo['tcpConcurrent'], d.mihomoTcpConcurrent),
+      mihomoAllowLan: _bool(mihomo['allowLan'], d.mihomoAllowLan),
+      mihomoMixedPort: _int(mihomo['mixedPort'], d.mihomoMixedPort)
+          .clamp(1024, 65535)
+          .toInt(),
+      mihomoTestUrl: _str(mihomo['testUrl'], d.mihomoTestUrl),
+      mihomoHealthInterval: _int(
+        mihomo['healthInterval'],
+        d.mihomoHealthInterval,
+      ).clamp(30, 86400).toInt(),
+      mihomoHealthTimeout: _int(
+        mihomo['healthTimeout'],
+        d.mihomoHealthTimeout,
+      ).clamp(500, 60000).toInt(),
+      mihomoProviderInterval: _int(
+        mihomo['providerInterval'],
+        d.mihomoProviderInterval,
+      ).clamp(300, 604800).toInt(),
     );
   }
 
@@ -1488,6 +1547,19 @@ class DeviceSettings {
     'deployment': deployment,
     'scanners': scanners,
     'setupDone': setupDone,
+    'mihomo': {
+      'mode': mihomoMode,
+      'logLevel': mihomoLogLevel,
+      'ipv6': mihomoIpv6,
+      'unifiedDelay': mihomoUnifiedDelay,
+      'tcpConcurrent': mihomoTcpConcurrent,
+      'allowLan': mihomoAllowLan,
+      'mixedPort': mihomoMixedPort,
+      'testUrl': mihomoTestUrl,
+      'healthInterval': mihomoHealthInterval,
+      'healthTimeout': mihomoHealthTimeout,
+      'providerInterval': mihomoProviderInterval,
+    },
   };
 
   Map<String, dynamic> toSparseJson() => {
