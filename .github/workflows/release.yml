@@ -365,14 +365,16 @@ jobs:
           channel: stable
           cache: true
 
+      # Run the check in the same shell as the build steps below: on Windows
+      # `flutter` is a .bat shim, which plain bash does not always resolve.
       - name: Flutter is available
-        shell: bash
+        shell: pwsh
         run: |
-          if ! command -v flutter >/dev/null 2>&1; then
-            echo "::error::The Flutter SDK could not be downloaded after three tries; the Windows installer was not built."
-            exit 1
-          fi
           flutter --version
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "The Flutter SDK could not be downloaded after three tries; the Windows installer was not built."
+            exit 1
+          }
 
       - name: Assets the desktop build needs
         shell: bash
