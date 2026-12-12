@@ -27,7 +27,8 @@ export default {
                 return handleVlessXhttp(request, settings);
             }
 
-            if (url.pathname === `/${settings.id}`) {
+            // Xray and mihomo may append a trailing slash to the DNS path.
+            if (url.pathname.replace(/\/+$/, '') === `/${settings.id}`) {
                 return handleDoH(request);
             }
 
@@ -51,6 +52,9 @@ function readSettings(env) {
         return {
             id: data.id.toLowerCase(),
             pips,
+            // Third-party proxy-IP fallback (CMLiussss.net) is opt-out: it rents
+            // bandwidth from a stranger, so a deployment can turn it off.
+            fallbackIps: data.pipsfb !== false,
             fb: String(data.fb || '').trim(),
         };
     } catch {
@@ -107,14 +111,20 @@ async function handleWebSocketProxy(request, url, settings) {
         handleShadowsocksWebSocket(readableWebSocketStream, webSocket, settings);
     } else {
         const remoteSocket = { value: null };
+        // The first frame opens the upstream connection. A second frame can arrive
+        // while that connect is still in flight; it must wait for the socket
+        // instead of being parsed as a fresh protocol header.
+        let connecting = null;
 
         readableWebSocketStream
             .pipeTo(new WritableStream({
                 async write(chunk) {
+                    if (!remoteSocket.value && connecting) {
+                        try { await connecting; } catch { return; }
+                    }
                     if (remoteSocket.value) {
                         const writer = remoteSocket.value.writable.getWriter();
-                        await writer.write(chunk);
-                        writer.releaseLock();
+                        try { await writer.write(chunk); } finally { writer.releaseLock(); }
                         return;
                     }
 
@@ -122,7 +132,7 @@ async function handleWebSocketProxy(request, url, settings) {
                     if (parsed.hasError) throw new Error(parsed.message);
 
                     const rawClientData = chunk.slice(parsed.rawDataIndex);
-                    handleTCPOutBound(
+                    connecting = handleTCPOutBound(
                         remoteSocket,
                         parsed.addressRemote,
                         parsed.portRemote,
@@ -131,6 +141,9 @@ async function handleWebSocketProxy(request, url, settings) {
                         parsed.responseHeader,
                         settings
                     );
+                    // Serialise the writes: the pipe must not pull the next frame
+                    // until the upstream socket exists.
+                    await connecting;
                 },
                 close() {
                     safeCloseTcpSocket(remoteSocket.value);
@@ -539,7 +552,10 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
     try {
         return await connectAndSend(addressRemote, portRemote);
     } catch {
-        const pool = settings.pips.length ? settings.pips : DEFAULT_PROXY_IPS;
+        const pool = settings.pips.length
+            ? settings.pips
+            : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
+        if (!pool.length) throw new Error('upstream unreachable and no proxy IP is allowed');
         const ep = pool[Math.floor(Math.random() * pool.length)];
         const { host, port } = parseHostPort(ep);
         return connectAndSend(host, port);
@@ -562,9 +578,11 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
     async function retry() {
         const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
         try {
-            const endpoint = settings.pips.length
-                ? randomItem(settings.pips)
-                : randomItem(DEFAULT_PROXY_IPS);
+            const pool = settings.pips.length
+                ? settings.pips
+                : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
+            if (!pool.length) throw new Error('no proxy IP is allowed');
+            const endpoint = randomItem(pool);
             const { host, port } = parseHostPort(endpoint);
 
             const tcpSocket = await connectAndWrite(host, port);

@@ -5,10 +5,21 @@
 // It loads worker.js with the Cloudflare-only import removed, then checks the Shadowsocks
 // classic AEAD framing against an independent Node crypto implementation (the wire format
 // Xray-core speaks) and the VLESS/XHTTP header parser. No network or Cloudflare needed.
-import { createDecipheriv, createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
+import {
+  createDecipheriv,
+  createCipheriv,
+  createHash,
+  hkdfSync,
+  randomBytes,
+  webcrypto,
+} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+
+// Node 18 and older expose no global WebCrypto object; the worker's AEAD code
+// uses globalThis.crypto.subtle, so install Node's implementation first.
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let source = readFileSync(join(root, 'worker', 'worker.js'), 'utf8');
