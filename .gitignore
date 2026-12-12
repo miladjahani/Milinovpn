@@ -30,6 +30,8 @@
 !/assets/dns/**
 !/assets/proton/
 !/assets/proton/**
+!/assets/tor/
+!/assets/tor/**
 !/scanner/**
 !/networking/**
 
@@ -69,6 +71,7 @@
 
 # Worker
 !/worker/worker.js
+!/worker/worker.min.js
 !/worker/package.json
 
 # Release artifacts (installer, archives, bundles), built by CI or locally.

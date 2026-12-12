@@ -1,0 +1,12 @@
+{
+  "country": "ir",
+  "fetchedAt": "2026-11-30T21:14:46Z",
+  "bridges": [
+    "obfs4 103.136.150.61:443 52EDF44B83BB2FC44508E6C5397FF825E0F0980F cert=5AzA6qlTr5h45GsWprxUKHhM7x85HRFKvMBhBbZB2nKUe9CeJiAMFAHqxYk1oHcoxfH6Dw iat-mode=0",
+    "obfs4 217.160.248.45:4432 EA7254DC81B7FB0ADA2D4FF552A8D3E8B670D78C cert=QGP5G83LC7e5m4TQB3vCW0WDI84VJJm4zdz2ohkoOkMf6RBqS77fzGNyCJjSI6kusg4OLA iat-mode=0",
+    "snowflake 192.0.2.3:80 2B280B23E1107BB62ABFC40DDCC8824814F80A72 fingerprint=2B280B23E1107BB62ABFC40DDCC8824814F80A72 url=https://1098762253.rsc.cdn77.org front=www.phpmyadmin.net,cdn.zk.mk ice=stun:stun.antisip.com:3478,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+    "snowflake 192.0.2.4:80 8838024498816A039FCBBAB14E6F40A0843051FA fingerprint=8838024498816A039FCBBAB14E6F40A0843051FA url=https://1098762253.rsc.cdn77.org front=www.phpmyadmin.net,cdn.zk.mk ice=stun:stun.antisip.com:3478,stun:stun.epygi.com:3478,stun:stun.uls.co.za:3478,stun:stun.voipgate.com:3478,stun:stun.mixvoip.com:3478,stun:stun.telnyx.com:3478,stun:stun.hot-chilli.net:3478,stun:stun.fitauto.ru:3478,stun:stun.m-online.net:3478 utls-imitate=hellorandomizedalpn",
+    "webtunnel [2001:db8:929a:f114:7397:d30f:209a:7b6e]:443 BB59258FDCC8EC43E9E19EDC1CF3CA708B400C6B url=https://creedence.musickitten.net/wmTdL8XuH3PubiUKsuHPupqS ver=0.0.5",
+    "webtunnel [2001:db8:ebd7:4e21:7a53:d580:14c9:5107]:443 EC5D81F5424592F966649E677D4F5D03F7E3074E url=https://1edpopr8.yyo.moe/iksmk0b9 ver=0.0.5"
+  ]
+}

@@ -10,6 +10,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   file_selector: ^1.1.0
   flutter_secure_storage: ^11.2.0
   http: ^1.2.2
@@ -29,8 +31,10 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    # Minified worker uploaded to Cloudflare when the app deploys. Source: worker/worker.js
+    # Minified worker uploaded to Cloudflare when the app deploys, with the readable
+    # source as the fallback for a development build. Source: worker/worker.js
     - worker/worker.min.js
+    - worker/worker.js
     # Shown in Settings → About → License.
     - LICENSE
     # The status bar icon (android/…/drawable-*/ic_stat_vpn.png), for the home page title;

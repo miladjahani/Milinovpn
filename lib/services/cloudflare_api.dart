@@ -28,6 +28,24 @@ class CloudflareApi {
   static const _base = 'https://api.cloudflare.com/client/v4';
   static const workerAsset = 'worker/worker.min.js';
 
+  /// The readable source, bundled as a fallback so a development build without
+  /// the minified file can still deploy the worker.
+  static const workerSourceAsset = 'worker/worker.js';
+
+  /// The bundled worker script: the minified build when it is present and not
+  /// empty, else the source file.
+  static Future<String> loadWorkerSource() async {
+    for (final asset in const [workerAsset, workerSourceAsset]) {
+      try {
+        final text = await rootBundle.loadString(asset);
+        if (text.trim().isNotEmpty) return text;
+      } catch (_) {
+        // Missing from this build; try the next one.
+      }
+    }
+    throw StateError('The worker script is missing from this build.');
+  }
+
   /// The bundled worker's version, bumped with every change to worker/worker.js; deployments
   /// older than [minWorkerVersion] are redeployed automatically, the rest offer an update.
   static const workerVersion = 3;
@@ -173,7 +191,7 @@ class CloudflareApi {
     String placement = 'auto',
     String placementRegion = '',
   }) async {
-    final script = await rootBundle.loadString(workerAsset);
+    final script = await loadWorkerSource();
     final metadata = {
       'main_module': 'worker.js',
       'compatibility_date': _currentCompatibilityDate(),
@@ -256,7 +274,7 @@ class CloudflareApi {
 
   /// Direct-upload deployment of the worker as Pages' `_worker.js`.
   Future<void> uploadPagesDeployment(String accountId, String projectName) async {
-    final script = await rootBundle.loadString(workerAsset);
+    final script = await loadWorkerSource();
     await _sendMultipart('POST', '/accounts/$accountId/pages/projects/$projectName/deployments', (r) {
       r.fields['manifest'] = '{}';
       r.fields['branch'] = 'main';

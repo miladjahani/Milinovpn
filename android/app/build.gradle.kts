@@ -109,8 +109,22 @@ android {
             }
         }
         release {
-            // Falls back to the debug key on machines without key.properties.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning != null) {
+                signingConfig = releaseSigning
+            } else {
+                // An official build must never be signed with the debug key by
+                // accident. A local test build has to opt in explicitly.
+                require(project.hasProperty("allowDebugSigning")) {
+                    "key.properties is missing. Add android/key.properties, or pass " +
+                        "-PallowDebugSigning=true for a local debug-signed build."
+                }
+                logger.warn(
+                    "WARNING: key.properties is missing; signing the release with the " +
+                        "debug key because -PallowDebugSigning=true was given."
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 
