@@ -10,6 +10,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../desktop/desktop_net.dart';
+import '../desktop/elevation.dart';
 import '../desktop/desktop_tunnel.dart';
 import '../desktop/desktop_updater.dart';
 import '../desktop/system_proxy.dart';
@@ -272,6 +273,20 @@ class AppState extends ChangeNotifier {
   /// The selected core; both cores share the same connection card and status.
   String get engine => device.engine;
   bool get isMihomo => engine == 'mihomo';
+
+  /// The core that actually carries the live session. It is fixed at connect time,
+  /// so changing the selected engine mid-session cannot stop the wrong one.
+  String? _activeEngine;
+
+  /// The local mixed proxy port of the running engine: 7892 for Mihomo, 10808
+  /// for Xray. Null while disconnected, so callers fall back to a direct client.
+  int? get activeProxyPort {
+    if (!isConnected) return null;
+    final running = _activeEngine ?? engine;
+    return running == 'mihomo'
+        ? WindowsEngines.mihomoMixedPort
+        : LocalProxy.port;
+  }
 
   // region connection type
 
@@ -608,7 +623,7 @@ class AppState extends ChangeNotifier {
         onError: (_) {},
       );
     }
-    CloudflareClient.tunnelPort = () => isConnected ? LocalProxy.port : null;
+    CloudflareClient.tunnelPort = () => activeProxyPort;
     // A desktop core that stops on its own (a crash, a lost adapter) must not leave the
     // app showing protection that is gone.
     desktopTunnel.onUnexpectedExit = _onDesktopCoreExit;
@@ -620,10 +635,23 @@ class AppState extends ChangeNotifier {
     _redeployDue();
     unawaited(refreshUsage());
     unawaited(refreshLanIp());
-    _lanTimer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => refreshLanIp(),
-    );
+    if (isDesktopPlatform) unawaited(SystemProxy.recover());
+    _syncLanTimer();
+  }
+
+  /// Polls the LAN address only while it can change what the user sees: LAN
+  /// sharing is on, or a tunnel is up. Otherwise the timer is stopped.
+  void _syncLanTimer() {
+    final needed = device.lanSharing || isConnected;
+    if (needed) {
+      _lanTimer ??= Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => refreshLanIp(),
+      );
+    } else {
+      _lanTimer?.cancel();
+      _lanTimer = null;
+    }
   }
 
   static Map<String, dynamic> _decodeMap(String? raw) {
@@ -645,6 +673,14 @@ class AppState extends ChangeNotifier {
     _mihomoStateSub?.cancel();
     _trafficTimer?.cancel();
     _lanTimer?.cancel();
+    themeColor.dispose();
+    themeMode.dispose();
+    fontFamily.dispose();
+    fontScale.dispose();
+    motionEnabled.dispose();
+    pageTransition.dispose();
+    tabTransition.dispose();
+    meshBackground.dispose();
     super.dispose();
   }
 
@@ -923,15 +959,30 @@ class AppState extends ChangeNotifier {
         if (mihomoSubscriptions.isEmpty) {
           throw StateError('Add a Mihomo subscription first');
         }
-                    await MihomoChannel.setup(
+        // The bundled core builds its TUN in the VPN service, so it needs the
+        // same consent as Xray before it can start.
+        if (!await VpnChannel.prepare(vpn: !proxyMode)) {
+          throw StateError('VPN permission denied');
+        }
+        _activeEngine = 'mihomo';
+        await MihomoChannel.setup(
           MihomoConfigBuilder.build(mihomoSubscriptions, routes: mihomoRoutes),
         );
         await MihomoChannel.start();
+        // A running TUN is not a working connection: the subscription is
+        // downloaded after start, so wait, bounded, for its first node.
+        if (!await _waitForMihomoNodes()) {
+          await MihomoChannel.stop();
+          throw StateError(
+            'The Mihomo subscription loaded no node. Check the URL and try again.',
+          );
+        }
         return;
       }
       if (!await VpnChannel.prepare(vpn: !proxyMode)) {
         throw StateError('VPN permission denied');
       }
+      _activeEngine = 'xray';
       // First WARP / MASQUE connection: register the account, which also gives its endpoints.
       final warp = profile.warp, masque = profile.masque;
       if (mode.isWarp && (warp.account == null || warp.endpoints.isEmpty)) {
@@ -956,10 +1007,27 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Waits, bounded, until the core reports at least one group with a node.
+  /// Returns false when the wait ends or the user cancels the connection.
+  Future<bool> _waitForMihomoNodes({
+    Duration limit = const Duration(seconds: 20),
+  }) async {
+    final deadline = DateTime.now().add(limit);
+    while (DateTime.now().isBefore(deadline)) {
+      final groups = await MihomoController.groups();
+      if (groups.any((group) => group.nodes.isNotEmpty)) return true;
+      if (status == VpnStatus.disconnected) return false;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return false;
+  }
+
   Future<void> disconnect() async {
     if (!VpnChannel.isSupported) return _disconnectDesktop();
+    // Stop the engine that is running, not the one the selector shows now.
+    final running = _activeEngine ?? engine;
     try {
-      await (isMihomo ? MihomoChannel.stop() : VpnChannel.stop());
+      await (running == 'mihomo' ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {
       // The core may already be gone; the UI must not stay "connected".
     } finally {
@@ -967,7 +1035,9 @@ class AppState extends ChangeNotifier {
       error = null;
       connectedAt = null;
       needsReconnect = false;
+      _activeEngine = null;
       _trafficTimer?.cancel();
+      _syncLanTimer();
       notifyListeners();
     }
   }
@@ -983,6 +1053,13 @@ class AppState extends ChangeNotifier {
     status = VpnStatus.connecting;
     notifyListeners();
     try {
+      // A whole-system tunnel needs administrator rights. Ask now, not at
+      // start-up, and only when the user actually picked that mode.
+      if (!proxyMode && !await ensureWholeSystemPrivileges()) {
+        throw StateError(
+          'MiliConfig restarted with administrator rights. Connect again.',
+        );
+      }
       // Mihomo is its own core on every platform: on Windows it owns a TUN adapter the
       // way NekoBox and Throne run it, instead of Xray's.
       if (isMihomo) return await _connectDesktopMihomo();
@@ -1210,6 +1287,8 @@ class AppState extends ChangeNotifier {
     upSpeed = downSpeed = totalUp = totalDown = 0;
     pingMs = null;
     needsReconnect = false;
+    _activeEngine = null;
+    _syncLanTimer();
     unawaited(DesktopNet.resetTraffic());
     notifyListeners();
   }
@@ -1359,7 +1438,7 @@ class AppState extends ChangeNotifier {
     checkingUpdate = true;
     updateError = null;
     notifyListeners();
-    final client = proxiedClient(isConnected ? LocalProxy.port : null);
+    final client = proxiedClient(activeProxyPort);
     try {
       // Desktop builds know their version at compile time and look for their own archive.
       final android = VpnChannel.isSupported;
@@ -1437,7 +1516,7 @@ class AppState extends ChangeNotifier {
     updateProgress = 0;
     updateError = null;
     notifyListeners();
-    final client = proxiedClient(isConnected ? LocalProxy.port : null);
+    final client = proxiedClient(activeProxyPort);
     try {
       var lastNotified = -1.0;
       final file = await UpdateInstaller(client).download(
@@ -1474,7 +1553,7 @@ class AppState extends ChangeNotifier {
   /// Replaces Xray's geo files with the latest Iran-v2ray-rules release's, through the tunnel
   /// when connected (like [checkForUpdate]). A running connection uses them once it reconnects.
   Future<void> updateGeoAssets() async {
-    final client = proxiedClient(isConnected ? LocalProxy.port : null);
+    final client = proxiedClient(activeProxyPort);
     try {
       await VpnChannel.saveGeoAssets(
         await GeoAssetsDownloader(client).download(),
@@ -1492,9 +1571,7 @@ class AppState extends ChangeNotifier {
   /// connected, since bridges.torproject.org is often filtered.
   Future<List<String>> fetchTorBridges(List<String> transports) async {
     try {
-      return await TorBridgeFetcher(
-        proxyPort: isConnected ? LocalProxy.port : null,
-      ).fetch(transports);
+      return await TorBridgeFetcher(proxyPort: activeProxyPort).fetch(transports);
     } on TorBridgesException catch (e) {
       throw StateError(
         isConnected
@@ -1539,12 +1616,9 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       if (isDesktopPlatform) {
-        final measured = isConnected
-            ? await DesktopNet.delay(
-                port: isMihomo
-                    ? WindowsEngines.mihomoMixedPort
-                    : LocalProxy.port,
-              )
+        final port = activeProxyPort;
+        final measured = port != null
+            ? await DesktopNet.delay(port: port)
             : await _desktopNodeDelay();
         pingMs = measured ?? -1;
       } else {
@@ -1580,7 +1654,9 @@ class AppState extends ChangeNotifier {
     loadingIps = true;
     notifyListeners();
     try {
-      myIps = await fetchMyIps(proxyPort: LocalProxy.port);
+      final port = activeProxyPort;
+      if (port == null) return;
+      myIps = await fetchMyIps(proxyPort: port);
     } finally {
       loadingIps = false;
       if (!isConnected) myIps = null;
@@ -1632,7 +1708,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       // A locked keystore is reported by the save at the end of a run.
     }
-    final client = proxiedClient(isConnected ? LocalProxy.port : null);
+    final client = proxiedClient(activeProxyPort);
     try {
       final generation = await generateProtonProfiles(
         identity: protonIdentity!,

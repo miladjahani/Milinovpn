@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
 /// Connects the MiliConfig mobile app to a deployed MiliConfig Panel
@@ -97,7 +98,9 @@ class MiliPanelClient {
       final bytes = base64Decode(normalized);
       final text = utf8.decode(bytes, allowMalformed: true);
       if (text.contains('://')) return text;
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('MiliPanel: subscription is not base64 text: $e');
+    }
     return null;
   }
 }

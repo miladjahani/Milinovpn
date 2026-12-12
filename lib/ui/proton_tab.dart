@@ -2,11 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../services/exit_location_service.dart';
-import '../services/local_proxy.dart';
 import '../services/my_ip.dart';
 import '../services/proton.dart';
 import '../state/app_state.dart';
@@ -54,9 +52,7 @@ class _ProtonTabState extends State<ProtonTab> {
       _directoryError = null;
     });
     final state = AppScope.read(context);
-    final client = state.isConnected
-        ? proxiedClient(LocalProxy.port)
-        : http.Client();
+    final client = proxiedClient(state.activeProxyPort);
     try {
       final locations = await fetchProtonLocations(client: client);
       if (!mounted) return;

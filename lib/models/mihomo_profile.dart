@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'mihomo_routes.dart';
 
@@ -53,6 +54,22 @@ class MihomoSubscription {
 class MihomoConfigBuilder {
   static const groupName = MihomoRoutes.globalGroup;
   static const testUrl = 'https://www.gstatic.com/generate_204';
+
+  /// Loopback API port and the per-session bearer token that guards it. Without
+  /// the secret any local process could read or change the core's state.
+  static const controllerPort = 9090;
+  static String? _controllerSecret;
+
+  static String get controllerSecret =>
+      _controllerSecret ??= _newSecret();
+
+  static String _newSecret() {
+    final random = Random.secure();
+    return List<String>.generate(
+      24,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
 
   /// A label for a route group in the generated config, from its id.
   static String groupLabel(String id) =>
@@ -140,7 +157,8 @@ tun:
         : '';
 
     final controller = desktopController || desktopTun
-        ? 'external-controller: 127.0.0.1:9090\n'
+        ? 'external-controller: 127.0.0.1:$controllerPort\n'
+              'secret: ${_yaml(controllerSecret)}\n'
         : '';
 
     // The global group first, then one group per enabled route. A group without

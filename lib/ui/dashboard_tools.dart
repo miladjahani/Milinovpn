@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +9,6 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/settings.dart';
-import '../services/local_proxy.dart';
 import '../services/my_ip.dart';
 import '../services/speed_test.dart';
 import '../services/vpn_channel.dart';
@@ -284,9 +282,7 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
       _revision++;
     });
 
-    final client = state.isConnected
-        ? proxiedClient(LocalProxy.port)
-        : http.Client();
+    final client = proxiedClient(state.activeProxyPort);
     // Every stage reports on its own: a blocked download still leaves a real
     // upload number, and a dead mirror is replaced instead of shown as zero.
     final runner = SpeedTestRunner(
@@ -1191,9 +1187,7 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
       _error = null;
     });
     final state = AppScope.read(context);
-    final client = state.isConnected
-        ? proxiedClient(LocalProxy.port)
-        : http.Client();
+    final client = proxiedClient(state.activeProxyPort);
     try {
       final responses = await Future.wait([
         client

@@ -21,6 +21,10 @@ class AppUpdate {
   /// The desktop archive's file name (e.g. `miliconfig-2.6.0-linux-x64.tar.gz`).
   final String? desktopName;
 
+  /// Lower-case SHA-256 of the file to install, when GitHub reports one. The
+  /// installer refuses a file that does not match it.
+  final String? sha256;
+
   const AppUpdate({
     required this.version,
     required this.notes,
@@ -28,6 +32,7 @@ class AppUpdate {
     this.apkUrl,
     this.desktopUrl,
     this.desktopName,
+    this.sha256,
   });
 }
 
@@ -91,6 +96,7 @@ class UpdateChecker {
     String? apkUrl;
     String? desktopUrl;
     String? desktopName;
+    String? sha256;
     if (desktopAssetSuffix != null) {
       final match = assets
           .where((a) => '${a['name']}'.endsWith('-$desktopAssetSuffix'))
@@ -98,14 +104,17 @@ class UpdateChecker {
       if (match != null) {
         desktopName = '${match['name']}';
         desktopUrl = '${match['browser_download_url']}';
+        sha256 = _digest(match);
       }
     } else {
       for (final abi in abis) {
-        apkUrl = assets
+        final match = assets
             .where((a) => '${a['name']}'.endsWith('-$abi.apk'))
-            .map((a) => '${a['browser_download_url']}')
             .firstOrNull;
-        if (apkUrl != null) break;
+        if (match == null) continue;
+        apkUrl = '${match['browser_download_url']}';
+        sha256 = _digest(match);
+        break;
       }
     }
     return AppUpdate(
@@ -115,8 +124,19 @@ class UpdateChecker {
       apkUrl: apkUrl,
       desktopUrl: desktopUrl,
       desktopName: desktopName,
+      sha256: sha256,
     );
   }
+}
+
+/// GitHub's per-asset digest (`sha256:…`); null when the release has none.
+String? _digest(Map asset) {
+  final value = '${asset['digest'] ?? ''}'.trim().toLowerCase();
+  if (value.startsWith('sha256:')) {
+    final hex = value.substring(7);
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : null;
+  }
+  return null;
 }
 
 /// Compares "X.Y.Z" versions numerically (missing or non-numeric parts count as 0); anything

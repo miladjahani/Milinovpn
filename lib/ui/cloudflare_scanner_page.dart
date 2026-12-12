@@ -253,6 +253,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
     }
     // The native scanner needs the VPN stopped; it waits for the tunnel to close.
     if (state.isConnected || state.isBusy) await state.disconnect();
+    if (!mounted) return;
     final worker = state.worker;
     if (_protocol == ScanProtocol.vless && worker == null) {
       setState(
@@ -323,6 +324,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
     };
 
     await _events?.cancel();
+    if (!mounted) return;
     setState(() {
       _error = null;
       _results = const [];

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'mili_ip_pool.dart';
 
 /// One live TCP latency probe result from MiliConfig's built-in fast scanner.
@@ -155,7 +157,9 @@ class MiliLiveScanner {
     } finally {
       try {
         socket?.destroy();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('MiliScanner: could not close the probe socket: $e');
+      }
     }
   }
 }

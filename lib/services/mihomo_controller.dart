@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../models/mihomo_profile.dart';
 import '../platform_support.dart';
 import 'mihomo_channel.dart';
 
@@ -197,8 +198,16 @@ class MihomoGroupInfo {
 class MihomoController {
   const MihomoController._();
 
-  static const controllerBase = 'http://127.0.0.1:9090';
+  static const controllerBase =
+      'http://127.0.0.1:${MihomoConfigBuilder.controllerPort}';
   static const testUrl = 'https://www.gstatic.com/generate_204';
+
+  /// Every call to the loopback API carries the config's bearer token, so only
+  /// this app can read or steer the core.
+  static Map<String, String> get _headers => {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ${MihomoConfigBuilder.controllerSecret}',
+  };
 
   static bool get isSupported => isAndroidPlatform || isDesktopPlatform;
 
@@ -220,7 +229,7 @@ class MihomoController {
         return MihomoGroupInfo.parse(await MihomoChannel.proxies());
       }
       final response = await http
-          .get(Uri.parse('$controllerBase/proxies'))
+          .get(Uri.parse('$controllerBase/proxies'), headers: _headers)
           .timeout(const Duration(seconds: 4));
       if (response.statusCode != 200) return const [];
       return MihomoGroupInfo.parse(response.body);
@@ -238,7 +247,7 @@ class MihomoController {
       final response = await http
           .put(
             Uri.parse('$controllerBase/proxies/${Uri.encodeComponent(group)}'),
-            headers: const {'Content-Type': 'application/json'},
+            headers: _headers,
             body: jsonEncode({'name': node}),
           )
           .timeout(const Duration(seconds: 6));
@@ -260,6 +269,7 @@ class MihomoController {
                 '$controllerBase/group/${Uri.encodeComponent(group)}/delay'
                 '?url=${Uri.encodeComponent(testUrl)}&timeout=5000',
               ),
+              headers: _headers,
             )
             .timeout(const Duration(seconds: 25));
       }
@@ -276,11 +286,18 @@ class MihomoController {
   }) async {
     final own = client == null;
     final httpClient = client ?? http.Client();
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      if (own) httpClient.close();
+      return const MihomoProviderInfo(
+        error: 'The subscription URL is not a valid http(s) address.',
+      );
+    }
     try {
       // A HEAD request is enough; some panels only answer GET, so ask for one byte.
       final response = await httpClient
           .get(
-            Uri.parse(url),
+            uri,
             headers: const {'Range': 'bytes=0-0', 'User-Agent': 'MiliConfig/2.13'},
           )
           .timeout(const Duration(seconds: 15));

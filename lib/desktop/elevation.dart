@@ -17,9 +17,23 @@ const elevationArgument = '--elevated';
 /// is starting).
 Future<bool> continueAfterElevation(List<String> arguments) async {
   if (!Platform.isWindows) return true;
-  if (arguments.contains(elevationArgument)) return true;
+  // The token is the truth; the argument only stops a relaunch loop.
   final rights = await windowsPrivileges();
   if (rights.elevated) return true;
+  if (!rights.administrator) return true;
+  if (arguments.contains(elevationArgument)) return true;
+  final started = await relaunchElevated();
+  return !started;
+}
+
+/// Asks for administrator rights only when the user chose a whole-system tunnel
+/// and the account can have them. Returns false when an elevated copy is taking
+/// over, so the caller must not start the tunnel in this process.
+Future<bool> ensureWholeSystemPrivileges() async {
+  if (!Platform.isWindows) return true;
+  final rights = await windowsPrivileges();
+  if (rights.elevated) return true;
+  // A standard account cannot elevate; the tunnel falls back to the proxy.
   if (!rights.administrator) return true;
   final started = await relaunchElevated();
   return !started;

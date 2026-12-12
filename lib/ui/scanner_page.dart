@@ -1478,7 +1478,6 @@ class _LiveResultsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
         _ScannerSheetHeader(

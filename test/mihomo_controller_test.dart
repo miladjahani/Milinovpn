@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mili_vpn/services/mihomo_controller.dart';
 
 void main() {
+  _subscriptionValidation();
   test('the subscription header gives used, total and expiry', () {
     final info = MihomoProviderInfo.parseHeader(
       'upload=1073741824; download=3221225472; total=107374182400; expire=1800000000',
@@ -47,5 +48,18 @@ void main() {
     expect(MihomoGroupInfo.parse(''), isEmpty);
     expect(MihomoGroupInfo.nameFor('ai'), 'MILI-AI');
     expect(MihomoGroupInfo.nameFor('global'), 'MILI');
+  });
+}
+
+void _subscriptionValidation() {
+  test('a non-http subscription URL is rejected before any request', () async {
+    final info = await MihomoController.subscriptionInfo('file:///etc/passwd');
+    expect(info.ok, isFalse);
+    expect(info.error, contains('valid'));
+  });
+
+  test('a malformed URL is rejected before any request', () async {
+    final info = await MihomoController.subscriptionInfo('not a url');
+    expect(info.ok, isFalse);
   });
 }

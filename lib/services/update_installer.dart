@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:pointycastle/digests/sha256.dart';
 
 import 'updates.dart';
 import 'vpn_channel.dart';
@@ -31,9 +32,19 @@ class UpdateInstaller {
       throw const UpdateException("Couldn't find the app cache directory.");
     }
     final dir = Directory('$base/updates');
-    if (await dir.exists()) await dir.delete(recursive: true);
     await dir.create(recursive: true);
     final file = File('${dir.path}/MiliConfig-${update.version}.apk');
+    // Download to a temporary file: a failed or interrupted download must never
+    // replace the last good APK that is already on disk.
+    final part = File('${file.path}.part');
+    if (await part.exists()) await part.delete();
+    Future<void> discardPart() async {
+      try {
+        if (await part.exists()) await part.delete();
+      } catch (_) {
+        // The cache cleaner removes it later.
+      }
+    }
 
     final request = http.Request('GET', Uri.parse(url));
     final http.StreamedResponse response;
@@ -48,7 +59,7 @@ class UpdateInstaller {
 
     final total = response.contentLength ?? 0;
     var received = 0;
-    final sink = file.openWrite();
+    final sink = part.openWrite();
     try {
       await for (final chunk in response.stream) {
         sink.add(chunk);
@@ -60,20 +71,40 @@ class UpdateInstaller {
         );
       }
     } catch (e) {
+      await sink.close();
+      await discardPart();
       throw UpdateException('The download was interrupted: $e');
     } finally {
       await sink.close();
     }
 
     if (received < 64 * 1024) {
-      await file.delete();
+      await discardPart();
       throw const UpdateException('The downloaded file is incomplete. Try again.');
     }
-    if (!await _isZip(file)) {
-      await file.delete();
+    if (!await _isZip(part)) {
+      await discardPart();
       throw const UpdateException('GitHub returned a file that is not an APK.');
     }
-    return file;
+    final expected = update.sha256;
+    if (expected != null) {
+      final actual = await _sha256(part);
+      if (actual != expected) {
+        await discardPart();
+        throw const UpdateException(
+          'The download failed its integrity check. Try again.',
+        );
+      }
+    }
+    // Replace the final file only after every check passed.
+    if (await file.exists()) await file.delete();
+    return part.rename(file.path);
+  }
+
+  /// Lower-case hex SHA-256 of [file].
+  static Future<String> _sha256(File file) async {
+    final out = SHA256Digest().process(await file.readAsBytes());
+    return out.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
   }
 
   static Future<bool> _isZip(File file) async {

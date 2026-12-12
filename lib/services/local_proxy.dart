@@ -13,7 +13,9 @@ class LocalProxy {
   /// that's the only place Dart reads them for HTTPS (CONNECT) requests.
   static String get proxyString {
     final c = credentials;
-    final auth = c == null ? '' : '${c.user}:${c.pass}@';
+    final auth = c == null
+        ? ''
+        : '${Uri.encodeComponent(c.user)}:${Uri.encodeComponent(c.pass)}@';
     return 'PROXY ${auth}127.0.0.1:$port';
   }
 

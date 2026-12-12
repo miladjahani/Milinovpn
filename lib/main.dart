@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'desktop/elevation.dart';
 import 'desktop/window_setup.dart';
 import 'state/app_state.dart';
 import 'ui/mili_home_shell.dart';
@@ -8,11 +8,10 @@ import 'ui/mili_i18n.dart';
 import 'ui/setup_wizard.dart';
 import 'ui/theme.dart';
 
-Future<void> main(List<String> arguments) async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Windows: a whole-system tunnel needs administrator rights, and the manifest cannot ask for
-  // them without breaking the link, so an elevated copy takes over here (see elevation.dart).
-  if (!await continueAfterElevation(arguments)) return;
+  // Start-up never blocks on a PowerShell probe or a UAC prompt. Whole-system mode
+  // asks for elevation when the user connects (see desktop/elevation.dart).
   await MiliLocale.init();
   final state = AppState();
   await state.init();
@@ -44,6 +43,15 @@ class MiliApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           title: 'MiliConfig',
           debugShowCheckedModeBanner: false,
+          locale: Locale(MiliLocale.code.value),
+          supportedLocales: [
+            for (final language in MiliLocale.languages) Locale(language.code),
+          ],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           builder: (context, child) {
             final media = MediaQuery.of(context);
             // Keep the phone's accessibility scale, then apply the in-app text-size choice.

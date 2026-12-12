@@ -59,8 +59,6 @@ class ExpressiveDashboardTab extends StatefulWidget {
 }
 
 class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
-  static const _dailyLimit = 100000;
-
   Timer? _ticker;
   final List<double> _speedHistory = List<double>.filled(24, 0, growable: true);
   int _chartRevision = 0;
@@ -354,8 +352,6 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final connected = state.isConnected;
     final busy = state.isBusy;
     final failed =
@@ -426,7 +422,6 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
-            final full = width;
             final half = (width - kBentoGap) / 2;
             final children = <Widget>[];
             for (final id in cards) {
@@ -1245,7 +1240,9 @@ class _DashboardCardFrame extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.child,
+    // ignore: unused_element_parameter
     this.accent,
+    // ignore: unused_element_parameter
     this.highlight = false,
     this.onTap,
     this.action,

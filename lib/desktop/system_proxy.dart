@@ -1,3 +1,4 @@
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,45 @@ class SystemProxy {
   static const _kLinuxMode = 'desktop.proxy.previousMode';
   static const _kWindowsProxy = 'desktop.proxy.previousServer';
   static const _kWindowsEnabled = 'desktop.proxy.previousEnabled';
+
+  /// Clears a proxy this app left behind when the last session crashed. Only the
+  /// app's own loopback entries are touched, and only when the marker exists.
+  static Future<void> recover() async {
+    if (!Platform.isWindows) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!prefs.containsKey(_kWindowsEnabled)) return;
+      final current = await _winSettings();
+      if (current.enable && current.server.contains('127.0.0.1:')) {
+        await disable();
+      } else {
+        // Nothing of ours is active: drop the stale marker.
+        await prefs.remove(_kWindowsEnabled);
+        await prefs.remove(_kWindowsProxy);
+      }
+    } catch (_) {
+      // No registry access: the next enable/disable still restores what it saved.
+    }
+  }
+
+  /// Tells WinINET (and so Edge, Chrome, the shell) that the proxy settings
+  /// changed, so they apply at once instead of on the next poll.
+  static void _notifyWinInet() {
+    if (!Platform.isWindows) return;
+    const internetOptionRefresh = 37;
+    const internetOptionSettingsChanged = 39;
+    try {
+      final wininet = DynamicLibrary.open('wininet.dll');
+      final setOption = wininet.lookupFunction<
+        Int32 Function(IntPtr, Uint32, Pointer<Void>, Uint32),
+        int Function(int, int, Pointer<Void>, int)
+      >('InternetSetOptionW');
+      setOption(0, internetOptionSettingsChanged, nullptr, 0);
+      setOption(0, internetOptionRefresh, nullptr, 0);
+    } catch (_) {
+      // FFI unavailable: the registry change still applies on the next poll.
+    }
+  }
 
   /// Routes traffic through the tunnel; returns a short note for the UI (or why it could not).
   static Future<String> enable(int port) async {
@@ -33,6 +73,7 @@ class SystemProxy {
         }
         await prefs.remove(_kWindowsEnabled);
         await prefs.remove(_kWindowsProxy);
+        _notifyWinInet();
         return;
       }
       final mode = prefs.getString(_kLinuxMode);
@@ -65,6 +106,7 @@ class SystemProxy {
         'http=127.0.0.1:$port;https=127.0.0.1:$port;socks=127.0.0.1:$port',
       );
       await _regSet('ProxyEnable', 'REG_DWORD', '1');
+      _notifyWinInet();
       return 'System proxy on 127.0.0.1:$port';
     } catch (e) {
       return 'Tunnel is on 127.0.0.1:$port. Windows proxy was not changed: $e';

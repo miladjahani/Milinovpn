@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_symbols_icons/symbols.dart';
 
-import '../services/local_proxy.dart';
 import '../services/speed_test.dart';
 import '../services/my_ip.dart';
 import '../state/app_state.dart';
@@ -124,7 +123,7 @@ class MiliToolboxPage extends StatelessWidget {
 
 http.Client _clientForState(BuildContext context) {
   final state = AppScope.read(context);
-  return state.isConnected ? proxiedClient(LocalProxy.port) : http.Client();
+  return proxiedClient(state.activeProxyPort);
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +144,6 @@ class _SpeedTestToolState extends State<_SpeedTestTool> {
   int _downloadedBytes = 0;
   double _upMbps = 0;
   int _uploadedBytes = 0;
-  String _stage = '';
   String? _error;
   final List<double> _samples = List<double>.filled(16, 0, growable: true);
   int _rev = 0;
@@ -179,7 +177,6 @@ class _SpeedTestToolState extends State<_SpeedTestTool> {
             _upMbps = report.upMbps;
             _uploadedBytes = report.bytesUp;
           }
-          _stage = stage;
           _rev++;
         });
       },

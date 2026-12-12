@@ -62,6 +62,37 @@ void main() {
     );
   });
 
+  test('a failed integrity check keeps the last good APK', () async {
+    final dir = Directory('${cache.path}/updates')..createSync(recursive: true);
+    final previous = File('${dir.path}/MiliConfig-2.2.0.apk')
+      ..writeAsBytesSync([0x50, 0x4B, 1, 2, 3]);
+    final bytes = Uint8List(70 * 1024);
+    bytes[0] = 0x50;
+    bytes[1] = 0x4B;
+    final client = MockClient(
+      (_) async => http.Response.bytes(bytes, 200, headers: {
+        HttpHeaders.contentLengthHeader: '${bytes.length}',
+      }),
+    );
+    const badHash = AppUpdate(
+      version: '2.2.0',
+      notes: '',
+      pageUrl: 'https://example.com',
+      apkUrl: 'https://example.com/a.apk',
+      sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+    );
+    await expectLater(
+      UpdateInstaller(
+        client,
+        cacheDir: () async => cache.path,
+      ).download(badHash),
+      throwsA(isA<UpdateException>()),
+    );
+    expect(previous.existsSync(), isTrue);
+    expect(previous.readAsBytesSync(), [0x50, 0x4B, 1, 2, 3]);
+    expect(File('${previous.path}.part').existsSync(), isFalse);
+  });
+
   test('rejects an HTTP error', () async {
     final client = MockClient((_) async => http.Response('no', 503));
     await expectLater(
