@@ -347,23 +347,22 @@ jobs:
           channel: stable
           cache: true
 
-      - if: steps.flutter-try-1.outcome == 'failure'
-        id: flutter-try-2
-        uses: subosito/flutter-action@v2
-        continue-on-error: true
-        with:
-          flutter-version: 3.47.7
-          channel: stable
-          cache: true
-
-      - if: steps.flutter-try-1.outcome == 'failure' && steps.flutter-try-2.outcome == 'failure'
-        id: flutter-try-3
-        uses: subosito/flutter-action@v2
-        continue-on-error: true
-        with:
-          flutter-version: 3.47.7
-          channel: stable
-          cache: true
+      # The action reports success but has left Flutter off PATH on some runners,
+      # so a failed attempt falls back to the official Windows archive directly.
+      - name: Download the Flutter SDK directly
+        if: steps.flutter-try-1.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '3.47.7'
+          $zip = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_$version-stable.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+          $bin = Join-Path $env:RUNNER_TEMP 'flutter\bin'
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          git config --global --add safe.directory (Join-Path $env:RUNNER_TEMP 'flutter')
+          & (Join-Path $bin 'flutter.bat') --version
 
       # Run the check in the same shell as the build steps below: on Windows
       # `flutter` is a .bat shim, which plain bash does not always resolve.
