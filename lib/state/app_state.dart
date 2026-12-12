@@ -915,7 +915,9 @@ class AppState extends ChangeNotifier {
           downSpeed = t.down;
           totalUp = t.totalUp;
           totalDown = t.totalDown;
-        } else if (isMihomo) {
+        } else if ((_activeEngine ?? engine) == 'mihomo') {
+          // Use the engine that is actually running, so switching the selector
+          // mid-session does not read the other core's counters.
           final rate = await MihomoChannel.traffic();
           if (!isConnected) return;
           final total = await MihomoChannel.totalTraffic();
@@ -1646,6 +1648,20 @@ class AppState extends ChangeNotifier {
             ? await DesktopNet.delay(port: port)
             : await _desktopNodeDelay();
         pingMs = measured ?? -1;
+      } else if ((_activeEngine ?? engine) == 'mihomo') {
+        // The Xray channel cannot measure a Mihomo session; ask the Mihomo core
+        // itself and take the best node delay it reports.
+        final groups = await MihomoController.testGroup(
+          MihomoConfigBuilder.groupName,
+        );
+        final delays = <int>[
+          for (final group in groups)
+            for (final node in group.nodes)
+              if (node.delay != null && node.delay! > 0) node.delay!,
+        ];
+        pingMs = delays.isEmpty
+            ? -1
+            : delays.reduce((a, b) => a < b ? a : b);
       } else {
         pingMs = await VpnChannel.measureDelay();
       }
