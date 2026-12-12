@@ -8,21 +8,42 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Quick settings tile: toggles the VPN with the last used config. */
+/**
+ * Quick settings tile: toggles the VPN with the last used config. It follows both
+ * engines, because the Xray tunnel and the Mihomo tunnel have separate status
+ * objects, and only one of them can be active at a time.
+ */
 class MiliTileService : TileService() {
 
-    private val listener = CoreManager.Listener { _, _ -> updateTile() }
+    private val coreListener = CoreManager.Listener { _, _ -> updateTile() }
+
+    private val mihomoListener = MihomoStatus.Listener { _, _ -> updateTile() }
 
     override fun onStartListening() {
-        CoreManager.addListener(listener)
+        CoreManager.addListener(coreListener)
+        MihomoStatus.addListener(mihomoListener)
         updateTile()
     }
 
     override fun onStopListening() {
-        CoreManager.removeListener(listener)
+        CoreManager.removeListener(coreListener)
+        MihomoStatus.removeListener(mihomoListener)
     }
 
+    /** True when the Mihomo tunnel is the one that must be shown and toggled. */
+    private fun mihomoActive(): Boolean =
+        MihomoStatus.state != MihomoStatus.State.DISCONNECTED
+
     override fun onClick() {
+        if (mihomoActive()) {
+            when (MihomoStatus.state) {
+                MihomoStatus.State.CONNECTED,
+                MihomoStatus.State.CONNECTING -> MihomoVpnService.stop(this)
+                MihomoStatus.State.DISCONNECTING -> Unit
+                MihomoStatus.State.DISCONNECTED -> Unit
+            }
+            return
+        }
         when (CoreManager.state) {
             CoreManager.State.CONNECTED, CoreManager.State.CONNECTING -> MiliVpnService.stop(this)
             CoreManager.State.DISCONNECTING -> Unit
@@ -39,17 +60,30 @@ class MiliTileService : TileService() {
 
     private fun updateTile() {
         val tile = qsTile ?: return
-        tile.state = when (CoreManager.state) {
-            CoreManager.State.CONNECTED -> Tile.STATE_ACTIVE
+        val mihomo = mihomoActive()
+        val state = if (mihomo) MihomoStatus.state else CoreManager.state
+        tile.state = when {
+            mihomo && state == MihomoStatus.State.CONNECTED -> Tile.STATE_ACTIVE
+            !mihomo && state == CoreManager.State.CONNECTED -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
         }
         tile.label = "MiliConfig"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = when (CoreManager.state) {
-                CoreManager.State.CONNECTED -> "Connected"
-                CoreManager.State.CONNECTING -> if (CoreManager.connectedAt > 0) "Reconnecting…" else "Connecting…"
-                CoreManager.State.DISCONNECTING -> "Disconnecting…"
-                CoreManager.State.DISCONNECTED -> "Off"
+            tile.subtitle = when {
+                mihomo -> when (MihomoStatus.state) {
+                    MihomoStatus.State.CONNECTED -> "Mihomo connected"
+                    MihomoStatus.State.CONNECTING ->
+                        if (MihomoStatus.connectedAt > 0) "Reconnecting…" else "Connecting…"
+                    MihomoStatus.State.DISCONNECTING -> "Disconnecting…"
+                    MihomoStatus.State.DISCONNECTED -> "Off"
+                }
+                else -> when (CoreManager.state) {
+                    CoreManager.State.CONNECTED -> "Connected"
+                    CoreManager.State.CONNECTING ->
+                        if (CoreManager.connectedAt > 0) "Reconnecting…" else "Connecting…"
+                    CoreManager.State.DISCONNECTING -> "Disconnecting…"
+                    CoreManager.State.DISCONNECTED -> "Off"
+                }
             }
         }
         tile.updateTile()

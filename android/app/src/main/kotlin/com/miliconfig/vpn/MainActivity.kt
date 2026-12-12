@@ -395,6 +395,12 @@ class MainActivity : FlutterActivity() {
                 runInBackground(result) { MihomoCore.setup(this, config) }
             }
             "start" -> {
+                // The service builds its TUN itself, so the consent must already be
+                // on file; asking here would start the tunnel without a prompt.
+                if (VpnService.prepare(this) != null) {
+                    result.error("PERMISSION", "VPN permission is not granted", null)
+                    return
+                }
                 if (MihomoCore.profileFile(this).let { !it.isFile || it.length() == 0L }) {
                     result.error("NO_PROFILE", "Add a subscription first", null)
                     return
