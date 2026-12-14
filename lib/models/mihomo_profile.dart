@@ -132,6 +132,9 @@ class MihomoConfigBuilder {
         ? ''
         : 'proxy-providers:\n$providers';
     final ownNames = connection?.activeNames ?? const <String>[];
+    // A group with no member stops mihomo from loading the whole config
+    // ("'use' or 'proxies' missing"), so an empty connection writes no groups.
+    final hasNodes = ownNames.isNotEmpty || useList.isNotEmpty;
     final ownYaml = connection?.toYaml() ?? '';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
@@ -204,6 +207,11 @@ tun:
         groups.writeln('      - ${_yaml(name)}');
       }
       if (!globalLocked || ownNames.isEmpty) groups.writeln('      - DIRECT');
+    } else if (useList.isEmpty) {
+      // Exit lock with nothing to lock onto: keep the config loadable.
+      groups
+        ..writeln('    proxies:')
+        ..writeln('      - DIRECT');
     }
     if (useList.isNotEmpty) {
       groups
@@ -228,6 +236,7 @@ tun:
     final rules = StringBuffer();
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;
+      if (!hasNodes) break;
       final label = route.groupName;
       // A hand-picked node can die while the tunnel stays up, and a `select`
       // group never moves by itself. Every select route therefore carries a

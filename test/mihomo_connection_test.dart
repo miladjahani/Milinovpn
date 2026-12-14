@@ -183,6 +183,17 @@ void main() {
     );
   });
 
+  test('a config without any node has no empty group', () {
+    final yaml = MihomoConfigBuilder.build(const []);
+
+    // Every group carries a member, so the core loads the config.
+    expect(yaml, contains('  - name: MILI\n    type: select\n    proxies:\n      - DIRECT'));
+    expect(yaml, isNot(contains('MILI-AUTO-')));
+    expect(yaml, isNot(contains('proxy-providers:')));
+    expect(yaml, isNot(contains('proxies:\n\n')));
+    expect(yaml, contains('MATCH,MILI'));
+  });
+
   test('a subscription keeps the app connection as the default route', () {
     final connection = MihomoConnection.of(
       const Profile(),
