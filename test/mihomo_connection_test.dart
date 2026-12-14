@@ -1,0 +1,143 @@
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mili_vpn/models/mihomo_profile.dart';
+import 'package:mili_vpn/models/settings.dart';
+import 'package:mili_vpn/services/mihomo_connection.dart';
+import 'package:mili_vpn/services/warp.dart';
+
+const _worker = ActiveWorker(
+  accountId: 'a',
+  name: 'w',
+  type: WorkerType.workers,
+  host: 'miliconfig.example.workers.dev',
+);
+
+const _node = ChainProxy(
+  id: 'c1',
+  name: 'node',
+  link: 'vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443'
+      '?type=ws&security=tls&sni=cdn.example.com&path=%2Fws#node',
+);
+
+void main() {
+  test('the worker becomes VLESS over WS + TLS proxies', () {
+    final connection = MihomoConnection.of(
+      const Profile(),
+      const DeviceSettings(connectionType: 'worker'),
+      worker: _worker,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      random: Random(1),
+    );
+
+    expect(connection.isEmpty, isFalse);
+    // One proxy per port and address: the host plus the two clean IPs.
+    expect(connection.entries, hasLength(3));
+    final first = connection.entries.first;
+    expect(first['name'], 'MILI-WORKER-1');
+    expect(first['type'], 'vless');
+    expect(first['network'], 'ws');
+    expect(first['tls'], isTrue);
+    expect(first['uuid'], '11111111-2222-3333-4444-555555555555');
+
+    final yaml = connection.toYaml();
+    expect(yaml, contains('  - name: "MILI-WORKER-1"'));
+    expect(yaml, contains('    type: "vless"'));
+    expect(yaml, contains('      path: "'));
+  });
+
+  test('a chain exit dials through the entry group', () {
+    final connection = MihomoConnection.of(
+      Profile(chains: const [_node]),
+      const DeviceSettings(
+        connectionType: 'worker',
+        exitNode: ExitNode.chain,
+        exitChains: {'worker': 'c1'},
+      ),
+      worker: _worker,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      random: Random(1),
+    );
+
+    expect(connection.isChained, isTrue);
+    expect(connection.activeNames, ['MILI-CHAIN-1']);
+    expect(connection.exits.first['dialer-proxy'], MihomoConnection.entryGroup);
+    expect(connection.toYaml(), contains('    dialer-proxy: "MILI-ENTRY"'));
+  });
+
+  test('a node is used as the connection by itself', () {
+    final connection = MihomoConnection.of(
+      Profile(chains: const [_node]),
+      const DeviceSettings(connectionType: 'node'),
+      random: Random(1),
+    );
+
+    expect(connection.entries.single['type'], 'vless');
+    expect(connection.entries.single['servername'], 'cdn.example.com');
+    expect(connection.entries.single['network'], 'ws');
+  });
+
+  test('WARP uses the registered account and its endpoints', () {
+    final connection = MihomoConnection.of(
+      const Profile(
+        warp: WarpSettings(
+          endpoints: ['162.159.192.1:2408'],
+          account: WarpAccount(
+            privateKey: 'private',
+            publicKey: 'public',
+            ipv6: '2606:4700::1/128',
+            reserved: [1, 2, 3],
+          ),
+        ),
+      ),
+      const DeviceSettings(
+        connectionType: 'warp',
+        warpVariant: 'obfuscated',
+      ),
+      random: Random(1),
+    );
+
+    final warp = connection.entries.single;
+    expect(warp['type'], 'wireguard');
+    expect(warp['server'], '162.159.192.1');
+    expect(warp['port'], 2408);
+    expect(warp['private-key'], 'private');
+    // Mihomo has no WARP obfuscation: the user is told, not left guessing.
+    expect(connection.notes.single, contains('obfuscation'));
+  });
+
+  test('a weightless connection type says why Mihomo cannot run it', () {
+    expect(
+      () => MihomoConnection.of(
+        const Profile(),
+        const DeviceSettings(connectionType: 'masque'),
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('MASQUE'),
+        ),
+      ),
+    );
+  });
+
+  test('the config lists the own connection in every group', () {
+    final connection = MihomoConnection.of(
+      const Profile(),
+      const DeviceSettings(connectionType: 'worker'),
+      worker: _worker,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      random: Random(1),
+    );
+    final yaml = MihomoConfigBuilder.build(
+      const [],
+      connection: connection,
+    );
+
+    expect(yaml, contains('proxies:\n  - name: "MILI-WORKER-1"'));
+    expect(yaml, contains('    proxies:\n      - DIRECT\n      - "MILI-WORKER-1"'));
+    // A worker only connection still has a route group of its own.
+    expect(yaml, contains('- "MILI-WORKER-1"'));
+  });
+}

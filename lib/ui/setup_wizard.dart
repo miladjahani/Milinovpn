@@ -1316,6 +1316,10 @@ class _DoneStep extends StatelessWidget {
         ),
       ],
       children: [
+        if (!addingAccount) ...[
+          const _EngineChoice(),
+          const SizedBox(height: 14),
+        ],
         for (final MapEntry(key: item, value: row) in rows.entries)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1372,6 +1376,103 @@ class _DoneStep extends StatelessWidget {
               ),
             ),
         ],
+      ],
+    );
+  }
+}
+
+/// The network core, chosen before the app opens: both run the same worker,
+/// WARP account and nodes.
+class _EngineChoice extends StatefulWidget {
+  const _EngineChoice();
+
+  @override
+  State<_EngineChoice> createState() => _EngineChoiceState();
+}
+
+class _EngineChoiceState extends State<_EngineChoice> {
+  String? _picked;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = AppScope.read(context);
+    final engine = _picked ?? state.device.engine;
+    Widget option(String value, String label, String hint) {
+      final selected = engine == value;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            if (engine == value) return;
+            state.write('device.engine', value);
+            setState(() => _picked = value);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              color: selected
+                  ? theme.colorScheme.primary.withValues(alpha: 0.12)
+                  : theme.colorScheme.surfaceContainerHigh.withValues(
+                      alpha: 0.5,
+                    ),
+              border: Border.all(
+                color: selected
+                    ? theme.colorScheme.primary
+                    : theme.colorScheme.outlineVariant,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(hint, style: theme.textTheme.bodySmall),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          MiliLocale.t('هستهٔ اتصال', 'Network core'),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            option(
+              'xray',
+              'Xray',
+              MiliLocale.t(
+                'همهٔ روش‌ها: Worker، WARP، MASQUE، Psiphon، Tor و Serverless',
+                'Every type: Worker, WARP, MASQUE, Psiphon, Tor and Serverless',
+              ),
+            ),
+            const SizedBox(width: 10),
+            option(
+              'mihomo',
+              'Mihomo',
+              MiliLocale.t(
+                'Worker، WARP، نود و اشتراک‌ها با مسیرهای جداگانه',
+                'Worker, WARP, nodes and subscriptions with per-purpose routes',
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

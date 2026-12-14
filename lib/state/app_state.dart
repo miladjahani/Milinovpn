@@ -29,6 +29,7 @@ import '../services/geo_assets.dart';
 import '../services/local_proxy.dart';
 import '../services/masque.dart';
 import '../services/mihomo_channel.dart';
+import '../services/mihomo_connection.dart';
 import '../services/mili_ip_pool.dart';
 import '../services/mili_live_scanner.dart';
 import '../services/mitm_ca.dart';
@@ -556,6 +557,53 @@ class AppState extends ChangeNotifier {
   /// Builds the config used for both display and connection startup.
   Future<XrayBuild> buildConfig() => builder.build(mode, variant: variant);
 
+  /// The app's own connection (worker, WARP or node) as mihomo proxies. Null
+  /// when Mihomo cannot run the picked connection type; [mihomoConnectionError]
+  /// then says why, so a subscription can still connect.
+  MihomoConnection? mihomoConnection({bool strict = false}) {
+    try {
+      mihomoConnectionError = null;
+      return MihomoConnection.of(
+        profile,
+        device,
+        worker: worker,
+        uuid: workerUuid,
+      );
+    } on StateError catch (e) {
+      mihomoConnectionError = e.message;
+      if (strict) rethrow;
+      return null;
+    }
+  }
+
+  /// Why the app's own connection cannot run on Mihomo; null when it can.
+  String? mihomoConnectionError;
+
+  /// The Mihomo config both platforms start: the app's own connection plus
+  /// every subscription, with the device's settings.
+  String buildMihomoConfig({
+    bool desktopTun = false,
+    bool desktopController = false,
+    MihomoConnection? connection,
+  }) => MihomoConfigBuilder.build(
+    mihomoSubscriptions,
+    routes: mihomoRoutes,
+    connection: connection,
+    desktopTun: desktopTun,
+    desktopController: desktopController,
+    mixedPort: device.mihomoMixedPort,
+    mode: device.mihomoMode,
+    logLevel: device.mihomoLogLevel,
+    ipv6: device.mihomoIpv6,
+    unifiedDelay: device.mihomoUnifiedDelay,
+    tcpConcurrent: device.mihomoTcpConcurrent,
+    allowLan: device.mihomoAllowLan,
+    testUrlOverride: device.mihomoTestUrl,
+    healthInterval: device.mihomoHealthInterval,
+    healthTimeout: device.mihomoHealthTimeout,
+    providerInterval: device.mihomoProviderInterval,
+  );
+
   // endregion
 
   // region init
@@ -958,8 +1006,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       if (isMihomo) {
-        if (mihomoSubscriptions.isEmpty) {
-          throw StateError('Add a Mihomo subscription first');
+        // The app's own connection is enough: a subscription is optional now.
+        final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
+        if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
+          throw StateError(
+            mihomoConnectionError ?? 'Add a Mihomo subscription first',
+          );
         }
         // The bundled core builds its TUN in the VPN service, so it needs the
         // same consent as Xray before it can start.
@@ -967,23 +1019,7 @@ class AppState extends ChangeNotifier {
           throw StateError('VPN permission denied');
         }
         _activeEngine = 'mihomo';
-        await MihomoChannel.setup(
-          MihomoConfigBuilder.build(
-            mihomoSubscriptions,
-            routes: mihomoRoutes,
-            mixedPort: device.mihomoMixedPort,
-            mode: device.mihomoMode,
-            logLevel: device.mihomoLogLevel,
-            ipv6: device.mihomoIpv6,
-            unifiedDelay: device.mihomoUnifiedDelay,
-            tcpConcurrent: device.mihomoTcpConcurrent,
-            allowLan: device.mihomoAllowLan,
-            testUrlOverride: device.mihomoTestUrl,
-            healthInterval: device.mihomoHealthInterval,
-            healthTimeout: device.mihomoHealthTimeout,
-            providerInterval: device.mihomoProviderInterval,
-          ),
-        );
+        await MihomoChannel.setup(buildMihomoConfig(connection: own));
         await MihomoChannel.start();
         // A running TUN is not a working connection: the subscription is
         // downloaded after start, so wait, bounded, for its first node.
@@ -1218,30 +1254,21 @@ class AppState extends ChangeNotifier {
   /// its mixed port plus the system proxy when it does not (a standard account, a missing
   /// driver), so a subscription always connects instead of failing.
   Future<void> _connectDesktopMihomo() async {
-    if (mihomoSubscriptions.isEmpty) {
-      throw StateError('Add a Mihomo subscription first');
+    final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
+    if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
+      throw StateError(
+        mihomoConnectionError ?? 'Add a Mihomo subscription first',
+      );
     }
     final failures = <String>[];
     for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
       final label = wholeSystem ? 'Mihomo TUN' : 'Mihomo proxy';
       try {
         await windowsMihomo.start(
-          MihomoConfigBuilder.build(
-            mihomoSubscriptions,
-            routes: mihomoRoutes,
+          buildMihomoConfig(
             desktopTun: wholeSystem,
             desktopController: true,
-            mixedPort: device.mihomoMixedPort,
-            mode: device.mihomoMode,
-            logLevel: device.mihomoLogLevel,
-            ipv6: device.mihomoIpv6,
-            unifiedDelay: device.mihomoUnifiedDelay,
-            tcpConcurrent: device.mihomoTcpConcurrent,
-            allowLan: device.mihomoAllowLan,
-            testUrlOverride: device.mihomoTestUrl,
-            healthInterval: device.mihomoHealthInterval,
-            healthTimeout: device.mihomoHealthTimeout,
-            providerInterval: device.mihomoProviderInterval,
+            connection: own,
           ),
           wholeSystem: wholeSystem,
           wintun: wholeSystem

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../services/mihomo_connection.dart';
 import 'mihomo_routes.dart';
 
 /// A remote subscription for the independent Mihomo client. It is kept in its own
@@ -82,6 +83,10 @@ class MihomoConfigBuilder {
   /// [desktopController] opens mihomo's loopback API, which the Routes page on
   /// Windows reads nodes and delays from. Android uses the bundled library and
   /// needs no API.
+  ///
+  /// [connection] is the app's own connection (worker, WARP or node) written as
+  /// mihomo proxies, so the engine runs the picked connection and not only the
+  /// subscription's nodes. Its chain proxy dials through the entry group.
   static String build(
     List<MihomoSubscription> subscriptions, {
     MihomoRoutes? routes,
@@ -98,6 +103,7 @@ class MihomoConfigBuilder {
     int healthInterval = 300,
     int healthTimeout = 5000,
     int providerInterval = 86400,
+    MihomoConnection? connection,
   }) {
     final healthUrl = testUrlOverride.trim().isEmpty
         ? testUrl
@@ -122,6 +128,9 @@ class MihomoConfigBuilder {
         ..writeln('      timeout: $healthTimeout');
     }
     final useList = uses.isEmpty ? '' : uses.toString().trimRight();
+    final ownNames = connection?.activeNames ?? const <String>[];
+    final ownYaml = connection?.toYaml() ?? '';
+    final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
     final dns = desktopTun
         ? '''
@@ -183,15 +192,32 @@ tun:
       ..writeln('  - name: $groupName')
       ..writeln('    type: select');
     // The catch-all may fall back to direct; the exit lock removes that.
-    if (!globalLocked) {
-      groups
-        ..writeln('    proxies:')
-        ..writeln('      - DIRECT');
+    if (!globalLocked || ownNames.isNotEmpty) {
+      groups.writeln('    proxies:');
+      if (!globalLocked) groups.writeln('      - DIRECT');
+      // The app's own connection first: it is the one the user picked.
+      for (final name in ownNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
     }
     if (useList.isNotEmpty) {
       groups
         ..writeln('    use:')
         ..writeln(useList);
+    }
+
+    // A chain proxy dials through the entry group, which is the connection\n    // itself and moves to a living proxy by itself.
+    if (connection != null && connection.isChained) {
+      groups
+        ..writeln('  - name: ${MihomoConnection.entryGroup}')
+        ..writeln('    type: url-test')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: $healthInterval')
+        ..writeln('    tolerance: 50')
+        ..writeln('    proxies:');
+      for (final name in connection.entryNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
     }
 
     final rules = StringBuffer();
@@ -231,6 +257,10 @@ tun:
           ..writeln('    proxies:')
           ..writeln('      - ${_yaml(autoLabel)}');
       }
+      // The app's own connection is offered by every route too.
+      for (final name in ownNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
       // A purpose route never falls back to direct: its domains either go
       // through a subscription node or nowhere, whatever the lock says.
       if (useList.isNotEmpty) {
@@ -256,6 +286,7 @@ tcp-concurrent: $tcpConcurrent
 profile:
   store-selected: true
 $dns
+$proxiesSection
 proxy-providers:
 $providers
 proxy-groups:

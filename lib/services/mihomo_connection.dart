@@ -1,0 +1,505 @@
+import 'dart:convert';
+import 'dart:math';
+
+import '../models/settings.dart';
+import 'proxy_uri.dart';
+import 'xray_config.dart';
+
+/// One proxy in the generated mihomo config, as an ordered field map. The
+/// builder writes it as YAML, so a proxy has the same fields mihomo's own
+/// documentation lists.
+typedef MihomoProxy = Map<String, Object?>;
+
+/// The app's own connection, written as Mihomo proxies: the same worker, WARP
+/// account or node the Xray engine uses.
+///
+/// Mihomo then runs the connection the user picked, instead of only the
+/// subscription's nodes. A chain proxy is dialed through the connection with
+/// mihomo's `dialer-proxy`, which is the same entry → exit design the Xray
+/// config uses.
+class MihomoConnection {
+  /// The group a chain proxy dials through. It holds the connection's own
+  /// proxies and moves to a living one by itself.
+  static const entryGroup = 'MILI-ENTRY';
+
+  /// The connection's own outbounds. With a chain exit, these are the entry.
+  final List<MihomoProxy> entries;
+
+  /// The chain proxy that carries the traffic, dialed through [entryGroup].
+  final List<MihomoProxy> exits;
+
+  /// What the connection is, for the UI and the release notes.
+  final String label;
+
+  /// Settings Mihomo cannot carry, so the user is not left guessing.
+  final List<String> notes;
+
+  const MihomoConnection({
+    required this.entries,
+    this.exits = const [],
+    required this.label,
+    this.notes = const [],
+  });
+
+  bool get isEmpty => entries.isEmpty;
+
+  /// The proxies the global group offers: the exit when there is one.
+  List<MihomoProxy> get active => exits.isNotEmpty ? exits : entries;
+
+  List<String> get entryNames => [for (final proxy in entries) '${proxy['name']}'];
+
+  List<String> get activeNames => [for (final proxy in active) '${proxy['name']}'];
+
+  /// True when a chain proxy carries the traffic.
+  bool get isChained => exits.isNotEmpty;
+
+  /// The connection the user picked, as mihomo proxies. Throws [StateError]
+  /// with a message the UI shows when Mihomo cannot run that connection type.
+  static MihomoConnection of(
+    Profile profile,
+    DeviceSettings device, {
+    ActiveWorker? worker,
+    String? uuid,
+    Random? random,
+  }) {
+    final rnd = random ?? Random();
+    final mode =
+        ConnectionMode.values.asNameMap()[device.connectionType] ??
+        ConnectionMode.worker;
+
+    final List<MihomoProxy> entries;
+    switch (mode) {
+      case ConnectionMode.worker:
+        entries = _worker(profile, device, worker, uuid, rnd);
+      case ConnectionMode.warp:
+        entries = _warp(profile, device);
+      case ConnectionMode.node:
+        final chains = _chains(profile.chains, 'NODE');
+        if (chains.isEmpty) {
+          throw StateError(
+            'Add a node in Nodes → Chain proxies first, or pick another '
+            'connection type for Mihomo.',
+          );
+        }
+        return MihomoConnection(entries: chains, label: 'Node');
+      case ConnectionMode.masque:
+        throw StateError(
+          'Mihomo has no MASQUE support. Choose the Xray engine for MASQUE, '
+          'or use WARP.',
+        );
+      case ConnectionMode.serverless:
+        throw StateError(
+          'Mihomo has no Serverless obfuscation (TLS fragment, domain '
+          'fronting). Choose the Xray engine for Serverless.',
+        );
+      case ConnectionMode.psiphon:
+      case ConnectionMode.tor:
+        throw StateError(
+          'The ${mode.label} exit process only runs with the Xray engine. Use '
+          'Xray, or pick a node or subscription for Mihomo.',
+        );
+    }
+
+    // A chain proxy chosen as the exit runs through the connection.
+    final exit = XrayConfigBuilder.exitFor(mode, device, profile.chains);
+    final exits = <MihomoProxy>[];
+    if (exit == ExitNode.chain) {
+      final chain = XrayConfigBuilder.chainFor(
+        mode,
+        device,
+        profile.chains,
+      );
+      if (chain != null) {
+        final proxy = _chainProxy(chain, 'CHAIN', 1);
+        if (proxy != null) {
+          proxy['dialer-proxy'] = entryGroup;
+          exits.add(proxy);
+        }
+      }
+    }
+
+    final notes = <String>[
+      if (mode == ConnectionMode.warp &&
+          device.warpVariant == 'obfuscated')
+        'Mihomo has no WARP obfuscation: it connects without it.',
+      if (profile.vless.ech.enabled && mode == ConnectionMode.worker)
+        'Mihomo has no ECH for the worker: it connects without it.',
+    ];
+
+    return MihomoConnection(
+      entries: entries,
+      exits: exits,
+      label: mode.label,
+      notes: notes,
+    );
+  }
+
+  // region connections
+
+  /// The worker: VLESS, Trojan or Shadowsocks over WebSocket + TLS, on every
+  /// enabled port and address, as [XrayConfigBuilder] does.
+  static List<MihomoProxy> _worker(
+    Profile profile,
+    DeviceSettings device,
+    ActiveWorker? worker,
+    String? uuid,
+    Random random,
+  ) {
+    if (worker == null || uuid == null) {
+      throw StateError('Deploy or select a worker first.');
+    }
+    final proto = device.workerProtocol;
+    if (proto == 'vless_xhttp') {
+      throw StateError(
+        'Mihomo has no XHTTP transport. Pick VLESS WS for Mihomo, or use the '
+        'Xray engine.',
+      );
+    }
+    final domain = worker.customDomain ?? worker.host;
+    final cdn = profile.vless.customCdn;
+    final addresses = <String>[
+      domain,
+      ...profile.vless.cleanIps,
+      if (cdn.enabled) ...cdn.addresses,
+    ];
+    final ports = profile.vless.ports.isEmpty
+        ? const [443]
+        : profile.vless.ports;
+    final fingerprint = _fingerprint(profile.vless.tlsFingerprint);
+
+    final proxies = <MihomoProxy>[];
+    var index = 1;
+    for (final port in ports) {
+      for (final address in addresses) {
+        final isCdn = cdn.enabled && cdn.addresses.contains(address);
+        final host = isCdn ? (cdn.host ?? domain) : domain;
+        final sni = isCdn ? (cdn.sni ?? domain) : _randomCase(domain, random);
+        final path = proto == 'shadowsocks_ws'
+            ? '/$uuid/ss?ed=2560'
+            : '${_wsPath(random)}?ed=2560';
+        proxies.add({
+          'name': 'MILI-WORKER-$index',
+          if (proto == 'trojan_ws') ...{
+            'type': 'trojan',
+            'password': uuid,
+          } else if (proto == 'shadowsocks_ws') ...{
+            'type': 'ss',
+            'cipher': 'aes-256-gcm',
+            'password': uuid,
+            'plugin': 'v2ray-plugin',
+            'plugin-opts': {
+              'mode': 'websocket',
+              'tls': true,
+              'host': host,
+              'path': path,
+              'skip-cert-verify': false,
+            },
+          } else ...{'type': 'vless', 'uuid': uuid},
+          'server': address,
+          'port': port,
+          'network': 'ws',
+          'tls': true,
+          'servername': sni,
+          'udp': true,
+          'skip-cert-verify': false,
+          'client-fingerprint': ?fingerprint,
+          if (proto != 'shadowsocks_ws')
+            'ws-opts': {
+              'path': path,
+              'headers': {'Host': host},
+            },
+        });
+        index++;
+      }
+    }
+    return proxies;
+  }
+
+  /// Cloudflare WARP over WireGuard, one proxy per endpoint. Mihomo's
+  /// `wireguard` outbound takes the account's keys and its own IP.
+  static List<MihomoProxy> _warp(Profile profile, DeviceSettings device) {
+    final account = profile.warp.account;
+    if (account == null) {
+      throw StateError('No WARP account yet. Register it in Settings → WARP.');
+    }
+    final endpoints = profile.warp.endpoints;
+    if (endpoints.isEmpty) {
+      throw StateError('Add at least one WARP endpoint in settings.');
+    }
+    final ipv6 = profile.general.enableIpv6;
+    final proxies = <MihomoProxy>[];
+    var index = 1;
+    for (final endpoint in endpoints) {
+      final host = Uri.http(endpoint).host;
+      if (!ipv6 && host.contains(':')) continue;
+      proxies.add({
+        'name': 'MILI-WARP-$index',
+        'type': 'wireguard',
+        'server': host,
+        'port': Uri.http(endpoint).port,
+        'ip': account.ipv6,
+        'private-key': account.privateKey,
+        'public-key': account.publicKey,
+        if (profile.warp.enableReservedBytes) 'reserved': account.reserved,
+        'mtu': 1280,
+        'udp': true,
+        'remote-dns-resolve': true,
+        'dns': [profile.warp.remoteDns],
+      });
+      index++;
+    }
+    if (proxies.isEmpty) {
+      throw StateError(
+        'All WARP endpoints are IPv6: enable IPv6 or add an IPv4 endpoint.',
+      );
+    }
+    return proxies;
+  }
+
+  /// Every chain proxy as a mihomo proxy, named `MILI-<tag>-<n>`.
+  static List<MihomoProxy> _chains(List<ChainProxy> chains, String tag) {
+    final proxies = <MihomoProxy>[];
+    for (var i = 0; i < chains.length; i++) {
+      final proxy = _chainProxy(chains[i], tag, i + 1);
+      if (proxy != null) proxies.add(proxy);
+    }
+    return proxies;
+  }
+
+  // endregion
+
+  // region chain proxies
+
+  /// One share link as a mihomo proxy; null for a protocol it cannot run.
+  static MihomoProxy? _chainProxy(ChainProxy chain, String tag, int index) {
+    final ProxyUri uri;
+    try {
+      uri = ProxyUri.parse(chain.link);
+    } on FormatException {
+      return null;
+    }
+    final name = 'MILI-$tag-$index';
+    final sni = uri['sni'] ?? uri['host'] ?? uri.server;
+    final security = (uri['security'] ?? '').toLowerCase();
+    final type = (uri['type'] ?? '').toLowerCase();
+
+    Map<String, Object?> transport() {
+      if (type == 'ws') {
+        return {
+          'network': 'ws',
+          'ws-opts': {
+            'path': uri['path'] ?? '/',
+            if ((uri['host'] ?? '').isNotEmpty)
+              'headers': {'Host': uri['host']},
+          },
+        };
+      }
+      if (type == 'grpc') {
+        return {
+          'network': 'grpc',
+          'grpc-opts': {'grpc-service-name': uri['serviceName'] ?? ''},
+        };
+      }
+      return {'network': 'tcp'};
+    }
+
+    switch (uri.protocol) {
+      case 'vless':
+        return {
+          'name': name,
+          'type': 'vless',
+          'server': uri.server,
+          'port': uri.port,
+          'uuid': uri['uuid'] ?? '',
+          if ((uri['flow'] ?? '').isNotEmpty) 'flow': uri['flow'],
+          'udp': true,
+          'tls': security == 'tls' || security == 'reality',
+          'servername': sni,
+          'skip-cert-verify': uri['allowInsecure'] == '1',
+          if (security == 'reality') ...{
+            'reality-opts': {
+              'public-key': uri['pbk'] ?? '',
+              if ((uri['sid'] ?? '').isNotEmpty) 'short-id': uri['sid'],
+            },
+            'client-fingerprint': uri['fp'] ?? 'chrome',
+          } else if ((uri['fp'] ?? '').isNotEmpty)
+            'client-fingerprint': uri['fp'],
+          ...transport(),
+        };
+      case 'vmess':
+        return {
+          'name': name,
+          'type': 'vmess',
+          'server': uri.server,
+          'port': uri.port,
+          'uuid': uri['uuid'] ?? '',
+          'alterId': int.tryParse(uri['aid'] ?? '') ?? 0,
+          'cipher': 'auto',
+          'udp': true,
+          'tls': security == 'tls',
+          'servername': sni,
+          'skip-cert-verify': uri['allowInsecure'] == '1',
+          ...transport(),
+        };
+      case 'trojan':
+        return {
+          'name': name,
+          'type': 'trojan',
+          'server': uri.server,
+          'port': uri.port,
+          'password': uri['password'] ?? '',
+          'udp': true,
+          'sni': sni,
+          'skip-cert-verify': uri['allowInsecure'] == '1',
+          ...transport(),
+        };
+      case 'shadowsocks':
+        return {
+          'name': name,
+          'type': 'ss',
+          'server': uri.server,
+          'port': uri.port,
+          'cipher': uri['method'] ?? '',
+          'password': uri['password'] ?? '',
+          'udp': true,
+          if ((uri['plugin'] ?? '').isNotEmpty) 'plugin': uri['plugin'],
+        };
+      case 'socks':
+        return {
+          'name': name,
+          'type': 'socks5',
+          'server': uri.server,
+          'port': uri.port,
+          if ((uri['user'] ?? '').isNotEmpty) 'username': uri['user'],
+          if ((uri['pass'] ?? '').isNotEmpty) 'password': uri['pass'],
+          'udp': true,
+        };
+      case 'http':
+        return {
+          'name': name,
+          'type': 'http',
+          'server': uri.server,
+          'port': uri.port,
+          if ((uri['user'] ?? '').isNotEmpty) 'username': uri['user'],
+          if ((uri['pass'] ?? '').isNotEmpty) 'password': uri['pass'],
+          'tls': security == 'tls',
+        };
+      case 'hysteria2':
+        return {
+          'name': name,
+          'type': 'hysteria2',
+          'server': uri.server,
+          'port': uri.port,
+          'password': uri['auth'] ?? '',
+          'sni': sni,
+          'skip-cert-verify': uri['insecure'] == '1',
+          if ((uri['obfs'] ?? '').isNotEmpty) 'obfs': uri['obfs'],
+          if ((uri['obfs-password'] ?? '').isNotEmpty)
+            'obfs-password': uri['obfs-password'],
+        };
+      case 'wireguard':
+        final address = (uri['address'] ?? '').split(',');
+        return {
+          'name': name,
+          'type': 'wireguard',
+          'server': uri.server,
+          'port': uri.port,
+          'private-key': uri['privateKey'] ?? '',
+          'public-key': uri['publickey'] ?? '',
+          'ip': address.where((a) => a.trim().isNotEmpty).join(','),
+          if (int.tryParse(uri['mtu'] ?? '') != null)
+            'mtu': int.parse(uri['mtu']!),
+          'udp': true,
+        };
+      default:
+        return null;
+    }
+  }
+
+  // endregion
+
+  // region yaml
+
+  /// The `proxies:` blocks of [entries] and [exits], two-space indented.
+  String toYaml() {
+    final buffer = StringBuffer();
+    for (final proxy in [...entries, ...exits]) {
+      buffer.write(_renderProxy(proxy));
+    }
+    return buffer.toString();
+  }
+
+  static String _renderProxy(MihomoProxy proxy) {
+    final buffer = StringBuffer('  - name: ${_value(proxy['name'])}\n');
+    for (final entry in proxy.entries) {
+      if (entry.key == 'name') continue;
+      _writeField(buffer, entry.key, entry.value, 4);
+    }
+    return buffer.toString();
+  }
+
+  static void _writeField(
+    StringBuffer buffer,
+    String key,
+    Object? value,
+    int indent,
+  ) {
+    final pad = ' ' * indent;
+    if (value is Map) {
+      buffer.write('$pad$key:\n');
+      for (final entry in value.entries) {
+        _writeField(buffer, '${entry.key}', entry.value, indent + 2);
+      }
+      return;
+    }
+    if (value is List) {
+      if (value.isEmpty) return;
+      if (value.every((item) => item is! Map)) {
+        buffer.write('$pad$key: [${value.map(_value).join(', ')}]\n');
+        return;
+      }
+      buffer.write('$pad$key:\n');
+      for (final item in value) {
+        buffer.write('$pad  - ${_value(item)}\n');
+      }
+      return;
+    }
+    if (value == null) return;
+    buffer.write('$pad$key: ${_value(value)}\n');
+  }
+
+  /// JSON scalars are valid YAML and protect hosts and paths that hold `:` or `#`.
+  static String _value(Object? value) => switch (value) {
+    null => 'null',
+    final bool v => '$v',
+    final int v => '$v',
+    final double v => '$v',
+    final String v => jsonEncode(v),
+    _ => jsonEncode('$value'),
+  };
+
+  // endregion
+
+  // region helpers
+
+  /// Mihomo's own fingerprint names; `unsafe` has no equal and is left out.
+  static String? _fingerprint(String value) => switch (value) {
+    'chrome' || 'firefox' || 'safari' || 'ios' || 'android' ||
+    'edge' || 'random' || 'randomized' => value,
+    _ => null,
+  };
+
+  /// A random-case host, as Xray's settings make one (a cheap SNI variation).
+  static String _randomCase(String input, Random random) =>
+      input.split('').map((c) => random.nextBool() ? c.toUpperCase() : c).join();
+
+  /// A random WebSocket path in the same shape the Xray config uses.
+  static String _wsPath(Random random) {
+    const chars =
+        'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    final length = 16 + random.nextInt(17);
+    return '/${List.generate(length, (_) => chars[random.nextInt(chars.length)]).join()}';
+  }
+
+  // endregion
+}
