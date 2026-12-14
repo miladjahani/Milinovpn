@@ -119,6 +119,10 @@ class MihomoConnection {
     }
 
     final notes = <String>[
+      if (mode == ConnectionMode.worker &&
+          device.workerProtocol == 'vless_xhttp')
+        'Mihomo has no XHTTP transport: it connects to the same worker with '
+            'VLESS over WebSocket.',
       if (mode == ConnectionMode.warp &&
           device.warpVariant == 'obfuscated')
         'Mihomo has no WARP obfuscation: it connects without it.',
@@ -149,12 +153,8 @@ class MihomoConnection {
       throw StateError('Deploy or select a worker first.');
     }
     final proto = device.workerProtocol;
-    if (proto == 'vless_xhttp') {
-      throw StateError(
-        'Mihomo has no XHTTP transport. Pick VLESS WS for Mihomo, or use the '
-        'Xray engine.',
-      );
-    }
+    // Mihomo has no XHTTP transport. The worker answers VLESS over WebSocket on
+    // any path, so the same worker and UUID still connect, over VLESS WS.
     final domain = worker.customDomain ?? worker.host;
     final cdn = profile.vless.customCdn;
     final addresses = <String>[
@@ -177,37 +177,54 @@ class MihomoConnection {
         final path = proto == 'shadowsocks_ws'
             ? '/$uuid/ss?ed=2560'
             : '${_wsPath(random)}?ed=2560';
-        proxies.add({
-          'name': 'MILI-WORKER-$index',
-          if (proto == 'trojan_ws') ...{
-            'type': 'trojan',
-            'password': uuid,
-          } else if (proto == 'shadowsocks_ws') ...{
+        if (proto == 'shadowsocks_ws') {
+          // Mihomo carries Shadowsocks over WebSocket through v2ray-plugin, the
+          // same wire the worker's /<uuid>/ss path speaks.
+          proxies.add({
+            'name': 'MILI-WORKER-$index',
             'type': 'ss',
             'cipher': 'aes-256-gcm',
             'password': uuid,
+            'server': address,
+            'port': port,
+            'udp': true,
             'plugin': 'v2ray-plugin',
             'plugin-opts': {
               'mode': 'websocket',
               'tls': true,
               'host': host,
-              'path': path,
+              'path': '/$uuid/ss',
               'skip-cert-verify': false,
             },
-          } else ...{'type': 'vless', 'uuid': uuid},
+          });
+          index++;
+          continue;
+        }
+        final ws = {
+          'path': path,
+          'headers': {'Host': host},
+        };
+        proxies.add({
+          'name': 'MILI-WORKER-$index',
           'server': address,
           'port': port,
           'network': 'ws',
-          'tls': true,
-          'servername': sni,
           'udp': true,
           'skip-cert-verify': false,
           'client-fingerprint': ?fingerprint,
-          if (proto != 'shadowsocks_ws')
-            'ws-opts': {
-              'path': path,
-              'headers': {'Host': host},
-            },
+          'ws-opts': ws,
+          // Mihomo's trojan is always TLS and reads the name from `sni`; vless
+          // needs the TLS switch and `servername`.
+          if (proto == 'trojan_ws') ...{
+            'type': 'trojan',
+            'password': uuid,
+            'sni': sni,
+          } else ...{
+            'type': 'vless',
+            'uuid': uuid,
+            'tls': true,
+            'servername': sni,
+          },
         });
         index++;
       }

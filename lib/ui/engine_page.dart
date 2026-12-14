@@ -144,8 +144,8 @@ class _EngineSettingsPageState extends State<EngineSettingsPage> {
                         Text(
                           state.mihomoSubscriptions.isEmpty
                               ? MiliLocale.t(
-                                  'برای اتصال با Mihomo حداقل یک اشتراک اضافه کنید.',
-                                  'Add at least one subscription to connect with Mihomo.',
+                                  'Mihomo می‌تواند با ورکر، WARP یا نود خود برنامه هم متصل شود. اشتراک اختیاری است.',
+                                  'Mihomo also connects with the app worker, WARP or a node. A subscription is optional.',
                                 )
                               : MiliLocale.t(
                                   'برای مدیریت لینک‌ها و جزئیات اتصال وارد صفحه Mihomo شوید.',

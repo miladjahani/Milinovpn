@@ -1010,7 +1010,8 @@ class AppState extends ChangeNotifier {
         final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
         if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
           throw StateError(
-            mihomoConnectionError ?? 'Add a Mihomo subscription first',
+            mihomoConnectionError ??
+                'Deploy or select a worker first, or add a Mihomo subscription.',
           );
         }
         // The bundled core builds its TUN in the VPN service, so it needs the
@@ -1026,7 +1027,8 @@ class AppState extends ChangeNotifier {
         if (!await _waitForMihomoNodes()) {
           await MihomoChannel.stop();
           throw StateError(
-            'The Mihomo subscription loaded no node. Check the URL and try again.',
+            'The Mihomo core loaded no node. Check the worker settings or the '
+            'subscription URL and try again.',
           );
         }
         // Fill the dashboard delay card at once, so it is in step with the
@@ -1257,7 +1259,8 @@ class AppState extends ChangeNotifier {
     final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
     if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
       throw StateError(
-        mihomoConnectionError ?? 'Add a Mihomo subscription first',
+        mihomoConnectionError ??
+            'Deploy or select a worker first, or add a Mihomo subscription.',
       );
     }
     final failures = <String>[];

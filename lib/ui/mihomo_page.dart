@@ -452,8 +452,8 @@ class _MihomoPageState extends State<MihomoPage> {
                 const SizedBox(height: 12),
                 Text(
                   MiliLocale.t(
-                    'هسته Mihomo برای اشتراک‌های شخصی است و از پروتکل‌های Clash پشتیبانی می‌کند. برای WARP، MASQUE و مسیر خروج MiliConfig هسته Xray را انتخاب کنید.',
-                    'The Mihomo core is for personal Clash subscriptions. Choose the Xray core for MiliConfig WARP, MASQUE and exit paths.',
+                    'هسته Mihomo هم با ورکر خود برنامه (VLESS، XHTTP با WebSocket، Trojan و Shadowsocks) و هم با اشتراک‌های Clash وصل می‌شود. برای MASQUE و خروجی Psiphon و Tor هسته Xray را انتخاب کنید.',
+                    'The Mihomo core connects both with the app worker (VLESS, XHTTP over WebSocket, Trojan and Shadowsocks) and with Clash subscriptions. Choose the Xray core for MASQUE and Psiphon or Tor exits.',
                   ),
                   style: TextStyle(
                     fontSize: 9.5,

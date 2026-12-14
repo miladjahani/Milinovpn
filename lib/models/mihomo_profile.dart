@@ -128,6 +128,9 @@ class MihomoConfigBuilder {
         ..writeln('      timeout: $healthTimeout');
     }
     final useList = uses.isEmpty ? '' : uses.toString().trimRight();
+    final providersSection = providers.isEmpty
+        ? ''
+        : 'proxy-providers:\n$providers';
     final ownNames = connection?.activeNames ?? const <String>[];
     final ownYaml = connection?.toYaml() ?? '';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
@@ -194,11 +197,13 @@ tun:
     // The catch-all may fall back to direct; the exit lock removes that.
     if (!globalLocked || ownNames.isNotEmpty) {
       groups.writeln('    proxies:');
-      if (!globalLocked) groups.writeln('      - DIRECT');
-      // The app's own connection first: it is the one the user picked.
+      // The app's own connection first: it is the one the user picked, and a
+      // select group starts on its first member. DIRECT last keeps a click on
+      // the tunnel from landing on a direct route by default.
       for (final name in ownNames) {
         groups.writeln('      - ${_yaml(name)}');
       }
+      if (!globalLocked || ownNames.isEmpty) groups.writeln('      - DIRECT');
     }
     if (useList.isNotEmpty) {
       groups
@@ -238,6 +243,13 @@ tun:
           ..writeln('    url: ${_yaml(healthUrl)}')
           ..writeln('    interval: $healthInterval')
           ..writeln('    tolerance: 50');
+        // A group needs at least one member, with or without a subscription.
+        if (ownNames.isNotEmpty) {
+          groups.writeln('    proxies:');
+          for (final name in ownNames) {
+            groups.writeln('      - ${_yaml(name)}');
+          }
+        }
         if (useList.isNotEmpty) {
           groups
             ..writeln('    use:')
@@ -252,6 +264,12 @@ tun:
           ..writeln('    url: ${_yaml(healthUrl)}')
           ..writeln('    interval: $healthInterval')
           ..writeln('    tolerance: 50');
+        if (ownNames.isNotEmpty) {
+          groups.writeln('    proxies:');
+          for (final name in ownNames) {
+            groups.writeln('      - ${_yaml(name)}');
+          }
+        }
       } else {
         groups
           ..writeln('    proxies:')
@@ -287,8 +305,7 @@ profile:
   store-selected: true
 $dns
 $proxiesSection
-proxy-providers:
-$providers
+$providersSection
 proxy-groups:
 $groups
 rules:

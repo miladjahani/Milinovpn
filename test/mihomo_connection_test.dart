@@ -46,6 +46,39 @@ void main() {
     expect(yaml, contains('      path: "'));
   });
 
+  test('the worker protocols Mihomo knows keep their own fields', () {
+    MihomoConnection build(String protocol) => MihomoConnection.of(
+      const Profile(),
+      DeviceSettings(connectionType: 'worker', workerProtocol: protocol),
+      worker: _worker,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      random: Random(1),
+    );
+
+    final trojan = build('trojan_ws').entries.first;
+    expect(trojan['type'], 'trojan');
+    expect(trojan['password'], '11111111-2222-3333-4444-555555555555');
+    expect(trojan['sni'], isNotEmpty);
+    expect(trojan.containsKey('servername'), isFalse);
+    expect(trojan['ws-opts'], isA<Map>());
+
+    final ss = build('shadowsocks_ws').entries.first;
+    expect(ss['type'], 'ss');
+    expect(ss['cipher'], 'aes-256-gcm');
+    expect(ss['plugin'], 'v2ray-plugin');
+    // Shadowsocks is not a WebSocket proxy in Mihomo: the plugin carries it.
+    expect(ss.containsKey('network'), isFalse);
+    expect(ss.containsKey('ws-opts'), isFalse);
+    expect((ss['plugin-opts'] as Map)['path'],
+        '/11111111-2222-3333-4444-555555555555/ss');
+
+    // Mihomo has no XHTTP: the same worker is dialed over VLESS WS.
+    final xhttp = build('vless_xhttp');
+    expect(xhttp.entries.first['type'], 'vless');
+    expect(xhttp.entries.first['network'], 'ws');
+    expect(xhttp.notes.single, contains('XHTTP'));
+  });
+
   test('a chain exit dials through the entry group', () {
     final connection = MihomoConnection.of(
       Profile(chains: const [_node]),
@@ -136,8 +169,37 @@ void main() {
     );
 
     expect(yaml, contains('proxies:\n  - name: "MILI-WORKER-1"'));
-    expect(yaml, contains('    proxies:\n      - DIRECT\n      - "MILI-WORKER-1"'));
+    // The worker is the first member, so the tunnel is the default route.
+    expect(yaml, contains('    proxies:\n      - "MILI-WORKER-1"'));
+    expect(yaml.indexOf('- "MILI-WORKER-1"'), lessThan(yaml.indexOf('- DIRECT')));
     // A worker only connection still has a route group of its own.
     expect(yaml, contains('- "MILI-WORKER-1"'));
+    // No subscription: no empty provider block, and no empty auto group.
+    expect(yaml, isNot(contains('proxy-providers:')));
+    final autoGroup = yaml.substring(yaml.indexOf('name: MILI-AUTO-AI'));
+    expect(
+      autoGroup.substring(0, autoGroup.indexOf('- name: MILI-AI\n')),
+      contains('- "MILI-WORKER-1"'),
+    );
+  });
+
+  test('a subscription keeps the app connection as the default route', () {
+    final connection = MihomoConnection.of(
+      const Profile(),
+      const DeviceSettings(connectionType: 'worker'),
+      worker: _worker,
+      uuid: '11111111-2222-3333-4444-555555555555',
+      random: Random(1),
+    );
+    final yaml = MihomoConfigBuilder.build(
+      const [
+        MihomoSubscription(id: 's1', name: 'sub', url: 'https://example.com/sub'),
+      ],
+      connection: connection,
+    );
+
+    expect(yaml, contains('proxy-providers:\n  mili_0:'));
+    expect(yaml, contains('    proxies:\n      - "MILI-WORKER-1"'));
+    expect(yaml.indexOf('- "MILI-WORKER-1"'), lessThan(yaml.indexOf('- DIRECT')));
   });
 }
