@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../models/mihomo_profile.dart';
 import '../models/mihomo_routes.dart';
 import '../services/mihomo_controller.dart';
+import '../services/mihomo_node_scorer.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
 import 'mili_i18n.dart';
@@ -161,6 +163,47 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
           }
 
           final nodes = info?.nodes ?? const <MihomoNodeInfo>[];
+
+          Future<void> pickSmart() async {
+            final port =
+                MihomoConfigBuilder.routeListenerPorts[route.id] ??
+                MihomoConfigBuilder.globalListenerPort;
+            final winner = await MihomoNodeScorer.rankAndSelectBest(
+              route.groupName,
+              proxyPort: port,
+            );
+            if (!context.mounted) return;
+            if (winner != null) {
+              await state.saveMihomoRoutes(
+                state.mihomoRoutes.update(
+                  route.id,
+                  (item) => item.copyWith(
+                    mode: MihomoRouteMode.manual,
+                    selected: winner,
+                  ),
+                ),
+              );
+              await state.refreshMihomoRouteIps();
+            }
+            if (!context.mounted) return;
+            Navigator.of(context).pop();
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  winner == null
+                      ? MiliLocale.t(
+                          'هیچ نود زنده‌ای پیدا نشد.',
+                          'No live node was found.',
+                        )
+                      : MiliLocale.t(
+                          'نود هوشمند انتخاب شد: $winner',
+                          'Smart node selected: $winner',
+                        ),
+                ),
+              ),
+            );
+          }
+
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -186,6 +229,14 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                         onPressed: testAll,
                         icon: const Icon(Symbols.speed_rounded, size: 18),
                         label: Text(MiliLocale.t('تست همه', 'Test all')),
+                      ),
+                      TextButton.icon(
+                        onPressed: nodes.isEmpty ? null : pickSmart,
+                        icon: const Icon(
+                          Symbols.auto_awesome_rounded,
+                          size: 18,
+                        ),
+                        label: Text(MiliLocale.t('هوشمند', 'Smart')),
                       ),
                     ],
                   ),

@@ -56,6 +56,23 @@ class MihomoConfigBuilder {
   static const groupName = MihomoRoutes.globalGroup;
   static const testUrl = 'https://www.gstatic.com/generate_204';
 
+  /// One local mixed listener per purpose route, so each route can be probed for
+  /// its own exit IP without touching the global mixed port (7892).
+  static const routeListenerPorts = <String, int>{
+    'ai': 7893,
+    'streaming': 7894,
+    'dev': 7895,
+    'social': 7896,
+  };
+
+  /// The global mixed port (also WindowsEngines.mihomoMixedPort).
+  static const globalListenerPort = 7892;
+
+  static String autoName(String id) => '$groupName-AUTO-${id.toUpperCase()}';
+
+  static String failoverName(String id) =>
+      '$groupName-FAILOVER-${id.toUpperCase()}';
+
   /// Loopback API port and the per-session bearer token that guards it. Without
   /// the secret any local process could read or change the core's state.
   static const controllerPort = 9090;
@@ -100,7 +117,7 @@ class MihomoConfigBuilder {
     bool tcpConcurrent = true,
     bool allowLan = false,
     String testUrlOverride = '',
-    int healthInterval = 300,
+    int healthInterval = 45,
     int healthTimeout = 5000,
     int providerInterval = 86400,
     MihomoConnection? connection,
@@ -193,6 +210,7 @@ tun:
     // The global group first, then one group per enabled route. A group without
     // DIRECT is an exit lock: no node means no connection, not a direct one.
     final groups = StringBuffer();
+    final listeners = StringBuffer();
     final globalLocked = plan.group('global').locked;
     groups
       ..writeln('  - name: $groupName')
@@ -238,21 +256,40 @@ tun:
       if (route.isGlobal || !route.enabled) continue;
       if (!hasNodes) break;
       final label = route.groupName;
+      final autoLabel = autoName(route.id);
+      final failoverLabel = failoverName(route.id);
       // A hand-picked node can die while the tunnel stays up, and a `select`
-      // group never moves by itself. Every select route therefore carries a
-      // url-test companion as its first member, so the core can switch to a
-      // living node without the user reconnecting.
-      final autoLabel = label.startsWith('$groupName-')
-          ? '$groupName-AUTO-${label.substring(groupName.length + 1)}'
-          : '$label auto';
-      if (route.mode != MihomoRouteMode.auto) {
+      // group never moves by itself. Every route therefore carries a url-test
+      // companion that is never lazy, so a dead node is replaced quickly.
+      groups
+        ..writeln('  - name: $autoLabel')
+        ..writeln('    type: url-test')
+        ..writeln('    lazy: false')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: $healthInterval')
+        ..writeln('    tolerance: 50');
+      // A group needs at least one member, with or without a subscription.
+      if (ownNames.isNotEmpty) {
+        groups.writeln('    proxies:');
+        for (final name in ownNames) {
+          groups.writeln('      - ${_yaml(name)}');
+        }
+      }
+      if (useList.isNotEmpty) {
         groups
-          ..writeln('  - name: $autoLabel')
+          ..writeln('    use:')
+          ..writeln(useList);
+      }
+
+      final String ruleTarget;
+      if (route.mode == MihomoRouteMode.auto) {
+        groups
+          ..writeln('  - name: $label')
           ..writeln('    type: url-test')
+          ..writeln('    lazy: false')
           ..writeln('    url: ${_yaml(healthUrl)}')
           ..writeln('    interval: $healthInterval')
           ..writeln('    tolerance: 50');
-        // A group needs at least one member, with or without a subscription.
         if (ownNames.isNotEmpty) {
           groups.writeln('    proxies:');
           for (final name in ownNames) {
@@ -264,42 +301,54 @@ tun:
             ..writeln('    use:')
             ..writeln(useList);
         }
-      }
-      groups
-        ..writeln('  - name: $label')
-        ..writeln('    type: ${route.mode == MihomoRouteMode.auto ? 'url-test' : 'select'}');
-      if (route.mode == MihomoRouteMode.auto) {
-        groups
-          ..writeln('    url: ${_yaml(healthUrl)}')
-          ..writeln('    interval: $healthInterval')
-          ..writeln('    tolerance: 50');
-        if (ownNames.isNotEmpty) {
-          groups.writeln('    proxies:');
-          for (final name in ownNames) {
-            groups.writeln('      - ${_yaml(name)}');
-          }
-        }
+        ruleTarget = label;
       } else {
+        // Manual: the selector keeps the picked node. A fallback wrapper puts
+        // the automatic group next to it, so a dead node fails over without
+        // dropping the connection.
         groups
+          ..writeln('  - name: $label')
+          ..writeln('    type: select')
+          ..writeln('    proxies:');
+        groups.writeln('      - ${_yaml(autoLabel)}');
+        for (final name in ownNames) {
+          groups.writeln('      - ${_yaml(name)}');
+        }
+        if (useList.isNotEmpty) {
+          groups
+            ..writeln('    use:')
+            ..writeln(useList);
+        }
+        groups
+          ..writeln('  - name: $failoverLabel')
+          ..writeln('    type: fallback')
+          ..writeln('    lazy: false')
+          ..writeln('    url: ${_yaml(healthUrl)}')
+          ..writeln('    interval: 30')
           ..writeln('    proxies:')
+          ..writeln('      - ${_yaml(label)}')
           ..writeln('      - ${_yaml(autoLabel)}');
+        ruleTarget = failoverLabel;
       }
-      // The app's own connection is offered by every route too.
-      for (final name in ownNames) {
-        groups.writeln('      - ${_yaml(name)}');
-      }
-      // A purpose route never falls back to direct: its domains either go
-      // through a subscription node or nowhere, whatever the lock says.
-      if (useList.isNotEmpty) {
-        groups
-          ..writeln('    use:')
-          ..writeln(useList);
+
+      // A dedicated local port per purpose route, for its own exit IP.
+      final port = routeListenerPorts[route.id];
+      if (port != null) {
+        listeners
+          ..writeln('  - name: mili-${route.id}')
+          ..writeln('    type: mixed')
+          ..writeln('    listen: 127.0.0.1')
+          ..writeln('    port: $port')
+          ..writeln('    proxy: $ruleTarget');
       }
       for (final domain in plan.domainsOf(route)) {
-        rules.writeln('  - DOMAIN-SUFFIX,$domain,$label');
+        rules.writeln('  - DOMAIN-SUFFIX,$domain,$ruleTarget');
       }
     }
     rules.writeln('  - MATCH,$groupName');
+    final listenersSection = listeners.isEmpty
+        ? ''
+        : 'listeners:\n$listeners';
 
     return '''
 # Generated by MiliConfig for the Mihomo engine.
@@ -315,6 +364,7 @@ profile:
 $dns
 $proxiesSection
 $providersSection
+$listenersSection
 proxy-groups:
 $groups
 rules:

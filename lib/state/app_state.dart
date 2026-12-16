@@ -229,6 +229,10 @@ class AppState extends ChangeNotifier {
   MyIps? myIps;
   bool loadingIps = false;
 
+  /// Per-route exit of a Mihomo session: the node a route uses and the IP its
+  /// own listener (see [MihomoConfigBuilder.routeListenerPorts]) reports.
+  Map<String, ({String? node, IpInfo? ip})> mihomoRouteIps = const {};
+
   /// The phone's own address before the tunnel, used by the smart engine to
   /// prove that the exit really changed.
   IpInfo? directIpInfo;
@@ -278,6 +282,9 @@ class AppState extends ChangeNotifier {
   /// The core that actually carries the live session. It is fixed at connect time,
   /// so changing the selected engine mid-session cannot stop the wrong one.
   String? _activeEngine;
+
+  /// The core that carries the live session, or the selected one while idle.
+  String? get runningEngine => _activeEngine ?? engine;
 
   /// The local mixed proxy port of the running engine: 7892 for Mihomo, 10808
   /// for Xray. Null while disconnected, so callers fall back to a direct client.
@@ -422,25 +429,62 @@ class AppState extends ChangeNotifier {
   Future<void> setEngine(String value) async {
     if (value == engine || !const {'xray', 'mihomo'}.contains(value)) return;
     if (status != VpnStatus.disconnected) {
-      try {
-        if (isMihomo) {
-          await MihomoChannel.stop();
-        } else {
-          await VpnChannel.stop();
+      if (!VpnChannel.isSupported) {
+        // Desktop: stop the running cores and proxy before the switch.
+        await _disconnectDesktop();
+      } else {
+        // Stop the engine that is really running, not the one the selector shows,
+        // then wait until its TUN is gone before the new one can start.
+        final running = _activeEngine ?? engine;
+        try {
+          await (running == 'mihomo' ? MihomoChannel.stop() : VpnChannel.stop());
+        } catch (_) {
+          // The old service may already be gone; switching still proceeds.
         }
-      } catch (_) {
-        // The old service may already be gone; switching still proceeds.
+        await _waitForNativeStop(mihomo: running == 'mihomo');
       }
     }
+    _clearSession();
+    write('device.engine', value);
+    notifyListeners();
+  }
+
+  /// Waits, bounded, until the native service reports its TUN as stopped. The
+  /// two cores share one TUN slot, so the next core must not start too early.
+  Future<void> _waitForNativeStop({
+    bool mihomo = false,
+    Duration limit = const Duration(seconds: 10),
+  }) async {
+    if (!VpnChannel.isSupported) return;
+    final deadline = DateTime.now().add(limit);
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final stopped = mihomo
+            ? (await MihomoChannel.status()).state == 'disconnected'
+            : await VpnChannel.state() == VpnStatus.disconnected;
+        if (stopped) return;
+      } catch (_) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+  }
+
+  /// Drops every piece of session state so a stopped or failed session never
+  /// leaves a stale ping, IP, engine or reconnect flag behind.
+  void _clearSession({bool clearPing = true}) {
     status = VpnStatus.disconnected;
     error = null;
     connectedAt = null;
     exitDetail = null;
     upSpeed = downSpeed = totalUp = totalDown = 0;
+    if (clearPing) pingMs = null;
+    myIps = null;
+    mihomoRouteIps = const {};
     needsReconnect = false;
+    _activeEngine = null;
     _trafficTimer?.cancel();
-    write('device.engine', value);
-    notifyListeners();
+    _syncLanTimer();
   }
 
   /// Replaces the Mihomo subscription list (stored encrypted).
@@ -458,12 +502,60 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Replaces the Mihomo routes and keeps the next connection in step.
+  /// Replaces the Mihomo routes and keeps the next connection in step. Only a
+  /// structural change (a route's on/off, preset, lock, mode or domains) needs
+  /// a reconnect; a node selection is pushed to the live core instead.
   Future<void> saveMihomoRoutes(MihomoRoutes value) async {
+    final previous = mihomoRoutes;
     mihomoRoutes = value;
     await _prefs.setString(_kMihomoRoutes, value.encode());
-    if (isConnected && isMihomo) needsReconnect = true;
+    if (isConnected && isMihomo) {
+      if (_routeStructureChanged(previous, value)) {
+        needsReconnect = true;
+      } else {
+        await _applyMihomoRouteSelections();
+      }
+    }
     notifyListeners();
+  }
+
+  static bool _routeStructureChanged(MihomoRoutes a, MihomoRoutes b) {
+    if (a.groups.length != b.groups.length) return true;
+    for (final before in a.groups) {
+      final after = b.group(before.id);
+      if (before.enabled != after.enabled ||
+          before.preset != after.preset ||
+          before.locked != after.locked ||
+          before.mode != after.mode) {
+        return true;
+      }
+      final x = before.domains, y = after.domains;
+      if (x.length != y.length) return true;
+      for (var i = 0; i < x.length; i++) {
+        if (x[i] != y[i]) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Pushes the saved manual node picks to the running Mihomo core, so a node
+  /// change applies at once and the tunnel is not dropped.
+  Future<void> _applyMihomoRouteSelections() async {
+    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!MihomoController.isSupported) return;
+    for (final route in mihomoRoutes.groups) {
+      if (!route.isGlobal && !route.enabled) continue;
+      if (route.mode != MihomoRouteMode.manual) continue;
+      final selected = route.selected;
+      if (selected == null || selected.isEmpty) continue;
+      await MihomoController.select(route.groupName, selected);
+      if (!route.isGlobal) {
+        await MihomoController.select(
+          MihomoConfigBuilder.failoverName(route.id),
+          selected,
+        );
+      }
+    }
   }
 
   /// Downloads the usage and expiry of every Mihomo subscription that can
@@ -940,7 +1032,9 @@ class AppState extends ChangeNotifier {
       if (status == VpnStatus.disconnected) {
         pingMs = null;
         myIps = null;
+        mihomoRouteIps = const {};
         needsReconnect = false;
+        _activeEngine = null;
         if (!easyRunning) easyStage = EasyStage.idle;
       }
     }
@@ -1034,6 +1128,9 @@ class AppState extends ChangeNotifier {
         // Fill the dashboard delay card at once, so it is in step with the
         // connection instead of staying empty until the ping button is pressed.
         await _refreshMihomoPing();
+        // Apply the saved manual node picks and read each route's own exit.
+        await _applyMihomoRouteSelections();
+        unawaited(refreshMihomoRouteIps());
         return;
       }
       if (!await VpnChannel.prepare(vpn: !proxyMode)) {
@@ -1058,10 +1155,47 @@ class AppState extends ChangeNotifier {
       }
       await _start();
     } catch (e) {
-      status = VpnStatus.disconnected;
+      _clearSession();
       error = e is StateError ? e.message : '$e';
       notifyListeners();
     }
+  }
+
+  /// Reads the exit IP and active node of every enabled Mihomo route through
+  /// its own local listener port (see [MihomoConfigBuilder.routeListenerPorts]).
+  Future<void> refreshMihomoRouteIps() async {
+    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!VpnChannel.isSupported && !isDesktopPlatform) return;
+    final groups = await MihomoController.groups();
+    if (!isConnected || runningEngine != 'mihomo') return;
+    final next = <String, ({String? node, IpInfo? ip})>{};
+    for (final entry in MihomoConfigBuilder.routeListenerPorts.entries) {
+      final route = mihomoRoutes.group(entry.key);
+      if (!route.enabled) continue;
+      String? node;
+      for (final group in groups) {
+        if (group.name == route.groupName ||
+            group.name == MihomoConfigBuilder.failoverName(route.id)) {
+          node ??= group.now;
+        }
+      }
+      IpInfo? ip;
+      final client = proxiedClient(entry.value);
+      try {
+        ip = await fetchExitInfo(
+          client: client,
+          timeout: const Duration(seconds: 8),
+        );
+      } catch (_) {
+        // A route whose node is dead shows without an IP.
+      } finally {
+        client.close();
+      }
+      next[entry.key] = (node: node ?? route.selected, ip: ip);
+    }
+    if (!isConnected || runningEngine != 'mihomo') return;
+    mihomoRouteIps = Map.unmodifiable(next);
+    notifyListeners();
   }
 
   /// Asks the Mihomo core to test its nodes and shows the best delay.
@@ -1106,16 +1240,10 @@ class AppState extends ChangeNotifier {
       await (running == 'mihomo' ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {
       // The core may already be gone; the UI must not stay "connected".
-    } finally {
-      status = VpnStatus.disconnected;
-      error = null;
-      connectedAt = null;
-      needsReconnect = false;
-      _activeEngine = null;
-      _trafficTimer?.cancel();
-      _syncLanTimer();
-      notifyListeners();
     }
+    await _waitForNativeStop(mihomo: running == 'mihomo');
+    _clearSession();
+    notifyListeners();
   }
 
   /// Desktop: starts the bundled Xray core with the same config the Android build makes. In VPN
@@ -1306,8 +1434,10 @@ class AppState extends ChangeNotifier {
         needsReconnect = false;
         notifyListeners();
         unawaited(DesktopNet.resetTraffic());
+        unawaited(refreshMyIps());
         unawaited(refreshUsage());
         unawaited(testPing());
+        unawaited(refreshMihomoRouteIps());
         return;
       } on WindowsEngineException catch (e) {
         failures.add('$label: ${e.message}');
@@ -1344,7 +1474,10 @@ class AppState extends ChangeNotifier {
     connectedAt = null;
     upSpeed = downSpeed = totalUp = totalDown = 0;
     pingMs = null;
+    myIps = null;
+    mihomoRouteIps = const {};
     needsReconnect = true;
+    _activeEngine = null;
     error = 'The tunnel core stopped unexpectedly: $reason';
     unawaited(windowsTor.stop());
     unawaited(windowsMihomo.stop());
@@ -1365,6 +1498,8 @@ class AppState extends ChangeNotifier {
     exitDetail = null;
     upSpeed = downSpeed = totalUp = totalDown = 0;
     pingMs = null;
+    myIps = null;
+    mihomoRouteIps = const {};
     needsReconnect = false;
     _activeEngine = null;
     _syncLanTimer();
@@ -1389,17 +1524,35 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> reconnect() async {
+    if (isBusy) return;
     if (!VpnChannel.isSupported) {
       // A reconnect must replace the engines too, not stack a second Tor on the old one.
-      await windowsTor.stop();
-      await windowsMihomo.stop();
-      desktopTunnel.detachExternal();
-      if (status == VpnStatus.disconnected) return _connectDesktop();
-      needsReconnect = false;
-      await desktopTunnel.stop();
+      await _disconnectDesktop();
       return _connectDesktop();
     }
-    if (isMihomo) return connect();
+    if (isMihomo) {
+      // Mihomo builds its TUN from scratch: stop the old session, wait until the
+      // native side reports DISCONNECTED, then connect again. An Xray session
+      // left running would fight over the single TUN slot.
+      final running = _activeEngine ?? engine;
+      try {
+        await MihomoChannel.stop();
+      } catch (_) {
+        // The service may already be gone.
+      }
+      if (running == 'mihomo' || status == VpnStatus.connected) {
+        await _waitForNativeStop(mihomo: true);
+      }
+      if (running != 'mihomo' && status != VpnStatus.disconnected) {
+        try {
+          await VpnChannel.stop();
+        } catch (_) {}
+        await _waitForNativeStop();
+      }
+      _clearSession(clearPing: false);
+      notifyListeners();
+      return connect();
+    }
     if (status == VpnStatus.disconnected) return connect();
     // Starting again replaces the running session in the service.
     needsReconnect = false;

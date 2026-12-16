@@ -589,7 +589,7 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                   ),
                   const SizedBox(width: 10),
                   FilledButton(
-                    onPressed: state.reconnect,
+                    onPressed: state.isBusy ? null : state.reconnect,
                     child: Text(MiliLocale.t('اعمال', 'Apply')),
                   ),
                 ],

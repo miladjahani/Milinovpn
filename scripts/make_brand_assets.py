@@ -36,6 +36,9 @@ LEGACY_MARK_SCALE = 0.78
 ROUND_MARK_SCALE = 0.72
 ADAPTIVE_MARK_SCALE = 0.62
 MONOCHROME_MARK_SCALE = 0.62
+# Android 12+ masks the splash icon with a circle of about 2/3 the canvas; this
+# keeps the outer ring and the orbital ring well inside that mask.
+SPLASH_MARK_SCALE = 0.58
 
 # The M itself sits slightly inside the outer ring instead of touching it.
 M_SCALE = 0.88
@@ -380,6 +383,22 @@ def monochrome_icon(size: int) -> Image.Image:
     return out.resize((size, size), Image.LANCZOS)
 
 
+def splash_icon(size: int) -> Image.Image:
+    """Transparent canvas with the emblem at [SPLASH_MARK_SCALE], centred.
+
+    Android 12+ shows the splash icon inside a circular mask; a smaller emblem
+    keeps the green ring and the orbital ring from being clipped by that mask.
+    """
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    mark_size = max(1, int(size * SPLASH_MARK_SCALE))
+    mark = mark_image(mark_size)
+    canvas.alpha_composite(
+        mark,
+        ((size - mark_size) // 2, (size - mark_size) // 2),
+    )
+    return canvas
+
+
 def notification_icon(size: int) -> Image.Image:
     """Status-bar icons are alpha-only: a bold white M on transparent."""
     s = MASTER
@@ -405,7 +424,7 @@ def main() -> None:
         save(adaptive_foreground(int(108 * scale)), folder / "ic_launcher_foreground.png")
         save(background(int(108 * scale)), folder / "ic_launcher_background.png")
         save(monochrome_icon(int(108 * scale)), folder / "ic_launcher_monochrome.png")
-        save(mark_image(int(160 * scale)), res / f"drawable-{density}" / "splash_icon.png")
+        save(splash_icon(int(160 * scale)), res / f"drawable-{density}" / "splash_icon.png")
         save(notification_icon(int(24 * scale)), res / f"drawable-{density}" / "ic_stat_vpn.png")
 
     print("In-app title icon")

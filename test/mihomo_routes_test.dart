@@ -38,9 +38,39 @@ void main() {
   test('the config writes a group and its rules per enabled route', () {
     final yaml = MihomoConfigBuilder.build(_sub);
     expect(_groupBlock(yaml, 'MILI-AI'), contains('type: select'));
-    expect(yaml, contains('DOMAIN-SUFFIX,openai.com,MILI-AI'));
-    expect(yaml, contains('DOMAIN-SUFFIX,netflix.com,MILI-STREAMING'));
+    // Manual routes go through their fallback wrapper, so a dead node never cuts them.
+    expect(yaml, contains('DOMAIN-SUFFIX,openai.com,MILI-FAILOVER-AI'));
+    expect(yaml, contains('DOMAIN-SUFFIX,netflix.com,MILI-FAILOVER-STREAMING'));
     expect(yaml.trimRight().endsWith('MATCH,MILI'), isTrue, reason: 'the catch-all comes last');
+  });
+
+  test('every enabled purpose route has its own local listener port', () {
+    final yaml = MihomoConfigBuilder.build(_sub);
+    expect(yaml, contains('listeners:'));
+    expect(yaml, contains('port: 7893'));
+    expect(yaml, contains('port: 7894'));
+    expect(yaml, contains('port: 7895'));
+    expect(yaml, contains('port: 7896'));
+    expect(yaml, contains('proxy: MILI-FAILOVER-AI'));
+    expect(yaml, isNot(contains('    port: 7892')), reason: '7892 stays the global mixed port');
+  });
+
+  test('manual routes wrap selector and auto in a fallback group', () {
+    final yaml = MihomoConfigBuilder.build(_sub);
+    final failover = _groupBlock(yaml, 'MILI-FAILOVER-AI');
+    expect(failover, contains('type: fallback'));
+    expect(failover, contains('lazy: false'));
+    expect(failover, contains('interval: 30'));
+    expect(failover, contains('- "MILI-AI"'));
+    expect(failover, contains('- "MILI-AUTO-AI"'));
+  });
+
+  test('url-test groups check every 45 seconds and never stay lazy', () {
+    final yaml = MihomoConfigBuilder.build(_sub);
+    final auto = _groupBlock(yaml, 'MILI-AUTO-AI');
+    expect(auto, contains('type: url-test'));
+    expect(auto, contains('interval: 45'));
+    expect(auto, contains('lazy: false'));
   });
 
   test('a turned-off route leaves no group and no rule', () {

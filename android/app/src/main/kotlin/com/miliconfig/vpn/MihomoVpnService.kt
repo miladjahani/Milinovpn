@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.github.oviron.libmihomo.TunInterface
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * The fifth tab's own VPN tunnel. It is deliberately separate from MiliVpnService and Xray:
@@ -40,9 +41,17 @@ class MihomoVpnService : VpnService() {
 
         fun stop(context: Context) {
             if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED) return
-            context.startService(
-                Intent(context, MihomoVpnService::class.java).setAction(ACTION_STOP),
-            )
+            try {
+                context.startService(
+                    Intent(context, MihomoVpnService::class.java).setAction(ACTION_STOP),
+                )
+            } catch (e: RuntimeException) {
+                // The service could not start (background limits, dead process): tear the
+                // core down from here so the old TUN never stays behind.
+                Log.w(TAG, "Mihomo stop service failed; stopping the core directly", e)
+                MihomoCore.stopTun()
+                MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
+            }
         }
     }
 
@@ -81,18 +90,34 @@ class MihomoVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
-            worker.execute { stopVpn() }
+            dispatchToWorker { stopVpn() }
             return START_NOT_STICKY
         }
         stopRequested = false
         startForegroundCompat(buildNotification(connected = false))
-        worker.execute { startVpn() }
+        dispatchToWorker { startVpn() }
         return START_STICKY
+    }
+
+    private fun dispatchToWorker(action: () -> Unit) {
+        try {
+            worker.execute(action)
+        } catch (e: RejectedExecutionException) {
+            Log.w(TAG, "Mihomo worker rejected an action", e)
+        }
     }
 
     private fun startVpn() {
         MihomoStatus.setState(MihomoStatus.State.CONNECTING)
         try {
+            // A leftover TUN from the previous session must be gone before a new one starts.
+            MihomoCore.stopTun()
+            tun?.close()
+            tun = null
+            if (stopRequested) {
+                stopVpn()
+                return
+            }
             // Android has a single TUN slot. Stop the Xray tunnel before asking for this one.
             if (CoreManager.state != CoreManager.State.DISCONNECTED) {
                 MiliVpnService.stop(this)
@@ -166,7 +191,7 @@ class MihomoVpnService : VpnService() {
 
     override fun onRevoke() {
         stopRequested = true
-        worker.execute { stopVpn() }
+        dispatchToWorker { stopVpn() }
     }
 
     override fun onDestroy() {
@@ -238,6 +263,11 @@ class MihomoVpnService : VpnService() {
     }
 
     private fun stopForegroundCompat() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
     }
 }

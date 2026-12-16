@@ -182,6 +182,19 @@ class VpnChannel {
     await _methods.invokeMethod('stop');
   }
 
+  /// The Xray service's own state, read from its channel instead of the event
+  /// stream: core switching waits on it to know the old TUN is really gone.
+  static Future<VpnStatus> state() async {
+    if (!isSupported) return VpnStatus.disconnected;
+    try {
+      final m = await _methods.invokeMapMethod<String, dynamic>('state');
+      return VpnStatus.values.asNameMap()[m?['state'] ?? ''] ??
+          VpnStatus.disconnected;
+    } catch (_) {
+      return VpnStatus.disconnected;
+    }
+  }
+
   /// Starts the setup wizard's Tor with [bridges]; returns its HTTP proxy port (SetupTor.kt).
   static Future<int> startSetupTor(List<String> bridges) async =>
       await _methods.invokeMethod<int>('startSetupTor', {'bridges': bridges}) ?? 0;

@@ -105,6 +105,11 @@ jobs:
 
       - run: flutter pub get --enforce-lockfile
 
+      # Static analysis and the tests gate every release artifact: Android here,
+      # then Windows and Linux after this job (`needs: release`).
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
       # A shared runner is slower than a laptop, so give each test room instead of the 30s
       # default; a timeout here used to fail the release with no test named in the log.
       - name: Tests

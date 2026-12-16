@@ -29,4 +29,5 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
-      - run: flutter test --no-pub
+      - name: Tests
+        run: flutter test --no-pub --concurrency=1 --timeout 120s

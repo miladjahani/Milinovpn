@@ -73,12 +73,16 @@ class MainActivity : FlutterActivity() {
 
         EventChannel(messenger, MIHOMO_EVENT_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                // A second listen (hot restart, new engine) must not leave the old listener.
+                mihomoStateListener?.let { MihomoStatus.removeListener(it) }
                 val listener = MihomoStatus.Listener { state, error ->
-                    events.success(mihomoStateEvent(state, error))
+                    if (!activityDestroyed.get()) events.success(mihomoStateEvent(state, error))
                 }
                 mihomoStateListener = listener
                 MihomoStatus.addListener(listener)
-                events.success(mihomoStateEvent(MihomoStatus.state, MihomoStatus.lastError))
+                if (!activityDestroyed.get()) {
+                    events.success(mihomoStateEvent(MihomoStatus.state, MihomoStatus.lastError))
+                }
             }
 
             override fun onCancel(arguments: Any?) {
@@ -89,10 +93,15 @@ class MainActivity : FlutterActivity() {
 
         EventChannel(messenger, EVENT_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
-                val listener = CoreManager.Listener { state, error -> events.success(stateEvent(state, error)) }
+                stateListener?.let { CoreManager.removeListener(it) }
+                val listener = CoreManager.Listener { state, error ->
+                    if (!activityDestroyed.get()) events.success(stateEvent(state, error))
+                }
                 stateListener = listener
                 CoreManager.addListener(listener)
-                events.success(stateEvent(CoreManager.state, CoreManager.lastError))
+                if (!activityDestroyed.get()) {
+                    events.success(stateEvent(CoreManager.state, CoreManager.lastError))
+                }
             }
 
             override fun onCancel(arguments: Any?) {
@@ -283,6 +292,16 @@ class MainActivity : FlutterActivity() {
                         val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
                         while (CoreManager.state != CoreManager.State.DISCONNECTED && System.nanoTime() < deadline) {
                             Thread.sleep(50)
+                        }
+                    }
+                    if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+                        MihomoVpnService.stop(this)
+                        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15)
+                        while (MihomoStatus.state != MihomoStatus.State.DISCONNECTED && System.nanoTime() < deadline) {
+                            Thread.sleep(50)
+                        }
+                        if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+                            throw IllegalStateException("Mihomo VPN is still active. Stop it, then scan again.")
                         }
                     }
                     if (activityDestroyed.get()) throw IllegalStateException("Activity closed before scanner start")

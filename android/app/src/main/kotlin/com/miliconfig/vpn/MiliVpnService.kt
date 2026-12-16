@@ -51,12 +51,20 @@ class MiliVpnService : VpnService() {
         // (a notification posted before the grant was dropped and isn't shown later).
         fun refreshNotification(context: Context) {
             if (CoreManager.state == CoreManager.State.DISCONNECTED) return
-            context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_REFRESH_NOTIFICATION))
+            try {
+                context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_REFRESH_NOTIFICATION))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Notification refresh failed", e)
+            }
         }
 
         fun stop(context: Context) {
             if (CoreManager.state == CoreManager.State.DISCONNECTED) return
-            context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_STOP))
+            try {
+                context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_STOP))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "VPN stop service failed", e)
+            }
         }
     }
 
@@ -103,7 +111,7 @@ class MiliVpnService : VpnService() {
             stopRequested = true
             // Don't wait behind a start that is waiting for the exit (Psiphon / Tor).
             ExitProcess.stop()
-            worker.execute { stopVpn() }
+            dispatchToWorker { stopVpn() }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
@@ -115,13 +123,13 @@ class MiliVpnService : VpnService() {
         val options = ConfigStore.loadOptions(this)
         startForegroundCompat(buildNotification(options.remark, connected = false))
         stopRequested = false
-        worker.execute { startVpn() }
+        dispatchToWorker { startVpn() }
         return START_STICKY
     }
 
     override fun onRevoke() {
         stopRequested = true
-        worker.execute { stopVpn() }
+        dispatchToWorker { stopVpn() }
     }
 
     override fun onDestroy() {
@@ -141,6 +149,19 @@ class MiliVpnService : VpnService() {
             CoreManager.setState(CoreManager.State.DISCONNECTED, "Stop the scanner before starting the VPN")
             stopSelfCompat()
             return
+        }
+        // Android allows one TUN slot: stop a running Mihomo tunnel and wait until it is
+        // really gone before this service creates its own.
+        if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+            MihomoVpnService.stop(this)
+            val deadline = System.currentTimeMillis() + 10_000
+            while (MihomoStatus.state != MihomoStatus.State.DISCONNECTED && System.currentTimeMillis() < deadline) {
+                Thread.sleep(100)
+            }
+            if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+                fail("Mihomo VPN is still connected. Stop it, then connect again.")
+                return
+            }
         }
         val config = ConfigStore.loadConfig(this)?.let { CoreLog.attach(this, it) }
         if (config == null) {
@@ -210,7 +231,7 @@ class MiliVpnService : VpnService() {
         val exit = options.exit ?: return
         ExitProcess.onExit = { message ->
             Log.w(TAG, "Exit ($exit) stopped: $message")
-            worker.execute { if (CoreManager.state != CoreManager.State.DISCONNECTED) fail(message) }
+            dispatchToWorker { if (CoreManager.state != CoreManager.State.DISCONNECTED) fail(message) }
         }
         when (exit) {
             "psiphon" -> PsiphonExit.start(this, options.exitRegion, options.exitDirect, options.psiphonConfig)

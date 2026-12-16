@@ -57,7 +57,8 @@ void main() {
     );
     await tester.tap(find.byType(InkWell));
     await tester.pump();
-    expect(calls, ['stop']);
+    // Disconnect stops the service, then reads its state to wait for the TUN to go.
+    expect(calls, ['stop', 'state']);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

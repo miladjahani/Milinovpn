@@ -388,7 +388,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                     ),
                   ),
                   FilledButton(
-                    onPressed: state.reconnect,
+                    onPressed: state.isBusy ? null : state.reconnect,
                     child: Text(MiliLocale.t('اعمال', 'Apply')),
                   ),
                 ],
@@ -2153,9 +2153,90 @@ class _NetworkCardState extends State<_NetworkCard> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
             ),
+            if (state.isConnected &&
+                state.runningEngine == 'mihomo' &&
+                state.mihomoRouteIps.isNotEmpty) ...[
+              const SizedBox(height: 7),
+              for (final entry in state.mihomoRouteIps.entries)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: _RouteExitRow(
+                    routeId: entry.key,
+                    node: entry.value.node,
+                    ip: entry.value.ip,
+                    revealed: _revealed,
+                  ),
+                ),
+            ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// One Mihomo route's exit in the IP card: category, node and exit IP.
+class _RouteExitRow extends StatelessWidget {
+  final String routeId;
+  final String? node;
+  final IpInfo? ip;
+  final bool revealed;
+
+  const _RouteExitRow({
+    required this.routeId,
+    required this.node,
+    required this.ip,
+    required this.revealed,
+  });
+
+  static const _labels = <String, (String, String)>{
+    'ai': ('هوش مصنوعی', 'AI'),
+    'streaming': ('پخش ویدیو', 'Streaming'),
+    'dev': ('توسعه', 'Dev'),
+    'social': ('شبکه‌های اجتماعی', 'Social'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (fa, en) = _labels[routeId] ?? (routeId, routeId);
+    final code = ip?.country ?? '';
+    final ipText = revealed ? (ip?.ip ?? '—') : '•••';
+    return Row(
+      children: [
+        Text(
+          code.isEmpty ? '🌐' : countryFlag(code),
+          style: const TextStyle(fontSize: 12),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          MiliLocale.t(fa, en),
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            color: scheme.onSurface,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            node == null || node!.isEmpty ? '—' : node!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          ipText,
+          style: TextStyle(
+            fontSize: 9,
+            fontWeight: FontWeight.w700,
+            color: scheme.onSurfaceVariant,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
     );
   }
 }

@@ -89,8 +89,17 @@ object MihomoCore {
     }
 
     /** Saves the YAML and applies it. Returns "" on success, or a user-facing error. */
-    fun setup(context: Context, config: String? = null): String {
+    fun setup(context: Context, config: String? = null): String = synchronized(lock) {
         ensureLoaded(context)
+        // Reloading the profile under a live TUN is not safe: stop it first.
+        if (tunRunning) {
+            try {
+                Clash.stopTun()
+            } catch (_: Exception) {
+            } finally {
+                tunRunning = false
+            }
+        }
         if (config != null) {
             profileFile(context).writeText(config)
             configured = false
@@ -116,18 +125,20 @@ object MihomoCore {
             return error
         }
         configured = true
-        return ""
+        ""
     }
 
     fun isConfigured(): Boolean = configured
 
-    fun startTun(context: Context, fd: Int, callback: TunInterface): String {
+    fun startTun(context: Context, fd: Int, callback: TunInterface): String = synchronized(lock) {
         ensureLoaded(context)
+        // A stale TUN would keep the old fd and the old profile alive.
+        if (tunRunning) stopTun()
         if (!configured) {
             val error = setup(context)
             if (error.isNotEmpty()) return error
         }
-        return try {
+        try {
             Clash.startTUN(
                 fd = fd,
                 cb = callback,
@@ -144,7 +155,7 @@ object MihomoCore {
         }
     }
 
-    fun stopTun() {
+    fun stopTun() = synchronized(lock) {
         if (!loaded || !tunRunning) return
         try {
             Clash.stopTun()
