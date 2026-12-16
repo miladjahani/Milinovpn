@@ -43,6 +43,7 @@ import '../services/updates.dart';
 import '../services/vpn_channel.dart';
 import '../services/warp.dart';
 import '../services/xray_config.dart';
+import '../services/build_flags.dart';
 import '../version.dart';
 
 /// The app's state. Settings live in three stores (see models/settings.dart): the profile,
@@ -1666,6 +1667,8 @@ class AppState extends ChangeNotifier {
   /// Checks GitHub for a newer release: through the tunnel when connected (release downloads
   /// may be slow or blocked otherwise). Null when this is the latest.
   Future<AppUpdate?> checkForUpdate({bool silent = false}) async {
+    // F-Droid builds are updated by the store; never contact GitHub for updates.
+    if (kFdroidBuild) return null;
     if (checkingUpdate) return availableUpdate;
     checkingUpdate = true;
     updateError = null;

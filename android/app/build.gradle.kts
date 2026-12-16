@@ -81,6 +81,10 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         manifestPlaceholders["applicationLabel"] = "MiliConfig"
+        // F-Droid builds pass -PfdroidBuild=true (or ORG_GRADLE_PROJECT_fdroidBuild=true):
+        // the store handles updates, so install-APK is limited to API 23 and never granted.
+        manifestPlaceholders["installPackagesMaxSdk"] =
+            if (project.hasProperty("fdroidBuild")) "23" else "100"
     }
 
     signingConfigs {

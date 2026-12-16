@@ -15,6 +15,7 @@ import '../services/mili_live_scanner.dart';
 import '../services/mili_panel_client.dart';
 import '../services/my_ip.dart';
 import '../services/scanner_channel.dart';
+import '../services/build_flags.dart';
 import '../services/vpn_channel.dart';
 import '../services/xray_config.dart';
 import '../state/app_state.dart';
@@ -479,11 +480,12 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             MaterialPageRoute<void>(builder: (_) => const LogPage()),
           ),
         ),
-        PaletteAction(
-          icon: Symbols.system_update_rounded,
-          label: MiliLocale.t('بررسی بروزرسانی', 'Check for updates'),
-          run: () => unawaited(state.checkForUpdate()),
-        ),
+        if (!kFdroidBuild)
+          PaletteAction(
+            icon: Symbols.system_update_rounded,
+            label: MiliLocale.t('بررسی بروزرسانی', 'Check for updates'),
+            run: () => unawaited(state.checkForUpdate()),
+          ),
       ]),
     );
   }

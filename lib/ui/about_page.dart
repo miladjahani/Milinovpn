@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../services/build_flags.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
@@ -173,8 +174,9 @@ class _AboutPageState extends State<AboutPage> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            BentoSurface(
+            if (!kFdroidBuild) const SizedBox(height: 12),
+            if (!kFdroidBuild)
+              BentoSurface(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

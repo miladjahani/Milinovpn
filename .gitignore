@@ -11,6 +11,10 @@
 !/docs/**
 !/RELEASE_NOTES.md
 !/LICENSE
+!/fastlane/
+!/fastlane/**
+!/fdroid/
+!/fdroid/**
 !/pubspec.yaml
 !/pubspec.lock
 !/analysis_options.yaml

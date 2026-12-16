@@ -1,0 +1,54 @@
+# F-Droid recipe draft for MiliConfig VPN (com.miliconfig.vpn).
+# This file is NOT read by F-Droid. To submit the app, copy it to
+# fdroiddata/metadata/com.miliconfig.vpn.yml, replace SET_ME_AFTER_MERGE with the
+# commit on main that contains this release, and open a merge request.
+# See docs/FDROID.md before you submit: F-Droid requires every bundled binary
+# (Tor and lyrebird from scripts/fetch_tor.sh, and the Mihomo AAR) to be built
+# from source or to come from a trusted repository.
+
+Categories:
+  - VPN & Proxy
+  - Internet
+License: GPL-3.0-or-later
+AuthorName: Milad Jahani
+SourceCode: https://github.com/miladjahani/Milinovpn
+IssueTracker: https://github.com/miladjahani/Milinovpn/issues
+Changelog: https://github.com/miladjahani/Milinovpn/blob/HEAD/RELEASE_NOTES.md
+AutoName: MiliConfig VPN
+
+RepoType: git
+Repo: https://github.com/miladjahani/Milinovpn.git
+
+Builds:
+  - versionName: 2.16.0
+    versionCode: 47
+    commit: SET_ME_AFTER_MERGE
+    srclibs:
+      - flutter@3.47.7
+    sudo:
+      - apt-get update
+      - apt-get install -y golang-go openjdk-17-jdk-headless
+    prebuild:
+      - export ANDROID_NDK_HOME=$$NDK$$
+      - bash scripts/fetch_geo.sh
+      - bash scripts/fetch_tor_bridges.sh
+      - bash scripts/fetch_tor.sh
+      - bash scripts/build_psiphon.sh
+      - bash scripts/build_xray.sh
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - $$flutter$$/bin/flutter config --no-analytics
+      - $$flutter$$/bin/flutter pub get --enforce-lockfile
+    scandelete:
+      - .pub-cache
+    build:
+      - export PUB_CACHE=$(pwd)/.pub-cache
+      - export ANDROID_NDK_HOME=$$NDK$$
+      - ORG_GRADLE_PROJECT_fdroidBuild=true $$flutter$$/bin/flutter build apk --release --no-pub --dart-define=FDROID_BUILD=true
+    ndk: r28c
+    output: build/app/outputs/flutter-apk/app-release.apk
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[\d.]+$
+UpdateCheckData: pubspec.yaml|version:\s.+?\+(\d+)|.|version:\s(.+?)\+
+CurrentVersion: 2.16.0
+CurrentVersionCode: 47

@@ -1,0 +1,16 @@
+MiliConfig is a multi-protocol VPN client for Android with a built-in Cloudflare Workers and Pages deployment wizard.
+
+Features:
+- Cloudflare Workers and Pages deployment: create private Workers and Pages from the app with your own Cloudflare account.
+- Xray core with VLESS (Reality, TLS, WebSocket, gRPC), VMess, Trojan, Shadowsocks, WireGuard, Hysteria, WARP and MASQUE.
+- Mihomo (Clash.Meta) engine as an alternate core, with one node per purpose: AI, streaming, development, social and the rest. Pick a node by hand or let the Smart picker test speed, latency and stability.
+- Per-route exit IPs: see the country, node and exit IP for every Mihomo route on the dashboard.
+- Fallback failover groups: when a chosen node fails, the core moves to the automatic node without dropping the connection.
+- Psiphon and Tor (with pluggable transports) as extra ways to connect when the direct path is blocked.
+- Built-in real Cloudflare IP scanner for Clean IP and WARP/MASQUE endpoints.
+- Per-app proxy, chain proxies, routing rules, DNS and FakeDNS, LAN sharing, live logs, and config import/export.
+- Dynamic Material You interface with seven palettes.
+
+No account is needed. Settings stay on the device. The app has no ads and no tracking.
+
+The app is free software under the GNU GPL v3.0.

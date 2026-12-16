@@ -1,0 +1,6 @@
+- Safe switching between Xray and Mihomo: the old core stops fully before the new one starts.
+- Apply and reconnect in Mihomo no longer conflict.
+- Per-route Mihomo exits with local ports 7893 to 7896, and exit country and IP on the dashboard.
+- Fallback failover groups and live node changes without dropping the connection.
+- Smart node picker scores download, upload, latency, jitter and stability.
+- Splash icon no longer clipped on Android 12 and newer.

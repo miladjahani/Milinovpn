@@ -117,3 +117,5 @@ A build installed before v2.1.0 can still require one uninstall when moving to v
 ## License
 
 Licensed under [GNU GPL v3.0](LICENSE).
+
+F-Droid packaging and store metadata: see [docs/FDROID.md](docs/FDROID.md).
