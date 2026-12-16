@@ -22,7 +22,7 @@ Repo: https://github.com/miladjahani/Milinovpn.git
 Builds:
   - versionName: 2.16.0
     versionCode: 47
-    commit: SET_ME_AFTER_MERGE
+    commit: 1cadbdc4f660be885f9afe50085cf1e254a57e3b
     srclibs:
       - flutter@3.47.7
     sudo:
