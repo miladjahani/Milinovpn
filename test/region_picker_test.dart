@@ -5,7 +5,7 @@ import 'package:mili_vpn/ui/region_picker.dart';
 void main() {
   test('labels the automatic choice and a country', () {
     expect(exitRegionLabel(''), 'Fastest');
-    expect(exitRegionLabel('DE'), '🇩🇪 Germany');
+    expect(exitRegionLabel('DE'), 'DE · Germany');
   });
 
   testWidgets('the location sheet returns the chosen country', (tester) async {

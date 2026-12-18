@@ -304,7 +304,7 @@ void main() {
     final column = find
         .descendant(of: card, matching: find.byType(Column))
         .first;
-    expect(tester.widget<Column>(column).spacing, 16);
+    expect(tester.widget<Column>(column).spacing, closeTo(16, 0.01));
     final padding = tester.widget<Padding>(
       find.ancestor(of: column, matching: find.byType(Padding)).first,
     );

@@ -33,7 +33,7 @@ void main() {
     test('handles single IPv4 WireGuard address without setting ipv6', () {
       const wgUri =
           'wireguard://privKey@1.2.3.4:51820'
-          '?publicKey=pubKey&address=10.0.0.2/32#WG-V4';
+          '?publickey=pubKey&address=10.0.0.2/32#WG-V4';
 
       final parsed = ConcordConnection.parseChainProxy(
         const ChainProxy(id: '2', name: 'WG-V4', link: wgUri),
