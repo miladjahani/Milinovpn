@@ -114,8 +114,8 @@ class IpRouteMap extends StatefulWidget {
   }
 
   /// Approximate country center fallback when an IP lookup omits lat/lon.
-  static ({double lat, double lon}) coordsForCountry(String code) =>
-      countryCoords(code);
+  static ({double lat, double lon})? coordsForCountry(String code) =>
+      _countryCenters[code.trim().toUpperCase()];
 
   static ({double lat, double lon}) countryCoords(String code) {
     return _countryCenters[code.trim().toUpperCase()] ??
