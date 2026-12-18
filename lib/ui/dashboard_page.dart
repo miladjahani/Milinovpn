@@ -516,8 +516,15 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
       'engine' => _InfoCard(
         title: _cardMeta(id).$1,
         icon: _cardMeta(id).$2,
-        value: state.isMihomo ? 'Mihomo' : 'Xray',
-        detail: state.isMihomo
+        value: state.isConcord
+            ? 'Concord'
+            : (state.isMihomo ? 'Mihomo' : 'Xray'),
+        detail: state.isConcord
+            ? MiliLocale.t(
+                '${state.concordSubscriptions.length} اشتراک · Rust',
+                '${state.concordSubscriptions.length} subs · Rust',
+              )
+            : state.isMihomo
             ? MiliLocale.t(
                 '${state.mihomoSubscriptions.length} اشتراک',
                 '${state.mihomoSubscriptions.length} subscriptions',
@@ -1439,7 +1446,9 @@ class _ConnectionCard extends StatelessWidget {
     final elapsed = state.connectedAt == null
         ? MiliLocale.t('آماده اتصال', 'Ready to connect')
         : formatDuration(DateTime.now().difference(state.connectedAt!));
-    final mode = state.isMihomo
+    final mode = state.isConcord
+        ? 'Concord · ${state.concordSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
+        : state.isMihomo
         ? 'Mihomo · ${state.mihomoSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
         : state.mode == ConnectionMode.worker
         ? '${modeName(state.mode)} · ${protocolLabel(state.device.workerProtocol)}'
@@ -1450,7 +1459,7 @@ class _ConnectionCard extends StatelessWidget {
     return BentoSurface(
       highlight: connected,
       accent: connected ? scheme.primary : null,
-      onTap: state.isMihomo
+      onTap: state.isClashLike
           ? openEngine
           : () => openCoreStatusSheet(context, onManageNodes: onManageNodes),
       padding: const EdgeInsets.all(17),
@@ -1472,7 +1481,9 @@ class _ConnectionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      state.isMihomo
+                      state.isConcord
+                          ? MiliLocale.t('هسته Concord', 'Concord core')
+                          : state.isMihomo
                           ? MiliLocale.t('هسته Mihomo', 'Mihomo core')
                           : MiliLocale.t('هسته و اتصال', 'Core & connection'),
                       style: TextStyle(
@@ -1499,7 +1510,7 @@ class _ConnectionCard extends StatelessWidget {
               ),
               IconButton(
                 tooltip: MiliLocale.t('وضعیت هسته', 'Core status'),
-                onPressed: state.isMihomo
+                onPressed: state.isClashLike
                     ? openEngine
                     : () => openCoreStatusSheet(
                         context,
@@ -1696,7 +1707,7 @@ class _ConnectionCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: state.isMihomo ? openEngine : onManageNodes,
+              onTap: state.isClashLike ? openEngine : onManageNodes,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
                 child: Row(
@@ -1708,7 +1719,12 @@ class _ConnectionCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            state.isMihomo
+                            state.isConcord
+                                ? MiliLocale.t(
+                                    'اشتراک‌ها و نودهای Concord',
+                                    'Concord subs & nodes',
+                                  )
+                                : state.isMihomo
                                 ? MiliLocale.t(
                                     'اشتراک‌های Mihomo',
                                     'Mihomo subscriptions',
@@ -1722,7 +1738,7 @@ class _ConnectionCard extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            state.isMihomo
+                            state.isClashLike
                                 ? mode
                                 : '$mode · ${state.pingMs == null ? MiliLocale.t('پینگ نشده', 'Not tested') : '${state.pingMs} ms'}',
                             maxLines: 1,
@@ -1736,7 +1752,7 @@ class _ConnectionCard extends StatelessWidget {
                       ),
                     ),
                     BentoTag(
-                      state.isMihomo
+                      state.isClashLike
                           ? MiliLocale.t('مدیریت', 'Manage')
                           : MiliLocale.t('تغییر نود', 'Change node'),
                       icon: Symbols.expand_more_rounded,
@@ -2154,7 +2170,7 @@ class _NetworkCardState extends State<_NetworkCard> {
               style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
             ),
             if (state.isConnected &&
-                state.runningEngine == 'mihomo' &&
+                (state.runningEngine == 'mihomo' || state.runningEngine == 'concord') &&
                 state.mihomoRouteIps.isNotEmpty) ...[
               const SizedBox(height: 7),
               for (final entry in state.mihomoRouteIps.entries)

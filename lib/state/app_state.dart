@@ -29,6 +29,7 @@ import '../services/geo_assets.dart';
 import '../services/local_proxy.dart';
 import '../services/masque.dart';
 import '../services/mihomo_channel.dart';
+import '../services/concord_config.dart';
 import '../services/mihomo_connection.dart';
 import '../services/mili_ip_pool.dart';
 import '../services/mili_live_scanner.dart';
@@ -54,6 +55,7 @@ class AppState extends ChangeNotifier {
   static const _kDevice = 'device';
   static const _kSecretAccounts = 'cloudflareAccounts';
   static const _kMihomoSubs = 'mihomoSubscriptions';
+  static const _kConcordSubs = 'concordSubscriptions';
   static const _kMihomoRoutes = 'mihomoRoutes';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
   static const _kProtonIdentity = 'protonIdentity';
@@ -83,6 +85,9 @@ class AppState extends ChangeNotifier {
   /// The independent Mihomo engine's subscriptions. Kept encrypted like the
   /// Cloudflare credentials because subscription URLs often carry tokens.
   List<MihomoSubscription> mihomoSubscriptions = [];
+
+  /// Concord (Rust core) subscriptions, kept encrypted.
+  List<MihomoSubscription> concordSubscriptions = [];
 
   /// The Mihomo engine's routes (AI, streaming, development, social, global),
   /// each with its own node. Not secret: it holds names and domains only.
@@ -179,6 +184,7 @@ class AppState extends ChangeNotifier {
   /// Windows' own Tor and Mihomo processes (no-ops on other platforms).
   final WindowsTor windowsTor = WindowsTor();
   final WindowsMihomo windowsMihomo = WindowsMihomo();
+  final WindowsConcord windowsConcord = WindowsConcord();
   String? error;
   DateTime? connectedAt;
 
@@ -276,9 +282,13 @@ class AppState extends ChangeNotifier {
   bool get isBusy =>
       status == VpnStatus.connecting || status == VpnStatus.disconnecting;
 
-  /// The selected core; both cores share the same connection card and status.
+  /// The selected core; all three cores share the same connection card and status.
   String get engine => device.engine;
   bool get isMihomo => engine == 'mihomo';
+  bool get isConcord => engine == 'concord';
+  bool get isClashLike => engine == 'mihomo' || engine == 'concord';
+
+  static bool _isClashEngine(String? id) => id == 'mihomo' || id == 'concord';
 
   /// The core that actually carries the live session. It is fixed at connect time,
   /// so changing the selected engine mid-session cannot stop the wrong one.
@@ -287,14 +297,14 @@ class AppState extends ChangeNotifier {
   /// The core that carries the live session, or the selected one while idle.
   String? get runningEngine => _activeEngine ?? engine;
 
-  /// The local mixed proxy port of the running engine: 7892 for Mihomo, 10808
-  /// for Xray. Null while disconnected, so callers fall back to a direct client.
+  /// The local mixed proxy port of the running engine: 7892 for Mihomo,
+  /// 7898 for Concord, 10808 for Xray. Null while disconnected.
   int? get activeProxyPort {
     if (!isConnected) return null;
     final running = _activeEngine ?? engine;
-    return running == 'mihomo'
-        ? WindowsEngines.mihomoMixedPort
-        : LocalProxy.port;
+    if (running == 'mihomo') return device.mihomoMixedPort;
+    if (running == 'concord') return device.concordMixedPort;
+    return LocalProxy.port;
   }
 
   // region connection type
@@ -428,7 +438,9 @@ class AppState extends ChangeNotifier {
   /// Switches the main connection between the Xray and Mihomo cores. A live
   /// session is stopped first so the two VPN services can never fight over TUN.
   Future<void> setEngine(String value) async {
-    if (value == engine || !const {'xray', 'mihomo'}.contains(value)) return;
+    if (value == engine || !const {'xray', 'mihomo', 'concord'}.contains(value)) {
+      return;
+    }
     if (status != VpnStatus.disconnected) {
       if (!VpnChannel.isSupported) {
         // Desktop: stop the running cores and proxy before the switch.
@@ -437,12 +449,13 @@ class AppState extends ChangeNotifier {
         // Stop the engine that is really running, not the one the selector shows,
         // then wait until its TUN is gone before the new one can start.
         final running = _activeEngine ?? engine;
+        final wasClash = _isClashEngine(running);
         try {
-          await (running == 'mihomo' ? MihomoChannel.stop() : VpnChannel.stop());
+          await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
         } catch (_) {
           // The old service may already be gone; switching still proceeds.
         }
-        await _waitForNativeStop(mihomo: running == 'mihomo');
+        await _waitForNativeStop(mihomo: wasClash);
       }
     }
     _clearSession();
@@ -488,18 +501,80 @@ class AppState extends ChangeNotifier {
     _syncLanTimer();
   }
 
-  /// Replaces the Mihomo subscription list (stored encrypted).
+  /// Replaces the Mihomo subscription list (stored encrypted), immediately
+  /// pruning stale provider cache and flagging reconnect if live.
   Future<void> saveMihomoSubscriptions(List<MihomoSubscription> items) async {
     mihomoSubscriptions = List.unmodifiable(items);
+    _pruneStaleProviderInfo();
+    if (isConnected && runningEngine == 'mihomo') {
+      needsReconnect = true;
+    }
     notifyListeners();
     try {
       await _secrets.write(
         key: _kMihomoSubs,
         value: MihomoSubscription.encodeList(mihomoSubscriptions),
       );
+      if (_ready) {
+        await _prefs.setString(
+          _kMihomoProviderInfo,
+          MihomoProviderInfo.encodeMap(mihomoProviderInfo),
+        );
+      }
     } catch (e) {
       error = 'Mihomo subscriptions could not be saved: $e';
       notifyListeners();
+    }
+  }
+
+  /// Instantly removes a single Mihomo subscription by [id].
+  Future<void> removeMihomoSubscription(String id) => saveMihomoSubscriptions(
+    mihomoSubscriptions.where((s) => s.id != id).toList(growable: false),
+  );
+
+  /// Replaces the Concord subscription list (stored encrypted), immediately
+  /// pruning stale provider cache and flagging reconnect if live.
+  Future<void> saveConcordSubscriptions(List<MihomoSubscription> items) async {
+    concordSubscriptions = List.unmodifiable(items);
+    _pruneStaleProviderInfo();
+    if (isConnected && runningEngine == 'concord') {
+      needsReconnect = true;
+    }
+    notifyListeners();
+    try {
+      await _secrets.write(
+        key: _kConcordSubs,
+        value: MihomoSubscription.encodeList(concordSubscriptions),
+      );
+      if (_ready) {
+        await _prefs.setString(
+          _kMihomoProviderInfo,
+          MihomoProviderInfo.encodeMap(mihomoProviderInfo),
+        );
+      }
+    } catch (e) {
+      error = 'Concord subscriptions could not be saved: $e';
+      notifyListeners();
+    }
+  }
+
+  /// Instantly removes a single Concord subscription by [id].
+  Future<void> removeConcordSubscription(String id) => saveConcordSubscriptions(
+    concordSubscriptions.where((s) => s.id != id).toList(growable: false),
+  );
+
+  void _pruneStaleProviderInfo() {
+    if (mihomoProviderInfo.isEmpty) return;
+    final activeUrls = <String>{
+      for (final s in mihomoSubscriptions) s.url,
+      for (final s in concordSubscriptions) s.url,
+    };
+    final pruned = <String, MihomoProviderInfo>{
+      for (final entry in mihomoProviderInfo.entries)
+        if (activeUrls.contains(entry.key)) entry.key: entry.value,
+    };
+    if (pruned.length != mihomoProviderInfo.length) {
+      mihomoProviderInfo = Map.unmodifiable(pruned);
     }
   }
 
@@ -510,7 +585,7 @@ class AppState extends ChangeNotifier {
     final previous = mihomoRoutes;
     mihomoRoutes = value;
     await _prefs.setString(_kMihomoRoutes, value.encode());
-    if (isConnected && isMihomo) {
+    if (isConnected && isClashLike) {
       if (_routeStructureChanged(previous, value)) {
         needsReconnect = true;
       } else {
@@ -542,7 +617,7 @@ class AppState extends ChangeNotifier {
   /// Pushes the saved manual node picks to the running Mihomo core, so a node
   /// change applies at once and the tunnel is not dropped.
   Future<void> _applyMihomoRouteSelections() async {
-    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!isConnected || !_isClashEngine(runningEngine)) return;
     if (!MihomoController.isSupported) return;
     for (final route in mihomoRoutes.groups) {
       if (!route.isGlobal && !route.enabled) continue;
@@ -697,6 +772,62 @@ class AppState extends ChangeNotifier {
     providerInterval: device.mihomoProviderInterval,
   );
 
+  /// Why the app's own connection cannot run on Concord; null when it can.
+  String? concordConnectionError;
+
+  ConcordConnection? concordConnection({
+    bool strict = false,
+    bool? nativeConcord,
+  }) {
+    try {
+      concordConnectionError = null;
+      return ConcordConnection.of(
+        profile,
+        device,
+        worker: worker,
+        uuid: workerUuid,
+        nativeConcord: nativeConcord ?? isDesktopPlatform,
+      );
+    } on StateError catch (e) {
+      concordConnectionError = e.message;
+      if (strict) rethrow;
+      return null;
+    }
+  }
+
+  /// The Concord YAML config for Desktop (native Rust Concord) or Android
+  /// (Clash-compatible fallback). Inherits Xray DNS, routing and clean IPs
+  /// when `device.concordInheritXray` is true.
+  String buildConcordConfig({
+    bool desktopTun = false,
+    bool desktopController = false,
+    bool? nativeConcord,
+    ConcordConnection? connection,
+  }) => ConcordConfigBuilder.build(
+    concordSubscriptions,
+    routes: mihomoRoutes,
+    xrayProfile: profile,
+    connection: connection,
+    desktopTun: desktopTun,
+    desktopController: desktopController,
+    nativeConcord: nativeConcord ?? isDesktopPlatform,
+    mixedPort: device.concordMixedPort,
+    mode: device.concordMode,
+    logLevel: device.concordLogLevel,
+    tunStack: device.concordTunStack,
+    congestionControl: device.concordCongestionControl,
+    smartGroup: device.concordSmartGroup,
+    ipv6: device.concordIpv6,
+    unifiedDelay: device.concordUnifiedDelay,
+    tcpConcurrent: device.concordTcpConcurrent,
+    allowLan: device.concordAllowLan,
+    inheritXray: device.concordInheritXray,
+    testUrlOverride: device.concordTestUrl,
+    healthInterval: device.concordHealthInterval,
+    healthTimeout: device.concordHealthTimeout,
+    providerInterval: device.concordProviderInterval,
+  );
+
   // endregion
 
   // region init
@@ -730,6 +861,9 @@ class AppState extends ChangeNotifier {
     try {
       mihomoSubscriptions = MihomoSubscription.decodeList(
         await _secrets.read(key: _kMihomoSubs),
+      );
+      concordSubscriptions = MihomoSubscription.decodeList(
+        await _secrets.read(key: _kConcordSubs),
       );
     } catch (_) {
       // A locked keystore must not block the rest of the app.
@@ -772,6 +906,8 @@ class AppState extends ChangeNotifier {
         _onDesktopCoreExit('Tor: $reason');
     windowsMihomo.onUnexpectedExit = (reason) =>
         _onDesktopCoreExit('Mihomo: $reason');
+    windowsConcord.onUnexpectedExit = (reason) =>
+        _onDesktopCoreExit('Concord: $reason');
     notifyListeners();
     _redeployDue();
     unawaited(refreshUsage());
@@ -979,7 +1115,7 @@ class AppState extends ChangeNotifier {
   // region VPN
 
   void _onVpnState(VpnStateEvent event) {
-    if (isMihomo) return;
+    if (isClashLike) return;
     _applyConnectionState(
       event.status,
       event.error,
@@ -989,7 +1125,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _onMihomoState(MihomoStateEvent event) {
-    if (!isMihomo) return;
+    if (!isClashLike) return;
     final next = switch (event.state) {
       'connected' => VpnStatus.connected,
       'connecting' => VpnStatus.connecting,
@@ -1058,7 +1194,7 @@ class AppState extends ChangeNotifier {
           downSpeed = t.down;
           totalUp = t.totalUp;
           totalDown = t.totalDown;
-        } else if ((_activeEngine ?? engine) == 'mihomo') {
+        } else if (_isClashEngine(_activeEngine ?? engine)) {
           // Use the engine that is actually running, so switching the selector
           // mid-session does not read the other core's counters.
           final rate = await MihomoChannel.traffic();
@@ -1100,36 +1236,46 @@ class AppState extends ChangeNotifier {
     status = VpnStatus.connecting;
     notifyListeners();
     try {
-      if (isMihomo) {
-        // The app's own connection is enough: a subscription is optional now.
-        final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
-        if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
-          throw StateError(
-            mihomoConnectionError ??
-                'Deploy or select a worker first, or add a Mihomo subscription.',
+      if (isClashLike) {
+        final concord = isConcord;
+        final subs = concord ? concordSubscriptions : mihomoSubscriptions;
+        final String yaml;
+        if (concord) {
+          final own = concordConnection(
+            strict: subs.isEmpty,
+            nativeConcord: false,
           );
+          if (subs.isEmpty && (own == null || own.isEmpty)) {
+            throw StateError(
+              concordConnectionError ??
+                  'Deploy or select a worker first, or add a Concord subscription.',
+            );
+          }
+          yaml = buildConcordConfig(nativeConcord: false, connection: own);
+        } else {
+          final own = mihomoConnection(strict: subs.isEmpty);
+          if (subs.isEmpty && (own == null || own.isEmpty)) {
+            throw StateError(
+              mihomoConnectionError ??
+                  'Deploy or select a worker first, or add a Mihomo subscription.',
+            );
+          }
+          yaml = buildMihomoConfig(connection: own);
         }
-        // The bundled core builds its TUN in the VPN service, so it needs the
-        // same consent as Xray before it can start.
         if (!await VpnChannel.prepare(vpn: !proxyMode)) {
           throw StateError('VPN permission denied');
         }
-        _activeEngine = 'mihomo';
-        await MihomoChannel.setup(buildMihomoConfig(connection: own));
+        _activeEngine = concord ? 'concord' : 'mihomo';
+        await MihomoChannel.setup(yaml);
         await MihomoChannel.start();
-        // A running TUN is not a working connection: the subscription is
-        // downloaded after start, so wait, bounded, for its first node.
         if (!await _waitForMihomoNodes()) {
           await MihomoChannel.stop();
           throw StateError(
-            'The Mihomo core loaded no node. Check the worker settings or the '
-            'subscription URL and try again.',
+            'The ${concord ? 'Concord' : 'Mihomo'} core loaded no node. Check '
+            'the worker settings or subscription URL and try again.',
           );
         }
-        // Fill the dashboard delay card at once, so it is in step with the
-        // connection instead of staying empty until the ping button is pressed.
         await _refreshMihomoPing();
-        // Apply the saved manual node picks and read each route's own exit.
         await _applyMihomoRouteSelections();
         unawaited(refreshMihomoRouteIps());
         return;
@@ -1165,10 +1311,10 @@ class AppState extends ChangeNotifier {
   /// Reads the exit IP and active node of every enabled Mihomo route through
   /// its own local listener port (see [MihomoConfigBuilder.routeListenerPorts]).
   Future<void> refreshMihomoRouteIps() async {
-    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!isConnected || !_isClashEngine(runningEngine)) return;
     if (!VpnChannel.isSupported && !isDesktopPlatform) return;
     final groups = await MihomoController.groups();
-    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!isConnected || !_isClashEngine(runningEngine)) return;
     final next = <String, ({String? node, IpInfo? ip})>{};
     for (final entry in MihomoConfigBuilder.routeListenerPorts.entries) {
       final route = mihomoRoutes.group(entry.key);
@@ -1194,7 +1340,7 @@ class AppState extends ChangeNotifier {
       }
       next[entry.key] = (node: node ?? route.selected, ip: ip);
     }
-    if (!isConnected || runningEngine != 'mihomo') return;
+    if (!isConnected || !_isClashEngine(runningEngine)) return;
     mihomoRouteIps = Map.unmodifiable(next);
     notifyListeners();
   }
@@ -1237,12 +1383,13 @@ class AppState extends ChangeNotifier {
     if (!VpnChannel.isSupported) return _disconnectDesktop();
     // Stop the engine that is running, not the one the selector shows now.
     final running = _activeEngine ?? engine;
+    final wasClash = _isClashEngine(running);
     try {
-      await (running == 'mihomo' ? MihomoChannel.stop() : VpnChannel.stop());
+      await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {
       // The core may already be gone; the UI must not stay "connected".
     }
-    await _waitForNativeStop(mihomo: running == 'mihomo');
+    await _waitForNativeStop(mihomo: wasClash);
     _clearSession();
     notifyListeners();
   }
@@ -1268,6 +1415,7 @@ class AppState extends ChangeNotifier {
       // Mihomo is its own core on every platform: on Windows it owns a TUN adapter the
       // way NekoBox and Throne run it, instead of Xray's.
       if (isMihomo) return await _connectDesktopMihomo();
+      if (isConcord) return await _connectDesktopConcord();
       if (mode == ConnectionMode.psiphon) {
         throw StateError(
           'Psiphon has no official Windows build. Use Tor, VLESS, WARP, MASQUE or '
@@ -1429,6 +1577,7 @@ class AppState extends ChangeNotifier {
                   if (failures.isNotEmpty) '(${failures.last})',
                 ].join(' '),
         );
+        _activeEngine = 'mihomo';
         status = VpnStatus.connected;
         connectedAt = DateTime.now();
         exitDetail = [desktopTunnel.note, ?sysProxy].nonNulls.join(' ');
@@ -1448,6 +1597,79 @@ class AppState extends ChangeNotifier {
     }
     throw WindowsEngineException(
       'Mihomo connected neither as a TUN nor as a proxy:\n${failures.join('\n')}',
+    );
+  }
+
+  /// Desktop Concord (Windows & Linux): runs the native Rust `concord` core
+  /// with optional whole-system TUN + BBR/CUBIC congestion control, falling
+  /// back to its mixed port + system proxy if TUN is unavailable.
+  Future<void> _connectDesktopConcord() async {
+    final own = concordConnection(
+      strict: concordSubscriptions.isEmpty,
+      nativeConcord: true,
+    );
+    if (concordSubscriptions.isEmpty && (own == null || own.isEmpty)) {
+      throw StateError(
+        concordConnectionError ??
+            'Deploy or select a worker first, or add a Concord subscription.',
+      );
+    }
+    final mixedPort = device.concordMixedPort;
+    final failures = <String>[];
+    for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
+      final label = wholeSystem ? 'Concord TUN' : 'Concord proxy';
+      try {
+        await windowsConcord.start(
+          buildConcordConfig(
+            desktopTun: wholeSystem,
+            desktopController: true,
+            nativeConcord: true,
+            connection: own,
+          ),
+          wholeSystem: wholeSystem,
+          mixedPort: mixedPort,
+          wintun: wholeSystem && Platform.isWindows
+              ? DesktopTunnel.wintunBesideBundledCore()
+              : null,
+        );
+        final check = await DesktopNet.verify(port: mixedPort);
+        if (!check.ok) {
+          throw WindowsEngineException(
+            check.reason ?? 'Concord carried no traffic',
+          );
+        }
+        final sysProxy = wholeSystem
+            ? null
+            : await SystemProxy.enable(mixedPort);
+        desktopTunnel.attachExternal(
+          wholeSystem: wholeSystem,
+          note: wholeSystem
+              ? 'Concord Rust TUN: every program goes through Concord.'
+              : [
+                  'Concord proxy on 127.0.0.1:$mixedPort',
+                  if (failures.isNotEmpty) '(${failures.last})',
+                ].join(' '),
+        );
+        _activeEngine = 'concord';
+        status = VpnStatus.connected;
+        connectedAt = DateTime.now();
+        exitDetail = [desktopTunnel.note, ?sysProxy].nonNulls.join(' ');
+        needsReconnect = false;
+        notifyListeners();
+        unawaited(DesktopNet.resetTraffic());
+        unawaited(refreshMyIps());
+        unawaited(refreshUsage());
+        unawaited(testPing());
+        unawaited(refreshMihomoRouteIps());
+        return;
+      } on WindowsEngineException catch (e) {
+        failures.add('$label: ${e.message}');
+        await windowsConcord.stop();
+        desktopTunnel.detachExternal();
+      }
+    }
+    throw WindowsEngineException(
+      'Concord connected neither as a TUN nor as a proxy:\n${failures.join('\n')}',
     );
   }
 
@@ -1482,6 +1704,7 @@ class AppState extends ChangeNotifier {
     error = 'The tunnel core stopped unexpectedly: $reason';
     unawaited(windowsTor.stop());
     unawaited(windowsMihomo.stop());
+    unawaited(windowsConcord.stop());
     unawaited(SystemProxy.disable());
     notifyListeners();
   }
@@ -1491,7 +1714,8 @@ class AppState extends ChangeNotifier {
         status != VpnStatus.disconnected ||
         desktopTunnel.isRunning ||
         windowsTor.isRunning ||
-        windowsMihomo.isRunning;
+        windowsMihomo.isRunning ||
+        windowsConcord.isRunning;
     await _stopDesktopTunnel();
     if (!active) return;
     status = VpnStatus.disconnected;
@@ -1512,6 +1736,7 @@ class AppState extends ChangeNotifier {
   /// failed start can reset it itself.
   Future<void> _stopDesktopTunnel() async {
     try { await windowsMihomo.stop(); } catch (_) {}
+    try { await windowsConcord.stop(); } catch (_) {}
     try { await windowsTor.stop(); } catch (_) {}
     try { await desktopTunnel.stop(); } catch (_) {}
     desktopTunnel.detachExternal();
@@ -1531,20 +1756,16 @@ class AppState extends ChangeNotifier {
       await _disconnectDesktop();
       return _connectDesktop();
     }
-    if (isMihomo) {
-      // Mihomo builds its TUN from scratch: stop the old session, wait until the
-      // native side reports DISCONNECTED, then connect again. An Xray session
-      // left running would fight over the single TUN slot.
+    if (isClashLike) {
       final running = _activeEngine ?? engine;
+      final wasClash = _isClashEngine(running);
       try {
         await MihomoChannel.stop();
-      } catch (_) {
-        // The service may already be gone.
-      }
-      if (running == 'mihomo' || status == VpnStatus.connected) {
+      } catch (_) {}
+      if (wasClash || status == VpnStatus.connected) {
         await _waitForNativeStop(mihomo: true);
       }
-      if (running != 'mihomo' && status != VpnStatus.disconnected) {
+      if (!wasClash && status != VpnStatus.disconnected) {
         try {
           await VpnChannel.stop();
         } catch (_) {}
@@ -1856,7 +2077,7 @@ class AppState extends ChangeNotifier {
             ? await DesktopNet.delay(port: port)
             : await _desktopNodeDelay();
         pingMs = measured ?? -1;
-      } else if ((_activeEngine ?? engine) == 'mihomo') {
+      } else if (_isClashEngine(_activeEngine ?? engine)) {
         // The Xray channel cannot measure a Mihomo session; ask the Mihomo core
         // itself and take the best node delay it reports.
         final groups = await MihomoController.testGroup(
@@ -1906,6 +2127,18 @@ class AppState extends ChangeNotifier {
       final port = activeProxyPort;
       if (port == null) return;
       myIps = await fetchMyIps(proxyPort: port);
+      if (directIpInfo == null) {
+        unawaited(
+          fetchDirectIpInfo()
+              .timeout(const Duration(seconds: 8), onTimeout: () => null)
+              .then((info) {
+                if (info != null) {
+                  directIpInfo = info;
+                  notifyListeners();
+                }
+              }),
+        );
+      }
     } finally {
       loadingIps = false;
       if (!isConnected) myIps = null;
@@ -2114,8 +2347,9 @@ class AppState extends ChangeNotifier {
         onTimeout: () => null,
       );
 
-      if (isMihomo) {
-        _setEasyStage(EasyStage.connecting, 'Mihomo');
+      if (isClashLike) {
+        final label = isConcord ? 'Concord' : 'Mihomo';
+        _setEasyStage(EasyStage.connecting, label);
         await connect();
         if (await _waitForConnected(const Duration(seconds: 30))) {
           _setEasyStage(EasyStage.verifying);
@@ -2124,7 +2358,7 @@ class AppState extends ChangeNotifier {
             return;
           }
         }
-        _setEasyStage(EasyStage.failed, error ?? 'Mihomo did not connect');
+        _setEasyStage(EasyStage.failed, error ?? '$label did not connect');
         return;
       }
 
@@ -2201,17 +2435,19 @@ class AppState extends ChangeNotifier {
         onTimeout: () => null,
       );
 
-      if (isMihomo) {
-        _setEasyStage(EasyStage.connecting, 'Mihomo');
+      if (isClashLike) {
+        final label = isConcord ? 'Concord' : 'Mihomo';
+        final port = isConcord ? device.concordMixedPort : device.mihomoMixedPort;
+        _setEasyStage(EasyStage.connecting, label);
         await connect();
         if (status == VpnStatus.connected) {
           _setEasyStage(EasyStage.verifying);
-          if (await _verifyExit(port: WindowsEngines.mihomoMixedPort)) {
+          if (await _verifyExit(port: port)) {
             _setEasyStage(EasyStage.connected);
             return;
           }
         }
-        _setEasyStage(EasyStage.failed, error ?? 'Mihomo did not connect');
+        _setEasyStage(EasyStage.failed, error ?? '$label did not connect');
         return;
       }
 

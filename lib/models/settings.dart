@@ -1150,7 +1150,7 @@ class DeviceSettings {
   final String? lanUsername;
   final String? lanPassword;
 
-  /// The network core used for the main connection: `xray` or `mihomo`.
+  /// The network core used for the main connection: `xray`, `mihomo` or `concord`.
   final String engine;
 
   /// Connection type name (see ConnectionMode) and its mode choices.
@@ -1308,6 +1308,26 @@ class DeviceSettings {
   final int mihomoHealthTimeout;
   final int mihomoProviderInterval;
 
+  /// Concord (Rust core) settings, written into the generated Concord YAML.
+  /// Shares Xray DNS, routing rules, clean IPs and TLS fingerprint when
+  /// [concordInheritXray] is enabled.
+  final String concordMode;
+  final String concordLogLevel;
+  final String concordTunStack;
+  final String concordCongestionControl;
+  final bool concordSmartGroup;
+  final bool concordIpv6;
+  final bool concordUnifiedDelay;
+  final bool concordTcpConcurrent;
+  final bool concordAllowLan;
+  final bool concordEch;
+  final bool concordInheritXray;
+  final int concordMixedPort;
+  final String concordTestUrl;
+  final int concordHealthInterval;
+  final int concordHealthTimeout;
+  final int concordProviderInterval;
+
   const DeviceSettings({
     this.appMode = AppMode.vpn,
     this.logLevel = 'warning',
@@ -1355,6 +1375,22 @@ class DeviceSettings {
     this.mihomoHealthInterval = 300,
     this.mihomoHealthTimeout = 5000,
     this.mihomoProviderInterval = 86400,
+    this.concordMode = 'rule',
+    this.concordLogLevel = 'warning',
+    this.concordTunStack = 'mixed',
+    this.concordCongestionControl = 'bbr',
+    this.concordSmartGroup = true,
+    this.concordIpv6 = true,
+    this.concordUnifiedDelay = true,
+    this.concordTcpConcurrent = true,
+    this.concordAllowLan = false,
+    this.concordEch = true,
+    this.concordInheritXray = true,
+    this.concordMixedPort = 7898,
+    this.concordTestUrl = 'https://www.gstatic.com/generate_204',
+    this.concordHealthInterval = 300,
+    this.concordHealthTimeout = 5000,
+    this.concordProviderInterval = 86400,
   });
 
   static DeviceSettings fromJson(Map<String, dynamic> j) {
@@ -1368,6 +1404,7 @@ class DeviceSettings {
     final dashboard = _map(j['dashboard']);
     final dashboardSizes = _map(dashboard['sizes']);
     final mihomo = _map(j['mihomo']);
+    final concord = _map(j['concord']);
     final region = _str(exit['region'], d.exitRegion);
     final bridge = _str(connection['torBridge'], d.torBridge);
     // Older connection types that had a separate Fragment or WARP Pro mode.
@@ -1387,6 +1424,7 @@ class DeviceSettings {
       engine: _choice(_str(j['engine'], d.engine), const {
         'xray',
         'mihomo',
+        'concord',
       }, d.engine),
       connectionType: switch (type) {
         'normal' || 'fragment' => 'worker',
@@ -1500,6 +1538,54 @@ class DeviceSettings {
         mihomo['providerInterval'],
         d.mihomoProviderInterval,
       ).clamp(300, 604800).toInt(),
+      concordMode: _choice(concord['mode'], const {
+        'rule',
+        'global',
+        'direct',
+      }, d.concordMode),
+      concordLogLevel: _choice(concord['logLevel'], const {
+        'silent',
+        'error',
+        'warning',
+        'info',
+        'debug',
+      }, d.concordLogLevel),
+      concordTunStack: _choice(concord['tunStack'], const {
+        'system',
+        'gvisor',
+        'mixed',
+      }, d.concordTunStack),
+      concordCongestionControl: _choice(concord['congestionControl'], const {
+        'bbr',
+        'cubic',
+        'reno',
+      }, d.concordCongestionControl),
+      concordSmartGroup: _bool(concord['smartGroup'], d.concordSmartGroup),
+      concordIpv6: _bool(concord['ipv6'], d.concordIpv6),
+      concordUnifiedDelay: _bool(concord['unifiedDelay'], d.concordUnifiedDelay),
+      concordTcpConcurrent: _bool(
+        concord['tcpConcurrent'],
+        d.concordTcpConcurrent,
+      ),
+      concordAllowLan: _bool(concord['allowLan'], d.concordAllowLan),
+      concordEch: _bool(concord['ech'], d.concordEch),
+      concordInheritXray: _bool(concord['inheritXray'], d.concordInheritXray),
+      concordMixedPort: _int(concord['mixedPort'], d.concordMixedPort)
+          .clamp(1024, 65535)
+          .toInt(),
+      concordTestUrl: _str(concord['testUrl'], d.concordTestUrl),
+      concordHealthInterval: _int(
+        concord['healthInterval'],
+        d.concordHealthInterval,
+      ).clamp(30, 86400).toInt(),
+      concordHealthTimeout: _int(
+        concord['healthTimeout'],
+        d.concordHealthTimeout,
+      ).clamp(500, 60000).toInt(),
+      concordProviderInterval: _int(
+        concord['providerInterval'],
+        d.concordProviderInterval,
+      ).clamp(300, 604800).toInt(),
     );
   }
 
@@ -1559,6 +1645,24 @@ class DeviceSettings {
       'healthInterval': mihomoHealthInterval,
       'healthTimeout': mihomoHealthTimeout,
       'providerInterval': mihomoProviderInterval,
+    },
+    'concord': {
+      'mode': concordMode,
+      'logLevel': concordLogLevel,
+      'tunStack': concordTunStack,
+      'congestionControl': concordCongestionControl,
+      'smartGroup': concordSmartGroup,
+      'ipv6': concordIpv6,
+      'unifiedDelay': concordUnifiedDelay,
+      'tcpConcurrent': concordTcpConcurrent,
+      'allowLan': concordAllowLan,
+      'ech': concordEch,
+      'inheritXray': concordInheritXray,
+      'mixedPort': concordMixedPort,
+      'testUrl': concordTestUrl,
+      'healthInterval': concordHealthInterval,
+      'healthTimeout': concordHealthTimeout,
+      'providerInterval': concordProviderInterval,
     },
   };
 

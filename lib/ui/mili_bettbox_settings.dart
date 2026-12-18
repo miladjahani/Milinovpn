@@ -10,6 +10,8 @@ import 'engine_page.dart';
 import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'fragments_page.dart';
+import 'concord_page.dart';
+import 'concord_settings_page.dart';
 import 'config_view_page.dart';
 import 'interface_settings_page.dart';
 import 'log_page.dart';
@@ -279,11 +281,31 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                   ),
                   Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
                   _AppRow(
-                    icon: Symbols.data_object_rounded,
-                    title: MiliLocale.t('کانفیگ Xray', 'Xray config'),
+                    icon: Symbols.bolt_rounded,
+                    title: MiliLocale.t('مدیریت و ساب Concord', 'Concord core & subs'),
                     subtitle: MiliLocale.t(
-                      'پیش‌نمایش JSON ساخته‌شده برای اتصال',
-                      'Preview the generated connection JSON',
+                      'مدیریت اشتراک‌ها، حذف فوری و نودهای هسته Rust',
+                      'Manage subscriptions, instant delete and Rust core nodes',
+                    ),
+                    onTap: () => _push(context, const ConcordPage()),
+                  ),
+                  Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
+                  _AppRow(
+                    icon: Symbols.tune_rounded,
+                    title: MiliLocale.t('تنظیمات اختصاصی Concord', 'Concord settings'),
+                    subtitle: MiliLocale.t(
+                      'BBR، Smart Group، ECH و اشتراک تنظیمات Xray',
+                      'BBR, Smart Group, ECH and shared Xray settings',
+                    ),
+                    onTap: () => _push(context, const ConcordSettingsPage()),
+                  ),
+                  Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
+                  _AppRow(
+                    icon: Symbols.data_object_rounded,
+                    title: MiliLocale.t('خروجی کانفیگ هسته‌ها', 'Engine configs'),
+                    subtitle: MiliLocale.t(
+                      'دریافت و کپی خروجی Xray JSON، Mihomo YAML و Concord YAML',
+                      'Preview and copy Xray JSON, Mihomo YAML and Concord YAML',
                     ),
                     onTap: () => _push(context, const ConfigViewPage()),
                   ),

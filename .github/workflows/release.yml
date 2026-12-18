@@ -299,6 +299,15 @@ jobs:
             echo "::error::The bundled Xray core is missing"
             exit 1
           fi
+          # Concord (Rust proxy core, prebuilt binary — zero Rust build overhead).
+          mkdir -p "dist/$name/engines/concord"
+          curl -fsSL --retry 3 -o "dist/$name/engines/concord/concord" \
+            "https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-unknown-linux-gnu"
+          chmod +x "dist/$name/engines/concord/concord"
+          if [ ! -x "dist/$name/engines/concord/concord" ]; then
+            echo "::error::The bundled Concord core is missing"
+            exit 1
+          fi
           cat > "dist/$name/README.txt" <<'EOF'
           MiliConfig for Linux (x64)
 
@@ -449,7 +458,11 @@ jobs:
               exit 1
             }
           }
-          foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe') {
+          # Concord (Rust proxy core, prebuilt binary — zero Rust build overhead).
+          New-Item -ItemType Directory -Force -Path "dist\bundle\engines\concord" | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe" -OutFile "dist\bundle\engines\concord\concord.exe"
+
+          foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe', 'engines\concord\concord.exe') {
             if (-not (Test-Path "dist\bundle\$file")) {
               Write-Error "The bundle is missing $file"
               exit 1

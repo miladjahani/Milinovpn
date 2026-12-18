@@ -19,6 +19,7 @@ import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'dns_page.dart';
 import 'expressive.dart';
+import 'ip_route_map.dart';
 import 'format.dart';
 import 'fragments_page.dart';
 import 'interface_settings_page.dart';
@@ -1332,6 +1333,45 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             children: [
+              Builder(
+                builder: (_) {
+                  final origin = state.directIpInfo;
+                  final destLoc = IpRouteMap.parseLoc('${info['loc'] ?? ''}');
+                  final myExit = state.myIps?.ipv4 ?? state.myIps?.ipv6;
+                  final destLat = destLoc?.lat ?? myExit?.latitude;
+                  final destLon = destLoc?.lon ?? myExit?.longitude;
+                  final originCountry = origin?.country ?? 'IR';
+                  final originCity = (origin?.city ?? '').isNotEmpty
+                      ? origin!.city
+                      : originCountry;
+                  final destCity = '${info['city'] ?? ''}'.isNotEmpty
+                      ? '${info['city']}'
+                      : (country.isNotEmpty
+                            ? country.toUpperCase()
+                            : MiliLocale.t('مقصد', 'Exit'));
+                  final engineLabel = switch (state.runningEngine) {
+                    'concord' => 'Concord Rust',
+                    'mihomo' => 'Mihomo',
+                    _ => 'Xray MiLi-Core',
+                  };
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: IpRouteMap(
+                      originLat: origin?.latitude,
+                      originLon: origin?.longitude,
+                      originLabel: originCity,
+                      originCountry: originCountry,
+                      destLat: destLat,
+                      destLon: destLon,
+                      destLabel: destCity,
+                      destCountry: country,
+                      engineLabel: engineLabel,
+                      connected: state.isConnected,
+                      motionEnabled: state.device.motionEnabled,
+                    ),
+                  );
+                },
+              ),
               BentoSurface(
                 highlight: state.isConnected,
                 padding: const EdgeInsets.all(16),

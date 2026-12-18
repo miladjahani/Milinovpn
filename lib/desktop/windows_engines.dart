@@ -51,6 +51,12 @@ class WindowsEngines {
   /// probe look it up by name.
   static const mihomoAdapter = 'MiliMihomo';
 
+  /// Concord (Rust core) mixed inbound port (separate from Mihomo's 7892).
+  static const concordMixedPort = 7898;
+
+  /// The TUN adapter name created by Concord on desktop.
+  static const concordAdapter = 'MiliConcord';
+
   static bool get isWindows => Platform.isWindows;
 
   static String join(List<String> parts) => parts.join(Platform.pathSeparator);
@@ -91,6 +97,10 @@ class WindowsEngines {
 
   static String? mihomoExecutable() =>
       locate(['engines', 'mihomo', 'mihomo.exe']) ?? locate(['mihomo.exe']);
+
+  static String? concordExecutable() => Platform.isWindows
+      ? (locate(['engines', 'concord', 'concord.exe']) ?? locate(['concord.exe']))
+      : (locate(['engines', 'concord', 'concord']) ?? locate(['concord']));
 
   /// Tor's GeoIP databases, shipped in the expert bundle next to tor.exe.
   static String? torDataFile(String name) {
@@ -762,6 +772,178 @@ class WindowsMihomo {
     } catch (_) {
       // Already gone.
     }
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 4));
+    } catch (_) {
+      process.kill(ProcessSignal.sigkill);
+    }
+    _stopping = false;
+  }
+
+  String _tail([int lines = 8]) {
+    if (_log.isEmpty) return '(no output)';
+    final from = _log.length > lines ? _log.length - lines : 0;
+    return _log.sublist(from).join('\n');
+  }
+
+  void _add(String line) {
+    if (line.trim().isEmpty) return;
+    _log.add(line);
+    if (_log.length > 400) _log.removeRange(0, _log.length - 400);
+  }
+}
+
+/// Concord (Rust proxy core) as a desktop process on Windows and Linux.
+/// Runs `concord run -c config.yaml -d <work>` with Clash REST API on loopback
+/// and optional whole-system TUN capture.
+class WindowsConcord {
+  Process? _process;
+  bool _stopping = false;
+  final List<String> _log = <String>[];
+
+  void Function(String reason)? onUnexpectedExit;
+
+  bool get isRunning => _process != null;
+
+  List<String> get log => List.unmodifiable(_log);
+
+  Future<void> start(
+    String yaml, {
+    required bool wholeSystem,
+    int mixedPort = WindowsEngines.concordMixedPort,
+    String? wintun,
+  }) async {
+    if (!Platform.isWindows && !Platform.isLinux) {
+      throw const WindowsEngineException(
+        'Concord desktop process runs on Windows and Linux.',
+      );
+    }
+    await stop();
+    final source = WindowsEngines.concordExecutable();
+    if (source == null) {
+      throw const WindowsEngineException(
+        'Concord core binary is not installed. Reinstall MiliConfig '
+        '(the release ships Concord next to the app).',
+      );
+    }
+    final work = WindowsEngines.runtimeDir('concord');
+    final binName = Platform.isWindows ? 'concord.exe' : 'concord';
+    final exe = WindowsEngines.stage(source, work, binName);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['+x', exe]);
+      } catch (_) {}
+    }
+    if (Platform.isWindows &&
+        wholeSystem &&
+        wintun != null &&
+        File(wintun).existsSync()) {
+      try {
+        WindowsEngines.stage(wintun, work, 'wintun.dll');
+      } catch (_) {}
+    }
+    final configFile = File(WindowsEngines.join([work.path, 'config.yaml']));
+    configFile.writeAsStringSync(yaml);
+
+    _log.clear();
+    _add('Starting $binName (${wholeSystem ? 'TUN' : 'proxy'}) …');
+    final process = await Process.start(
+      exe,
+      ['run', '-d', work.path, '-c', configFile.path],
+      workingDirectory: work.path,
+    );
+    _process = process;
+    _stopping = false;
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    unawaited(
+      process.exitCode.then((code) {
+        if (!identical(_process, process)) return;
+        _process = null;
+        _add('concord exited ($code).');
+        if (!_stopping) {
+          onUnexpectedExit?.call(_tail(3));
+        }
+      }),
+    );
+    try {
+      await _waitForPort(mixedPort);
+      if (wholeSystem && Platform.isWindows) {
+        await _waitForRoute();
+      }
+    } catch (_) {
+      await stop();
+      rethrow;
+    }
+  }
+
+  Future<void> _waitForPort(int port) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 25));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_process == null) {
+        throw WindowsEngineException(
+          'concord stopped while starting:\n${_tail()}',
+        );
+      }
+      try {
+        final socket = await Socket.connect(
+          '127.0.0.1',
+          port,
+          timeout: const Duration(milliseconds: 400),
+        );
+        socket.destroy();
+        return;
+      } on SocketException {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    throw WindowsEngineException(
+      'concord did not open 127.0.0.1:$port in time:\n${_tail()}',
+    );
+  }
+
+  Future<void> _waitForRoute() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_process == null) {
+        throw WindowsEngineException(
+          'concord stopped while creating the adapter:\n${_tail()}',
+        );
+      }
+      final state = await WindowsProbe.verify(
+        adapter: WindowsEngines.concordAdapter,
+      );
+      if (state.passed) return;
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+    }
+    throw const WindowsEngineException(
+      'Concord did not take the default route '
+      '(run MiliConfig as administrator).',
+    );
+  }
+
+  Future<void> stop() async {
+    final process = _process;
+    if (process == null) return;
+    _stopping = true;
+    _process = null;
+    if (Platform.isWindows) {
+      try {
+        await Process.run(
+          'taskkill',
+          ['/PID', '${process.pid}', '/T', '/F'],
+        ).timeout(const Duration(seconds: 5));
+      } catch (_) {}
+    }
+    try {
+      process.kill();
+    } catch (_) {}
     try {
       await process.exitCode.timeout(const Duration(seconds: 4));
     } catch (_) {
