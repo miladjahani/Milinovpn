@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,17 +8,15 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../services/exit_location_service.dart';
 import '../services/my_ip.dart';
 import '../services/proton.dart';
+import '../services/xray_config.dart';
 import '../state/app_state.dart';
 import 'country_flag.dart';
+import 'engine_capabilities.dart';
 import 'mili_i18n.dart';
 
-/// Proton VPN without an account.
-///
-/// The live path generates profiles from Proton's official credentialless
-/// session; the full public directory (every WireGuard server Proton publishes,
-/// with its country and city) is listed below it, and the catalog bundled with
-/// the app is used when the network is unreachable. Tapping any location makes
-/// it the Node-mode exit directly, so a slow session never hides the list.
+/// Proton VPN without an account — now with real reachability verification
+/// ("راستی‌آزمایی") and direct OR chained routing (Worker / WARP / MASQUE /
+/// Serverless) synced across Xray, Mihomo, and Concord engines.
 class ProtonTab extends StatefulWidget {
   const ProtonTab({super.key});
 
@@ -34,6 +33,17 @@ class _ProtonTabState extends State<ProtonTab> {
   DateTime? _loadedAt;
   String _query = '';
   String? _country;
+
+  // Routing combination mode: direct Node, or chained behind Worker / WARP /
+  // MASQUE / Serverless (engine-gated via EngineCapabilities).
+  ConnectionMode _combineMode = ConnectionMode.node;
+
+  // Real-time node verification state.
+  final Map<String, ProtonVerifyResult> _verified = {};
+  bool _verifying = false;
+  int _verifyDone = 0;
+  int _verifyTotal = 0;
+  bool _onlyVerified = false;
 
   @override
   void initState() {
@@ -63,8 +73,6 @@ class _ProtonTabState extends State<ProtonTab> {
         _loadedAt = DateTime.now();
       });
     } catch (e) {
-      // The catalog bundled with the app keeps every country usable offline, and
-      // the tab says the live list could not be refreshed.
       try {
         final bundled = await loadBundledProtonLocations();
         if (!mounted) return;
@@ -115,17 +123,141 @@ class _ProtonTabState extends State<ProtonTab> {
     }
   }
 
+  /// Real reachability + latency verification for ready profiles and visible
+  /// directory locations (capped at 60 hosts per run to keep mobile cool).
+  Future<void> _verifyNodes() async {
+    if (_verifying) return;
+    final state = AppScope.read(context);
+    final profiles = _filteredProfiles(state.protonProfiles, ignoreVerifiedFilter: true);
+    final locations = _filteredLocations(ignoreVerifiedFilter: true);
+
+    final hosts = <String>[
+      for (final p in profiles) p.server.entryIp,
+      for (final l in locations.take(60)) l.hostname,
+    ].where((h) => h.trim().isNotEmpty).toSet().toList();
+
+    if (hosts.isEmpty) return;
+    setState(() {
+      _verifying = true;
+      _verifyDone = 0;
+      _verifyTotal = hosts.length;
+    });
+
+    try {
+      final results = await verifyProtonHostsBatch(
+        hosts,
+        concurrency: 12,
+        onProgress: (done, total) {
+          if (!mounted) return;
+          setState(() {
+            _verifyDone = done;
+            _verifyTotal = total;
+          });
+        },
+      );
+      if (!mounted) return;
+      final okCount = results.values.where((r) => r.reachable).length;
+      setState(() {
+        _verified.addAll(results);
+        _verifying = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            MiliLocale.t(
+              'راستی‌آزمایی انجام شد: $okCount از ${results.length} نود در دسترس است',
+              'Verified: $okCount of ${results.length} nodes reachable',
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _verifying = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
+    }
+  }
+
+  /// Picks the fastest verified Proton node (profile first, then directory)
+  /// and activates it in the currently selected direct/chained mode.
+  Future<void> _pickFastestVerified() async {
+    final state = AppScope.read(context);
+    ProtonProfile? bestProfile;
+    int? bestProfileMs;
+    for (final p in state.protonProfiles) {
+      final v = _verified[p.server.entryIp];
+      final ms = (v != null && v.reachable) ? v.latencyMs : p.latencyMs;
+      if (ms != null && ms > 0 && (bestProfileMs == null || ms < bestProfileMs)) {
+        bestProfile = p;
+        bestProfileMs = ms;
+      }
+    }
+    if (bestProfile != null) {
+      await _use(bestProfile);
+      return;
+    }
+
+    ProtonLocation? bestLoc;
+    int? bestLocMs;
+    for (final l in (_locations ?? const <ProtonLocation>[])) {
+      final v = _verified[l.hostname];
+      if (v != null && v.reachable && v.latencyMs != null) {
+        if (bestLocMs == null || v.latencyMs! < bestLocMs) {
+          bestLoc = l;
+          bestLocMs = v.latencyMs;
+        }
+      }
+    }
+    if (bestLoc != null) {
+      await _useLocation(bestLoc);
+      return;
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          MiliLocale.t(
+            'ابتدا دکمه «راستی‌آزمایی نودها» را بزنید تا سریع‌ترین نود پیدا شود.',
+            'Run "Verify nodes" first to find the fastest reachable node.',
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _modeLabel(ConnectionMode mode) => switch (mode) {
+    ConnectionMode.node => MiliLocale.t('مستقیم (Node)', 'Direct (Node)'),
+    ConnectionMode.worker => MiliLocale.t('ترکیب با Worker', 'Chain + Worker'),
+    ConnectionMode.warp => MiliLocale.t('ترکیب با WARP', 'Chain + WARP'),
+    ConnectionMode.masque => MiliLocale.t('ترکیب با MASQUE', 'Chain + MASQUE'),
+    ConnectionMode.serverless => MiliLocale.t('ترکیب با Serverless', 'Chain + Serverless'),
+    _ => mode.name,
+  };
+
+  ConnectionMode _effectiveCombineMode(AppState state) {
+    final supported = EngineCapabilities.supportsMode(
+      state.connectionEngine,
+      _combineMode,
+      isAndroid: Platform.isAndroid,
+    );
+    return supported ? _combineMode : ConnectionMode.node;
+  }
+
   Future<void> _use(ProtonProfile profile) async {
     final state = AppScope.read(context);
+    final mode = _effectiveCombineMode(state);
     try {
-      await state.useProtonProfile(profile);
+      await state.useProtonProfile(profile, combineWith: mode);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             MiliLocale.t(
-              'حالت «نود مستقیم» با ${profile.server.label} فعال شد؛ دکمه اتصال را بزنید.',
-              'Node mode now uses ${profile.server.label}; press connect.',
+              'پروتون (${profile.server.label}) روی «${_modeLabel(mode)}» فعال شد؛ دکمه اتصال را بزنید.',
+              'Proton (${profile.server.label}) active in ${_modeLabel(mode)}; press connect.',
             ),
           ),
         ),
@@ -138,10 +270,9 @@ class _ProtonTabState extends State<ProtonTab> {
     }
   }
 
-  /// A location straight from the public directory: no certificate needed, so
-  /// Proton stays usable even when the API registration fails.
   Future<void> _useLocation(ProtonLocation location) async {
     final state = AppScope.read(context);
+    final mode = _effectiveCombineMode(state);
     try {
       await state.useProtonNode(
         name: location.label,
@@ -149,14 +280,15 @@ class _ProtonTabState extends State<ProtonTab> {
         city: location.city,
         host: location.hostname,
         peerPublicKey: location.publicKey,
+        combineWith: mode,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             MiliLocale.t(
-              'حالت «نود مستقیم» با ${location.place} فعال شد؛ دکمه اتصال را بزنید.',
-              'Node mode now uses ${location.place}; press connect.',
+              'پروتون (${location.place}) روی «${_modeLabel(mode)}» فعال شد؛ دکمه اتصال را بزنید.',
+              'Proton (${location.place}) active in ${_modeLabel(mode)}; press connect.',
             ),
           ),
         ),
@@ -167,33 +299,67 @@ class _ProtonTabState extends State<ProtonTab> {
     }
   }
 
-  List<ProtonProfile> _filteredProfiles(List<ProtonProfile> all) {
+  List<ProtonProfile> _filteredProfiles(
+    List<ProtonProfile> all, {
+    bool ignoreVerifiedFilter = false,
+  }) {
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return all;
-    return all
-        .where(
-          (p) =>
-              p.server.country.toLowerCase().contains(q) ||
-              p.server.city.toLowerCase().contains(q) ||
-              p.server.label.toLowerCase().contains(q) ||
-              p.server.entryIp.contains(q),
-        )
-        .toList();
+    final filtered = all.where((p) {
+      if (!ignoreVerifiedFilter && _onlyVerified) {
+        final v = _verified[p.server.entryIp];
+        final ok = (v != null && v.reachable) || (v == null && (p.latencyMs ?? 0) > 0);
+        if (!ok) return false;
+      }
+      if (q.isEmpty) return true;
+      return p.server.country.toLowerCase().contains(q) ||
+          p.server.city.toLowerCase().contains(q) ||
+          p.server.label.toLowerCase().contains(q) ||
+          p.server.entryIp.contains(q);
+    }).toList();
+
+    filtered.sort((a, b) {
+      final av = _verified[a.server.entryIp];
+      final bv = _verified[b.server.entryIp];
+      final ams = (av != null && av.reachable) ? av.latencyMs : a.latencyMs;
+      final bms = (bv != null && bv.reachable) ? bv.latencyMs : b.latencyMs;
+      if (ams != null && bms != null) return ams.compareTo(bms);
+      if (ams != null) return -1;
+      if (bms != null) return 1;
+      return a.server.label.compareTo(b.server.label);
+    });
+    return filtered;
   }
 
-  /// Every location that matches both the country picker and the search box.
-  List<ProtonLocation> _filteredLocations() {
+  List<ProtonLocation> _filteredLocations({bool ignoreVerifiedFilter = false}) {
     final all = _locations ?? const <ProtonLocation>[];
     final q = _query.trim().toLowerCase();
     final country = _country;
-    return all.where((l) {
+    final filtered = all.where((l) {
       if (country != null && l.country != country) return false;
+      if (!ignoreVerifiedFilter && _onlyVerified) {
+        final v = _verified[l.hostname];
+        if (v == null || !v.reachable) return false;
+      }
       if (q.isEmpty) return true;
       return l.country.toLowerCase().contains(q) ||
           l.city.toLowerCase().contains(q) ||
           l.server.toLowerCase().contains(q) ||
           l.hostname.toLowerCase().contains(q);
     }).toList();
+
+    if (_verified.isNotEmpty) {
+      filtered.sort((a, b) {
+        final av = _verified[a.hostname];
+        final bv = _verified[b.hostname];
+        final aOk = av != null && av.reachable && av.latencyMs != null;
+        final bOk = bv != null && bv.reachable && bv.latencyMs != null;
+        if (aOk && bOk) return av.latencyMs!.compareTo(bv.latencyMs!);
+        if (aOk) return -1;
+        if (bOk) return 1;
+        return 0;
+      });
+    }
+    return filtered;
   }
 
   void _copy(ProtonLocation location) {
@@ -218,11 +384,25 @@ class _ProtonTabState extends State<ProtonTab> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final engine = state.connectionEngine;
+    final isAndroid = Platform.isAndroid;
+    final effectiveMode = _effectiveCombineMode(state);
     final profiles = _filteredProfiles(state.protonProfiles);
     final all = _locations ?? const <ProtonLocation>[];
     final locations = _filteredLocations();
     final countries = (all.map((l) => l.country).toSet().toList()..sort());
     final stage = state.protonStage;
+    final verifiedReachableCount =
+        _verified.values.where((r) => r.reachable).length;
+
+    const comboModes = [
+      (ConnectionMode.node, 'مستقیم', 'Direct', Symbols.rocket_launch_rounded),
+      (ConnectionMode.worker, 'Worker', 'Worker', Symbols.cloud_rounded),
+      (ConnectionMode.warp, 'WARP', 'WARP', Symbols.bolt_rounded),
+      (ConnectionMode.masque, 'MASQUE', 'MASQUE', Symbols.shield_rounded),
+      (ConnectionMode.serverless, 'Serverless', 'Serverless', Symbols.dns_rounded),
+    ];
+
     return RefreshIndicator(
       onRefresh: _loadDirectory,
       child: CustomScrollView(
@@ -233,7 +413,7 @@ class _ProtonTabState extends State<ProtonTab> {
               child: Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
+                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.62),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
                     color: scheme.outlineVariant.withValues(alpha: 0.65),
@@ -244,39 +424,175 @@ class _ProtonTabState extends State<ProtonTab> {
                   children: [
                     Row(
                       children: [
-                        Icon(
-                          Symbols.shield_rounded,
-                          color: scheme.primary,
-                          size: 22,
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: scheme.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            Symbols.shield_rounded,
+                            color: scheme.primary,
+                            size: 20,
+                          ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            MiliLocale.t(
-                              'پروفایل‌های پروتون (بدون حساب)',
-                              'Proton profiles (no account)',
-                            ),
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                MiliLocale.t(
+                                  'پروتون VPN (سینک با Xray · Concord · Mihomo)',
+                                  'Proton VPN (Synced: Xray · Concord · Mihomo)',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                MiliLocale.t(
+                                  'هسته فعلی: ${EngineCapabilities.displayName(engine)} · حالت: ${_modeLabel(effectiveMode)}',
+                                  'Engine: ${EngineCapabilities.displayName(engine)} · Mode: ${_modeLabel(effectiveMode)}',
+                                ),
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 10),
                     Text(
                       MiliLocale.t(
-                        'کلید این دستگاه یک‌بار با نشست رسمی «credentialless» پروتون ثبت می‌شود و بعد سرورهای رایگان بدون حساب کار می‌کنند. فهرست زیر همهٔ سرورهای منتشرشدهٔ پروتون است (۱۴۹ کشور)؛ لوکیشن‌های مخصوص اشتراک فقط با همان اشتراک ترافیک می‌دهند. پروتون WireGuard است، پس در حالت «نود مستقیم» استفاده می‌شود.',
-                        'This device key is registered once through Proton\'s official credentialless session; free servers then work without an account. The list below is every server Proton publishes (149 countries); subscription-only locations only carry traffic with that subscription. Proton is WireGuard, so it runs in Direct Node mode.',
+                        'پروتون را می‌توانید مستقیم (WireGuard) یا به‌صورت زنجیره‌ای روی Worker، WARP، MASQUE و Serverless استفاده کنید. با «راستی‌آزمایی نودها» سرورهای واقعاً در دسترس با پینگ واقعی مشخص می‌شوند.',
+                        'Use Proton directly (WireGuard) or chained over Worker, WARP, MASQUE, or Serverless. Run "Verify nodes" to test real reachability and latency.',
                       ),
                       style: TextStyle(
                         fontSize: 10.5,
-                        height: 1.55,
+                        height: 1.5,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
+
+                    // Routing mode / chaining combination selector (engine-gated)
+                    Text(
+                      MiliLocale.t('روش اتصال و ترکیب پروتون:', 'Routing & chain combination:'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final item in comboModes)
+                          Builder(
+                            builder: (context) {
+                              final mode = item.$1;
+                              final supported = EngineCapabilities.supportsMode(
+                                engine,
+                                mode,
+                                isAndroid: isAndroid,
+                              );
+                              final badge = EngineCapabilities.modeDisabledBadge(
+                                engine,
+                                mode,
+                                isAndroid: isAndroid,
+                              );
+                              final selected = effectiveMode == mode;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: supported
+                                    ? () => setState(() => _combineMode = mode)
+                                    : () => ScaffoldMessenger.of(context)
+                                        .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              MiliLocale.t(
+                                                'حالت ${item.$2} در هسته ${EngineCapabilities.displayName(engine)} پشتیبانی نمی‌شود ($badge).',
+                                                '${item.$3} is unavailable on ${EngineCapabilities.displayName(engine)} ($badge).',
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                child: Opacity(
+                                  opacity: supported ? 1.0 : 0.42,
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? scheme.primary.withValues(alpha: 0.18)
+                                          : scheme.surfaceContainerHighest
+                                              .withValues(alpha: 0.45),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: selected
+                                            ? scheme.primary
+                                            : scheme.outlineVariant
+                                                .withValues(alpha: 0.55),
+                                        width: selected ? 1.3 : 0.9,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          item.$4,
+                                          size: 14,
+                                          color: selected
+                                              ? scheme.primary
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          MiliLocale.t(item.$2, item.$3),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: selected
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
+                                            color: selected
+                                                ? scheme.primary
+                                                : scheme.onSurface,
+                                          ),
+                                        ),
+                                        if (!supported && badge != null) ...[
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            badge,
+                                            style: TextStyle(
+                                              fontSize: 8.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
                     if (state.protonGenerating) ...[
                       LinearProgressIndicator(
                         minHeight: 3,
@@ -294,7 +610,10 @@ class _ProtonTabState extends State<ProtonTab> {
                         ),
                       ),
                     ] else
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           FilledButton.icon(
                             onPressed: _generate,
@@ -302,13 +621,13 @@ class _ProtonTabState extends State<ProtonTab> {
                               state.protonProfiles.isEmpty
                                   ? Symbols.bolt_rounded
                                   : Symbols.refresh_rounded,
-                              size: 17,
+                              size: 16,
                             ),
                             label: Text(
                               state.protonProfiles.isEmpty
                                   ? MiliLocale.t(
-                                      'ساخت پروفایل پروتون',
-                                      'Generate Proton profiles',
+                                      'ثبت کلید و ساخت پروفایل',
+                                      'Register key & profiles',
                                     )
                                   : MiliLocale.t(
                                       'بروزرسانی پروفایل‌ها',
@@ -316,21 +635,91 @@ class _ProtonTabState extends State<ProtonTab> {
                                     ),
                             ),
                           ),
-                          if (state.protonProfiles.isNotEmpty) ...[
-                            const SizedBox(width: 10),
-                            Text(
+                          FilledButton.tonalIcon(
+                            onPressed: _verifying ? null : _verifyNodes,
+                            icon: _verifying
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Symbols.verified_rounded, size: 16),
+                            label: Text(
+                              _verifying
+                                  ? MiliLocale.t(
+                                      'تست $_verifyDone از $_verifyTotal…',
+                                      'Testing $_verifyDone/$_verifyTotal…',
+                                    )
+                                  : MiliLocale.t(
+                                      'راستی‌آزمایی نودها',
+                                      'Verify nodes',
+                                    ),
+                            ),
+                          ),
+                          if (verifiedReachableCount > 0 ||
+                              state.protonProfiles.isNotEmpty)
+                            OutlinedButton.icon(
+                              onPressed: _pickFastestVerified,
+                              icon: const Icon(Symbols.speed_rounded, size: 16),
+                              label: Text(
+                                MiliLocale.t(
+                                  'سریع‌ترین نود',
+                                  'Fastest node',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+
+                    if (_verifying && _verifyTotal > 0) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: _verifyDone / _verifyTotal,
+                          minHeight: 4,
+                        ),
+                      ),
+                    ],
+
+                    if (_verified.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            Symbols.check_circle_rounded,
+                            size: 15,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
                               MiliLocale.t(
-                                '${state.protonProfiles.length} سرور',
-                                '${state.protonProfiles.length} servers',
+                                '$verifiedReachableCount از ${_verified.length} نود بررسی‌شده در دسترس است',
+                                '$verifiedReachableCount of ${_verified.length} audited nodes reachable',
                               ),
                               style: TextStyle(
                                 fontSize: 10.5,
-                                color: scheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
                               ),
                             ),
-                          ],
+                          ),
+                          FilterChip(
+                            label: Text(
+                              MiliLocale.t('فقط تاییدشده‌ها', 'Verified only'),
+                              style: const TextStyle(fontSize: 10.5),
+                            ),
+                            selected: _onlyVerified,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (v) => setState(() => _onlyVerified = v),
+                          ),
                         ],
                       ),
+                    ],
+
                     if (state.protonError != null) ...[
                       const SizedBox(height: 8),
                       Text(
@@ -345,8 +734,8 @@ class _ProtonTabState extends State<ProtonTab> {
                       const SizedBox(height: 8),
                       Text(
                         MiliLocale.t(
-                          'لیست زنده پروتون دریافت نشد؛ از سرورهای همراه برنامه استفاده شد. این سرورها را می‌توانید همین‌جا انتخاب کنید.',
-                          'The live Proton list could not be fetched; the bundled servers are shown and usable here.',
+                          'لیست زنده پروتون دریافت نشد؛ از سرورهای همراه برنامه استفاده شد.',
+                          'Live Proton list unavailable; using bundled servers.',
                         ),
                         style: TextStyle(
                           fontSize: 10,
@@ -356,11 +745,11 @@ class _ProtonTabState extends State<ProtonTab> {
                       ),
                     ],
                     if (state.protonCertificateExpiry != null) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 6),
                       Text(
                         MiliLocale.t(
-                          'اعتبار کلید: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
-                          'Key valid until: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
+                          'اعتبار کلید ثبت‌شده: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
+                          'Registered key valid until: ${state.protonCertificateExpiry!.toLocal().toString().split(' ').first}',
                         ),
                         style: TextStyle(
                           fontSize: 9.5,
@@ -425,13 +814,17 @@ class _ProtonTabState extends State<ProtonTab> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverList.builder(
                 itemCount: profiles.length,
-                itemBuilder: (context, index) => Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: _ProtonProfileRow(
-                    profile: profiles[index],
-                    onUse: () => _use(profiles[index]),
-                  ),
-                ),
+                itemBuilder: (context, index) {
+                  final p = profiles[index];
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: _ProtonProfileRow(
+                      profile: p,
+                      verification: _verified[p.server.entryIp],
+                      onUse: () => _use(p),
+                    ),
+                  );
+                },
               ),
             ),
           ],
@@ -504,8 +897,8 @@ class _ProtonTabState extends State<ProtonTab> {
                 child: Text(
                   _usingBundled
                       ? MiliLocale.t(
-                          'کاتالوگ زنده بروز نشد؛ فهرست همراه برنامه نمایش داده می‌شود. برای تلاش دوباره دکمهٔ بروزرسانی را بزنید. ($_directoryError)',
-                          'The live catalog could not be refreshed; the bundled list is shown. Use the update button to try again. ($_directoryError)',
+                          'کاتالوگ زنده بروز نشد؛ فهرست همراه برنامه نمایش داده می‌شود. ($_directoryError)',
+                          'Live catalog unavailable; showing bundled list. ($_directoryError)',
                         )
                       : MiliLocale.t(
                           'کاتالوگ دریافت نشد: $_directoryError',
@@ -523,14 +916,18 @@ class _ProtonTabState extends State<ProtonTab> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
             sliver: SliverList.builder(
               itemCount: locations.length,
-              itemBuilder: (context, index) => Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: _ProtonLocationRow(
-                  location: locations[index],
-                  onUse: () => _useLocation(locations[index]),
-                  onCopy: () => _copy(locations[index]),
-                ),
-              ),
+              itemBuilder: (context, index) {
+                final loc = locations[index];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: _ProtonLocationRow(
+                    location: loc,
+                    verification: _verified[loc.hostname],
+                    onUse: () => _useLocation(loc),
+                    onCopy: () => _copy(loc),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -539,8 +936,6 @@ class _ProtonTabState extends State<ProtonTab> {
   }
 }
 
-/// A compact country picker over the whole catalog, so thousands of locations
-/// stay navigable without scrolling.
 class _CountryPicker extends StatelessWidget {
   final List<String> countries;
   final String? selected;
@@ -593,7 +988,11 @@ class _CountryPicker extends StatelessWidget {
                 ),
               ),
             ),
-            Icon(Symbols.arrow_drop_down_rounded, size: 20, color: scheme.onSurfaceVariant),
+            Icon(
+              Symbols.arrow_drop_down_rounded,
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
           ],
         ),
       ),
@@ -601,23 +1000,103 @@ class _CountryPicker extends StatelessWidget {
   }
 }
 
-class _ProtonProfileRow extends StatelessWidget {
-  final ProtonProfile profile;
-  final VoidCallback onUse;
+class _VerifyBadge extends StatelessWidget {
+  final ProtonVerifyResult? verification;
+  final int? fallbackMs;
 
-  const _ProtonProfileRow({required this.profile, required this.onUse});
+  const _VerifyBadge({required this.verification, this.fallbackMs});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final country = profile.server.country;
+    final v = verification;
+    if (v != null) {
+      if (v.reachable && v.latencyMs != null) {
+        final ms = v.latencyMs!;
+        final color = ms < 160
+            ? scheme.primary
+            : (ms < 350 ? Colors.amber.shade400 : scheme.error);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(99),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Symbols.verified_rounded, size: 12, color: color),
+              const SizedBox(width: 3),
+              Text(
+                '$ms ms',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: scheme.error.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Text(
+          MiliLocale.t('ناموفق', 'Unreachable'),
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: scheme.error,
+          ),
+        ),
+      );
+    }
+
+    if (fallbackMs != null && fallbackMs! > 0) {
+      return Text(
+        '$fallbackMs ms',
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: scheme.primary,
+        ),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+class _ProtonProfileRow extends StatelessWidget {
+  final ProtonProfile profile;
+  final ProtonVerifyResult? verification;
+  final VoidCallback onUse;
+
+  const _ProtonProfileRow({
+    required this.profile,
+    required this.verification,
+    required this.onUse,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final country =
+        CountryFlagBadge.guessFromText(profile.server.country) ??
+        profile.server.country;
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.65),
+          color: verification?.reachable == true
+              ? scheme.primary.withValues(alpha: 0.5)
+              : scheme.outlineVariant.withValues(alpha: 0.65),
         ),
       ),
       child: Row(
@@ -639,8 +1118,7 @@ class _ProtonProfileRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${profile.server.entryIp}:${profile.port}'
-                  '${profile.latencyMs == null ? '' : ' · ${profile.latencyMs} ms'}',
+                  '${profile.server.entryIp}:${profile.port}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -650,6 +1128,11 @@ class _ProtonProfileRow extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          const SizedBox(width: 6),
+          _VerifyBadge(
+            verification: verification,
+            fallbackMs: profile.latencyMs,
           ),
           const SizedBox(width: 6),
           FilledButton.tonal(
@@ -668,11 +1151,13 @@ class _ProtonProfileRow extends StatelessWidget {
 
 class _ProtonLocationRow extends StatelessWidget {
   final ProtonLocation location;
+  final ProtonVerifyResult? verification;
   final VoidCallback onUse;
   final VoidCallback onCopy;
 
   const _ProtonLocationRow({
     required this.location,
+    required this.verification,
     required this.onUse,
     required this.onCopy,
   });
@@ -680,18 +1165,22 @@ class _ProtonLocationRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final code = CountryFlagBadge.guessFromText(location.country) ??
+        CountryFlagBadge.guessFromText(location.server);
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 7, 10),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.65),
+          color: verification?.reachable == true
+              ? scheme.primary.withValues(alpha: 0.5)
+              : scheme.outlineVariant.withValues(alpha: 0.65),
         ),
       ),
       child: Row(
         children: [
-          Icon(Symbols.public_rounded, size: 18, color: scheme.primary),
+          CountryFlagBadge.medium(countryCode: code),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
@@ -719,6 +1208,7 @@ class _ProtonLocationRow extends StatelessWidget {
               ],
             ),
           ),
+          _VerifyBadge(verification: verification),
           IconButton(
             tooltip: MiliLocale.t('کپی WireGuard', 'Copy WireGuard'),
             visualDensity: VisualDensity.compact,

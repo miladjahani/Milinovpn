@@ -577,3 +577,147 @@ class ProtonGeneration {
     required this.certificateExpiry,
   });
 }
+
+
+/// Result of real-time reachability & latency verification for a Proton node.
+class ProtonVerifyResult {
+  final String host;
+  final bool reachable;
+  final int? latencyMs;
+  final int? verifiedPort;
+  final String? resolvedIp;
+  final String? error;
+
+  const ProtonVerifyResult({
+    required this.host,
+    required this.reachable,
+    this.latencyMs,
+    this.verifiedPort,
+    this.resolvedIp,
+    this.error,
+  });
+}
+
+/// Real reachability verification for a Proton endpoint ([host]):
+/// 1. Resolves DNS (or validates literal IP).
+/// 2. Probes TCP reachability on [probePorts] (default: 443, 80, preferredPort)
+///    so firewalled/dead endpoints are separated from genuinely reachable nodes
+///    and ranked by actual round-trip latency.
+Future<ProtonVerifyResult> verifyProtonHost(
+  String host, {
+  int preferredPort = protonDefaultPort,
+  Duration timeout = const Duration(milliseconds: 2200),
+}) async {
+  final clean = host.trim().replaceAll(RegExp(r'^\[|\]$'), '');
+  if (clean.isEmpty) {
+    return const ProtonVerifyResult(
+      host: '',
+      reachable: false,
+      error: 'empty host',
+    );
+  }
+
+  String? resolvedIp;
+  try {
+    final parsed = InternetAddress.tryParse(clean);
+    if (parsed != null) {
+      resolvedIp = parsed.address;
+    } else {
+      final addrs = await InternetAddress.lookup(clean).timeout(timeout);
+      if (addrs.isEmpty) {
+        return ProtonVerifyResult(
+          host: clean,
+          reachable: false,
+          error: 'DNS empty',
+        );
+      }
+      resolvedIp = addrs.first.address;
+    }
+  } catch (e) {
+    return ProtonVerifyResult(
+      host: clean,
+      reachable: false,
+      error: 'DNS: $e',
+    );
+  }
+
+  final ports = <int>{443, 80, preferredPort}.toList();
+  String? lastErr;
+  for (final port in ports) {
+    final sw = Stopwatch()..start();
+    try {
+      final sock = await Socket.connect(resolvedIp, port, timeout: timeout);
+      sw.stop();
+      sock.destroy();
+      return ProtonVerifyResult(
+        host: clean,
+        reachable: true,
+        latencyMs: sw.elapsedMilliseconds.clamp(1, 9999),
+        verifiedPort: port,
+        resolvedIp: resolvedIp,
+      );
+    } on SocketException catch (e) {
+      sw.stop();
+      // ECONNREFUSED means the host IS reachable across the network/ISP and
+      // responded with TCP RST on that TCP port (WireGuard itself is UDP).
+      final msg = e.message.toLowerCase();
+      final code = e.osError?.errorCode;
+      if (msg.contains('refused') || code == 111 || code == 61 || code == 10061) {
+        return ProtonVerifyResult(
+          host: clean,
+          reachable: true,
+          latencyMs: sw.elapsedMilliseconds.clamp(1, 9999),
+          verifiedPort: preferredPort,
+          resolvedIp: resolvedIp,
+        );
+      }
+      lastErr = e.message;
+    } catch (e) {
+      lastErr = '$e';
+    }
+  }
+
+  return ProtonVerifyResult(
+    host: clean,
+    reachable: false,
+    resolvedIp: resolvedIp,
+    error: lastErr ?? 'timeout',
+  );
+}
+
+/// Concurrently verifies a batch of Proton [hosts] (bounded by [concurrency])
+/// so hundreds of servers can be audited quickly without CPU spikes.
+Future<Map<String, ProtonVerifyResult>> verifyProtonHostsBatch(
+  Iterable<String> hosts, {
+  int concurrency = 12,
+  int preferredPort = protonDefaultPort,
+  Duration timeout = const Duration(milliseconds: 2200),
+  void Function(int completed, int total)? onProgress,
+  Future<ProtonVerifyResult> Function(String host)? verifier,
+}) async {
+  final unique = hosts.map((h) => h.trim()).where((h) => h.isNotEmpty).toSet().toList();
+  final total = unique.length;
+  final results = <String, ProtonVerifyResult>{};
+  if (total == 0) return results;
+
+  var cursor = 0;
+  var completed = 0;
+  final run = verifier ??
+      (h) => verifyProtonHost(h, preferredPort: preferredPort, timeout: timeout);
+
+  Future<void> worker() async {
+    while (true) {
+      final idx = cursor++;
+      if (idx >= total) return;
+      final host = unique[idx];
+      final res = await run(host);
+      results[host] = res;
+      completed++;
+      onProgress?.call(completed, total);
+    }
+  }
+
+  final workerCount = min(concurrency, total);
+  await Future.wait(List.generate(workerCount, (_) => worker()));
+  return results;
+}

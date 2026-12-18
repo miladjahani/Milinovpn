@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../services/mili_live_scanner.dart';
 import '../services/scanner_channel.dart';
 import '../services/xray_config.dart';
 import '../state/app_state.dart';
@@ -43,11 +44,17 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
   String? _error;
   List<ScanResult> _results = const [];
   Set<String> _selectedResults = {};
+  final _liveScanner = MiliLiveScanner();
+  final Map<String, MiliScanResult> _audits = {};
+  bool _auditing = false;
+  int _auditDone = 0;
+  int _auditTotal = 0;
 
   @override
   void initState() {
     super.initState();
     _port = _protocol == ScanProtocol.warp ? 2408 : 443;
+    if (_protocol.isMasque) _attemptCount = 4;
     unawaited(_loadCidrs());
     // Scanner settings are per protocol and survive leaving the page.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -83,6 +90,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
 
   @override
   void dispose() {
+    _liveScanner.cancel();
     _events?.cancel();
     _probeCount.dispose();
     _outputCount.dispose();
@@ -329,6 +337,10 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       _error = null;
       _results = const [];
       _selectedResults.clear();
+      _audits.clear();
+      _auditing = false;
+      _auditDone = 0;
+      _auditTotal = 0;
       _completed = 0;
       _total = 0;
       _resultPort = port;
@@ -376,6 +388,9 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
           _paused = false;
           _results = event.results;
           _selectedResults = {for (final result in event.results) result.ip};
+          if (event.results.isNotEmpty) {
+            unawaited(_auditScannedResults(event.results));
+          }
         case 'error':
           _phase = 'Failed';
           _running = false;
@@ -385,6 +400,71 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
           _selectedResults = {for (final result in event.results) result.ip};
       }
     });
+  }
+
+  void _applyPreset({
+    required int probes,
+    required int attempts,
+    required int outputs,
+    required String mode,
+  }) {
+    if (_running) return;
+    setState(() {
+      _probeCount.text = '$probes';
+      _attemptCount = attempts;
+      _outputCount.text = '$outputs';
+      _mode = mode;
+    });
+  }
+
+  /// Runs real jitter, packet-loss, stability, clean TLS (/cdn-cgi/trace),
+  /// download & upload throughput audit on the top scanned endpoints and
+  /// re-ranks them by composite 0-100 quality score.
+  Future<void> _auditScannedResults(List<ScanResult> candidates) async {
+    if (_auditing || candidates.isEmpty) return;
+    final targets = candidates.take(8).toList();
+    final port = _resultPort ?? _port;
+    setState(() {
+      _auditing = true;
+      _auditDone = 0;
+      _auditTotal = targets.length;
+    });
+    try {
+      for (final c in targets) {
+        if (!mounted) return;
+        final audit = await _liveScanner.auditEndpoint(
+          c.ip,
+          port,
+          samples: 4,
+          runSpeed: true,
+        );
+        if (!mounted) return;
+        setState(() {
+          _auditDone++;
+          if (audit != null) {
+            _audits[c.ip] = audit;
+          }
+          // Re-rank by composite quality score (falling back to native real delay).
+          final sorted = List<ScanResult>.of(_results);
+          sorted.sort((a, b) {
+            final aa = _audits[a.ip];
+            final ba = _audits[b.ip];
+            if (aa != null && ba != null) {
+              final byScore = ba.score.compareTo(aa.score);
+              if (byScore != 0) return byScore;
+            } else if (aa != null) {
+              return -1;
+            } else if (ba != null) {
+              return 1;
+            }
+            return a.httpMillis.compareTo(b.httpMillis);
+          });
+          _results = sorted;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _auditing = false);
+    }
   }
 
   Future<void> _togglePause() async {
@@ -681,25 +761,176 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
               padding: EdgeInsets.fromLTRB(24, 12, 24, 0),
               child: Text('No candidates passed all attempts.'),
             ),
+          if (_protocol.isMasque && !_running)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  ActionChip(
+                    avatar: const Icon(Symbols.bolt_rounded, size: 15),
+                    label: Text(MiliLocale.t('پریست سریع', 'Fast')),
+                    onPressed: () => _applyPreset(
+                      probes: 80,
+                      attempts: 3,
+                      outputs: 8,
+                      mode: 'normal',
+                    ),
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Symbols.verified_rounded, size: 15),
+                    label: Text(
+                      MiliLocale.t('متعادل (پایداری + جیتر)', 'Balanced (Stability)'),
+                    ),
+                    onPressed: () => _applyPreset(
+                      probes: 160,
+                      attempts: 4,
+                      outputs: 12,
+                      mode: 'normal',
+                    ),
+                  ),
+                  ActionChip(
+                    avatar: const Icon(Symbols.radar_rounded, size: 15),
+                    label: Text(MiliLocale.t('اسکن عمقی', 'Deep')),
+                    onPressed: () => _applyPreset(
+                      probes: 300,
+                      attempts: 5,
+                      outputs: 15,
+                      mode: 'normal',
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (resultList.isNotEmpty) ...[
-            SectionHeader('${resultList.length} fastest results'),
+            SectionHeader(
+              _auditing
+                  ? MiliLocale.t(
+                      '${resultList.length} نتیجه · در حال تست سرعت دانلود/آپلود و پایداری ($_auditDone/$_auditTotal)…',
+                      '${resultList.length} results · auditing speed & stability ($_auditDone/$_auditTotal)…',
+                    )
+                  : MiliLocale.t(
+                      '${resultList.length} نتیجه (رتبه‌بندی بر اساس امتیاز کیفیت)',
+                      '${resultList.length} results (ranked by quality score)',
+                    ),
+            ),
+            if (!_auditing)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _auditScannedResults(resultList),
+                    icon: const Icon(Symbols.speed_rounded, size: 17),
+                    label: Text(
+                      MiliLocale.t(
+                        'تست مجدد سرعت دانلود/آپلود، جیتر و پکت لاست',
+                        'Re-run DL/UL speed, jitter & loss audit',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             SettingsCard(
               children: [
                 for (final result in resultList)
-                  CheckboxListTile(
-                    value: _selectedResults.contains(result.ip),
-                    onChanged: (value) => setState(
-                      () => value == true
-                          ? _selectedResults.add(result.ip)
-                          : _selectedResults.remove(result.ip),
-                    ),
-                    title: Text(
-                      result.ip,
-                      style: const TextStyle(fontFamily: 'monospace'),
-                    ),
-                    subtitle: Text(
-                      'Real delay ${result.httpMillis.toStringAsFixed(2)} ms',
-                    ),
+                  Builder(
+                    builder: (context) {
+                      final audit = _audits[result.ip];
+                      final grade = audit?.grade;
+                      final scoreColor = grade == 'S' || grade == 'A'
+                          ? scheme.primary
+                          : grade == 'B'
+                          ? scheme.tertiary
+                          : scheme.error;
+                      final subtitleParts = <String>[
+                        'Delay ${result.httpMillis.toStringAsFixed(0)} ms',
+                        if (audit != null) ...[
+                          'J ${audit.jitterMs}ms',
+                          'Loss ${audit.packetLossPct.round()}%',
+                          'Stab ${(audit.stability * 100).round()}%',
+                          if (audit.mbps != null)
+                            '↓${audit.mbps!.toStringAsFixed(1)}M',
+                          if (audit.uploadMbps != null)
+                            '↑${audit.uploadMbps!.toStringAsFixed(1)}M',
+                        ],
+                      ];
+                      return CheckboxListTile(
+                        value: _selectedResults.contains(result.ip),
+                        onChanged: (value) => setState(
+                          () => value == true
+                              ? _selectedResults.add(result.ip)
+                              : _selectedResults.remove(result.ip),
+                        ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                result.ip,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            if (audit != null) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scoreColor.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${audit.grade} · ${audit.score.round()}',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w900,
+                                    color: scoreColor,
+                                  ),
+                                ),
+                              ),
+                              if (audit.tlsVerified) ...[
+                                const SizedBox(width: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.primary.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    audit.colo != null && audit.colo!.isNotEmpty
+                                        ? 'TLS · ${audit.colo}'
+                                        : 'TLS',
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                        subtitle: Text(
+                          subtitleParts.join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                      );
+                    },
                   ),
               ],
             ),

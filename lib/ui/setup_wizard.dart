@@ -825,7 +825,8 @@ enum _Item {
   workers('استقرار Workers', 'Workers deployment'),
   pages('استقرار Pages', 'Pages deployment'),
   warp('ثبت WARP', 'WARP registration'),
-  masque('ثبت MASQUE', 'MASQUE registration');
+  masque('ثبت MASQUE', 'MASQUE registration'),
+  proton('ثبت کلید Proton VPN', 'Proton VPN key registration');
 
   final String fa;
   final String en;
@@ -936,6 +937,11 @@ class _InstallStepState extends State<_InstallStep> {
           await state.renewWarpAccount();
         case _Item.masque:
           await state.renewMasqueAccount();
+        case _Item.proton:
+          await state.prepareProtonProfiles(force: true);
+          if (state.protonProfiles.isEmpty && state.protonError != null) {
+            throw StateError(state.protonError!);
+          }
       }
       row.status = _Status.done;
     } catch (e) {
@@ -1214,7 +1220,7 @@ class _InstallStepState extends State<_InstallStep> {
                   'Your proxy will be deployed to Cloudflare as a Worker and a Pages project.',
                 )
               : MiliLocale.t(
-                  'پروکسی شما روی کلادفلر به شکل Worker و Pages نصب می‌شود و سپس حساب‌های WARP و MASQUE ثبت می‌شوند.',
+                  'پروکسی شما روی کلادفلر (Worker و Pages) نصب می‌شود و سپس کلیدهای WARP، MASQUE و Proton VPN به‌صورت خودکار ثبت می‌شوند.',
                   'Your proxy will be deployed to Cloudflare as a Worker and a Pages project, '
                       'then WARP and MASQUE accounts are registered.',
                 ),
@@ -1396,47 +1402,125 @@ class _EngineChoiceState extends State<_EngineChoice> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final state = AppScope.read(context);
     final engine = _picked ?? state.device.engine;
-    Widget option(String value, String label, String hint) {
+
+    Widget option({
+      required String value,
+      required String label,
+      required String hint,
+      required IconData icon,
+      String? badge,
+    }) {
       final selected = engine == value;
-      return Expanded(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (engine == value) return;
-            state.write('device.engine', value);
-            setState(() => _picked = value);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(14),
+      return InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () {
+          if (engine == value) return;
+          state.write('device.engine', value);
+          setState(() => _picked = value);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: selected
+                ? scheme.primary.withValues(alpha: 0.14)
+                : scheme.surfaceContainerHigh.withValues(alpha: 0.52),
+            border: Border.all(
               color: selected
-                  ? theme.colorScheme.primary.withValues(alpha: 0.12)
-                  : theme.colorScheme.surfaceContainerHigh.withValues(
-                      alpha: 0.5,
+                  ? scheme.primary
+                  : scheme.outlineVariant.withValues(alpha: 0.65),
+              width: selected ? 1.4 : 0.9,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.14),
+                      blurRadius: 14,
+                      spreadRadius: -3,
                     ),
-              border: Border.all(
-                color: selected
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.outlineVariant,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? scheme.primary.withValues(alpha: 0.22)
+                      : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                const SizedBox(height: 2),
-                Text(hint, style: theme.textTheme.bodySmall),
-              ],
-            ),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: selected ? scheme.primary : scheme.onSurface,
+                          ),
+                        ),
+                        if (badge != null) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              badge,
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      hint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 11,
+                        height: 1.3,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                selected
+                    ? Symbols.check_circle_rounded
+                    : Symbols.radio_button_unchecked_rounded,
+                size: 20,
+                fill: selected ? 1 : 0,
+                color: selected ? scheme.primary : scheme.outline,
+              ),
+            ],
           ),
         ),
       );
@@ -1445,37 +1529,50 @@ class _EngineChoiceState extends State<_EngineChoice> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          MiliLocale.t('هستهٔ اتصال', 'Network core'),
-          style: theme.textTheme.bodyMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 6),
         Row(
           children: [
-            option(
-              'xray',
-              'Xray',
-              MiliLocale.t(
-                'همهٔ روش‌ها: Worker، WARP، MASQUE، Psiphon، Tor و Serverless',
-                'Every type: Worker, WARP, MASQUE, Psiphon, Tor and Serverless',
-              ),
-            ),
-            const SizedBox(width: 10),
-            option(
-              'mihomo',
-              'Mihomo',
-              MiliLocale.t(
-                'Worker، WARP، نود و اشتراک‌ها با مسیرهای جداگانه',
-                'Worker, WARP, nodes and subscriptions with per-purpose routes',
+            Icon(Symbols.memory_rounded, size: 17, color: scheme.primary),
+            const SizedBox(width: 6),
+            Text(
+              MiliLocale.t('انتخاب هسته اتصال', 'Choose connection core'),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w800,
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 8),
+        option(
+          value: 'xray',
+          label: 'Xray · MiLi-Core',
+          icon: Symbols.shield_rounded,
+          hint: MiliLocale.t(
+            'همه روش‌ها: Worker، WARP، MASQUE، Proton، Psiphon، Tor و Serverless',
+            'Every mode: Worker, WARP, MASQUE, Proton, Psiphon, Tor & Serverless',
+          ),
+        ),
+        const SizedBox(height: 8),
+        option(
+          value: 'concord',
+          label: 'Concord Rust',
+          badge: MiliLocale.t('فوق‌سریع', 'Ultra-fast'),
+          icon: Symbols.bolt_rounded,
+          hint: MiliLocale.t(
+            'هسته مدرن Rust با BBR، Smart Group، ECH، Proton و اشتراک‌ها',
+            'Modern Rust core with BBR, Smart Group, ECH, Proton & subscriptions',
+          ),
+        ),
+        const SizedBox(height: 8),
+        option(
+          value: 'mihomo',
+          label: 'Mihomo',
+          icon: Symbols.hub_rounded,
+          hint: MiliLocale.t(
+            'چندمسیره هوشمند: Worker، WARP، Proton و تفکیک مسیر AI/ویدیو/اجتماعی',
+            'Multi-route smart core: Worker, WARP, Proton & per-app/category routes',
+          ),
         ),
       ],
     );
   }
 }
-
-// endregion

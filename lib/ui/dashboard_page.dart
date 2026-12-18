@@ -1769,7 +1769,9 @@ class _ConnectionCard extends StatelessWidget {
                       ? '…'
                       : (state.pingMs == null
                             ? MiliLocale.t('تست پینگ', 'Test ping')
-                            : '${state.pingMs} ms'),
+                            : (state.pingMs! > 0
+                                  ? '${state.pingMs} ms'
+                                  : MiliLocale.t('تست مجدد', 'Retry ping'))),
                   active: state.pingMs != null && (state.pingMs ?? -1) > 0,
                   // A desktop build can measure the node itself before connecting, which
                   // is what this chip is for; Android needs the running tunnel.
@@ -2081,7 +2083,7 @@ class _NetworkCardState extends State<_NetworkCard> {
                 ),
                 const SizedBox(width: 3),
                 Text(
-                  state.pingMs == null ? '—' : '${state.pingMs} ms',
+                  (state.pingMs == null || state.pingMs! <= 0) ? '—' : '${state.pingMs} ms',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w800,

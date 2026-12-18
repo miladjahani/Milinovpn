@@ -58,6 +58,127 @@ class CountryFlagBadge extends StatelessWidget {
   /// Whether we have a dedicated vector flag painter for [code].
   static bool hasVectorFlag(String code) => _supportedCodes.contains(code);
 
+  /// Extracts a 2-letter ISO country code from a node remark, country name
+  /// (English or Persian), IATA city code, or regional-indicator flag emoji.
+  static String? guessFromText(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final trimmed = raw.trim();
+
+    // 1. Direct 2-letter ISO code.
+    final direct = normalize(trimmed);
+    if (direct.isNotEmpty) return direct;
+
+    // 2. Regional-indicator flag emoji pair (e.g. 🇩🇪 -> DE).
+    final runes = trimmed.runes.toList();
+    for (var i = 0; i + 1 < runes.length; i++) {
+      final a = runes[i];
+      final b = runes[i + 1];
+      if (a >= 0x1F1E6 && a <= 0x1F1FF && b >= 0x1F1E6 && b <= 0x1F1FF) {
+        final code = String.fromCharCodes([
+          65 + (a - 0x1F1E6),
+          65 + (b - 0x1F1E6),
+        ]);
+        if (_supportedCodes.contains(code)) return code;
+      }
+    }
+
+    final lower = trimmed.toLowerCase();
+
+    // 3. Country names (English & Persian).
+    for (final entry in _nameToCode.entries) {
+      if (lower.contains(entry.key)) return entry.value;
+    }
+
+    // 4. Tokenized 2-letter ISO or 3-letter airport/DC codes.
+    final tokens = trimmed
+        .toUpperCase()
+        .split(RegExp(r'[^A-Z]+'))
+        .where((t) => t.length == 2 || t.length == 3);
+    for (final token in tokens) {
+      if (token.length == 2 && _supportedCodes.contains(token)) {
+        // Avoid matching generic abbreviations like 'ID' or 'IN' unless isolated?
+        if (token != 'IN' && token != 'ID' && token != 'IT' && token != 'AT') {
+          return token;
+        }
+      }
+      final byIata = _iataToCode[token];
+      if (byIata != null) return byIata;
+    }
+    return null;
+  }
+
+  /// Strips Unicode regional-indicator flag emojis so UI rows render only our
+  /// crisp custom vector [CountryFlagBadge] without duplicate emoji glyphs.
+  static String stripFlagEmojis(String raw) {
+    final out = StringBuffer();
+    for (final rune in raw.runes) {
+      if (rune >= 0x1F1E6 && rune <= 0x1F1FF) continue;
+      out.writeCharCode(rune);
+    }
+    return out.toString().replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
+
+  static const Map<String, String> _nameToCode = {
+    'germany': 'DE', 'deutschland': 'DE', 'آلمان': 'DE', 'frankfurt': 'DE', 'berlin': 'DE', 'munich': 'DE',
+    'netherlands': 'NL', 'holland': 'NL', 'هلند': 'NL', 'amsterdam': 'NL',
+    'united states': 'US', 'usa': 'US', 'america': 'US', 'آمریکا': 'US', 'new york': 'US', 'los angeles': 'US', 'dallas': 'US', 'miami': 'US', 'seattle': 'US', 'chicago': 'US', 'ashburn': 'US',
+    'united kingdom': 'GB', 'britain': 'GB', 'england': 'GB', 'london': 'GB', 'انگلیس': 'GB', 'بریتانیا': 'GB',
+    'france': 'FR', 'paris': 'FR', 'فرانسه': 'FR',
+    'finland': 'FI', 'helsinki': 'FI', 'فنلاند': 'FI',
+    'sweden': 'SE', 'stockholm': 'SE', 'سوئد': 'SE',
+    'switzerland': 'CH', 'zurich': 'CH', 'geneva': 'CH', 'سوئیس': 'CH',
+    'singapore': 'SG', 'سنگاپور': 'SG',
+    'japan': 'JP', 'tokyo': 'JP', 'osaka': 'JP', 'ژاپن': 'JP',
+    'south korea': 'KR', 'korea': 'KR', 'seoul': 'KR', 'کره': 'KR',
+    'hong kong': 'HK', 'هنگ کنگ': 'HK',
+    'canada': 'CA', 'toronto': 'CA', 'montreal': 'CA', 'vancouver': 'CA', 'کانادا': 'CA',
+    'australia': 'AU', 'sydney': 'AU', 'melbourne': 'AU', 'استرالیا': 'AU',
+    'turkey': 'TR', 'turkiye': 'TR', 'türkiye': 'TR', 'istanbul': 'TR', 'ترکیه': 'TR',
+    'iran': 'IR', 'tehran': 'IR', 'ایران': 'IR',
+    'united arab emirates': 'AE', 'uae': 'AE', 'dubai': 'AE', 'امارات': 'AE', 'دبی': 'AE',
+    'poland': 'PL', 'warsaw': 'PL', 'لهستان': 'PL',
+    'italy': 'IT', 'milan': 'IT', 'rome': 'IT', 'ایتالیا': 'IT',
+    'spain': 'ES', 'madrid': 'ES', 'barcelona': 'ES', 'اسپانیا': 'ES',
+    'russia': 'RU', 'moscow': 'RU', 'روسیه': 'RU',
+    'ukraine': 'UA', 'kyiv': 'UA', 'اوکراین': 'UA',
+    'india': 'IN', 'mumbai': 'IN', 'هند': 'IN',
+    'brazil': 'BR', 'sao paulo': 'BR', 'برزیل': 'BR',
+    'austria': 'AT', 'vienna': 'AT', 'اتریش': 'AT',
+    'belgium': 'BE', 'brussels': 'BE', 'بلژیک': 'BE',
+    'norway': 'NO', 'oslo': 'NO', 'نروژ': 'NO',
+    'denmark': 'DK', 'copenhagen': 'DK', 'دانمارک': 'DK',
+    'ireland': 'IE', 'dublin': 'IE', 'ایرلند': 'IE',
+    'czech': 'CZ', 'prague': 'CZ', 'چک': 'CZ',
+    'romania': 'RO', 'bucharest': 'RO', 'رومانی': 'RO',
+    'bulgaria': 'BG', 'sofia': 'BG', 'بلغارستان': 'BG',
+    'taiwan': 'TW', 'taipei': 'TW', 'تایوان': 'TW',
+    'china': 'CN', 'چین': 'CN',
+    'saudi': 'SA', 'عربستان': 'SA',
+    'luxembourg': 'LU', 'لوکزامبورگ': 'LU',
+    'estonia': 'EE', 'latvia': 'LV', 'lithuania': 'LT',
+    'hungary': 'HU', 'budapest': 'HU', 'مجارستان': 'HU',
+    'greece': 'GR', 'athens': 'GR', 'یونان': 'GR',
+    'portugal': 'PT', 'lisbon': 'PT', 'پرتغال': 'PT',
+    'indonesia': 'ID', 'thailand': 'TH', 'vietnam': 'VN', 'malaysia': 'MY',
+  };
+
+  static const Map<String, String> _iataToCode = {
+    'FRA': 'DE', 'BER': 'DE', 'MUC': 'DE', 'DUS': 'DE',
+    'AMS': 'NL', 'RTM': 'NL',
+    'HEL': 'FI', 'CDG': 'FR', 'PAR': 'FR', 'MRS': 'FR',
+    'ARN': 'SE', 'STO': 'SE', 'ZRH': 'CH', 'GVA': 'CH',
+    'SIN': 'SG', 'NRT': 'JP', 'HND': 'JP', 'TYO': 'JP', 'KIX': 'JP',
+    'ICN': 'KR', 'HKG': 'HK', 'IST': 'TR', 'LHR': 'GB', 'LON': 'GB',
+    'JFK': 'US', 'EWR': 'US', 'LAX': 'US', 'SJC': 'US', 'SFO': 'US',
+    'MIA': 'US', 'ORD': 'US', 'DFW': 'US', 'SEA': 'US', 'IAD': 'US',
+    'ATL': 'US', 'YYZ': 'CA', 'YUL': 'CA', 'YVR': 'CA',
+    'WAW': 'PL', 'MIL': 'IT', 'MXP': 'IT', 'MAD': 'ES', 'BCN': 'ES',
+    'VIE': 'AT', 'BRU': 'BE', 'OSL': 'NO', 'CPH': 'DK', 'DUB': 'IE',
+    'PRG': 'CZ', 'OTP': 'RO', 'SOF': 'BG', 'DXB': 'AE', 'BOM': 'IN',
+    'SYD': 'AU', 'MEL': 'AU', 'GRU': 'BR', 'BUD': 'HU', 'ATH': 'GR',
+    'LIS': 'PT', 'LUX': 'LU', 'TPE': 'TW', 'KUL': 'MY', 'BKK': 'TH',
+  };
+
   static const Set<String> _supportedCodes = {
     'DE', 'NL', 'US', 'GB', 'UK', 'FR', 'FI', 'SE', 'CH', 'SG', 'JP', 'KR',
     'HK', 'CA', 'AU', 'TR', 'IR', 'AE', 'PL', 'IT', 'ES', 'RU', 'UA', 'IN',

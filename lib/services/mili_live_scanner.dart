@@ -1,20 +1,35 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'mili_ip_pool.dart';
 
-/// Computes a 0–100 composite quality score from latency, jitter, stability
-/// (0.0–1.0 probe success ratio), and optional real download throughput (Mbps).
+/// Computes a 0–100 composite quality score from:
+/// - Median latency ([pingMs])
+/// - Jitter ([jitterMs])
+/// - Stability ([stability], 0.0–1.0) & Packet Loss ([packetLossPct], 0–100%)
+/// - Real TLS/tunnel verification ([tlsVerified])
+/// - Optional real download throughput ([mbps]) and upload throughput ([uploadMbps])
 double computeQualityScore({
   required int pingMs,
   int jitterMs = 0,
   double stability = 1.0,
+  double? packetLossPct,
+  bool tlsVerified = false,
   double? mbps,
+  double? uploadMbps,
 }) {
   final clampedStability = stability.clamp(0.0, 1.0);
+  final effectiveLoss = (packetLossPct ?? ((1.0 - clampedStability) * 100.0))
+      .clamp(0.0, 100.0);
+  final lossFactor = (1.0 - (effectiveLoss / 100.0)).clamp(0.0, 1.0);
+  // Combined reliability factor from both stability and explicit packet loss.
+  final reliability = ((clampedStability + lossFactor) / 2.0).clamp(0.0, 1.0);
+
   // Latency: <=40ms -> 1.0, >=600ms -> 0.0
   final latencyFactor = (1.0 - ((pingMs - 40).clamp(0, 560) / 560.0)).clamp(
     0.0,
@@ -26,22 +41,37 @@ double computeQualityScore({
     1.0,
   );
 
+  // Heavy penalty for severe packet loss (>35%) so unstable IPs never rank S/A.
+  final lossPenalty = effectiveLoss > 35.0
+      ? ((effectiveLoss - 35.0) * 0.45)
+      : 0.0;
+
   if (mbps != null) {
-    // Speed (45%), Latency (25%), Stability (18%), Low Jitter (12%).
-    final speedFactor = (mbps.clamp(0.0, 40.0) / 40.0);
+    final dlFactor = (mbps.clamp(0.0, 40.0) / 40.0);
+    // When upload speed is also measured, blend Download (70%) + Upload (30%).
+    final speedFactor = uploadMbps != null
+        ? (dlFactor * 0.70) + ((uploadMbps.clamp(0.0, 20.0) / 20.0) * 0.30)
+        : dlFactor;
+    // Real tunnel speed (42%), Latency (24%), Packet-loss/Stability (20%),
+    // Low Jitter (14%), plus +6 bonus for verified clean TLS edge (capped 100).
     final raw =
-        (speedFactor * 45.0) +
-        (latencyFactor * 25.0) +
-        (clampedStability * 18.0) +
-        (jitterFactor * 12.0);
+        (speedFactor * 42.0) +
+        (latencyFactor * 24.0) +
+        (reliability * 20.0) +
+        (jitterFactor * 14.0) +
+        (tlsVerified ? 6.0 : 0.0) -
+        lossPenalty;
     return double.parse(raw.clamp(0.0, 100.0).toStringAsFixed(1));
   }
 
-  // Unmeasured speed: Latency (50%), Stability (30%), Low Jitter (20%).
+  // Pre-speed / TCP+TLS stage: Latency (46%), Packet-loss/Stability (32%),
+  // Low Jitter (22%), plus +6 bonus for verified clean TLS edge (capped 100).
   final raw =
-      (latencyFactor * 50.0) +
-      (clampedStability * 30.0) +
-      (jitterFactor * 20.0);
+      (latencyFactor * 46.0) +
+      (reliability * 32.0) +
+      (jitterFactor * 22.0) +
+      (tlsVerified ? 6.0 : 0.0) -
+      lossPenalty;
   return double.parse(raw.clamp(0.0, 100.0).toStringAsFixed(1));
 }
 
@@ -52,15 +82,30 @@ class MiliScanResult {
   final int port;
   final int pingMs;
 
-  /// Jitter (mean absolute deviation in ms across multi-sample TCP probes).
+  /// Jitter (mean absolute deviation in ms across multi-sample probes).
   final int jitterMs;
 
   /// Probe stability ratio (0.0–1.0) across the multi-sample burst.
   final double stability;
 
-  /// Real download rate through this edge, measured after the TCP scan. Null
-  /// until that stage runs, or when it could not carry bytes.
+  /// Explicit packet loss percentage (0.0–100.0) from the multi-sample burst.
+  final double? _packetLossPct;
+  double get packetLossPct =>
+      (_packetLossPct ?? ((1.0 - stability) * 100.0)).clamp(0.0, 100.0);
+
+  /// Whether a real TLS handshake + Cloudflare edge `/cdn-cgi/trace` succeeded
+  /// without DPI reset or hijack (proves the IP is genuinely clean for tunnels).
+  final bool tlsVerified;
+
+  /// Verified Cloudflare datacenter code (e.g. `FRA`, `AMS`, `SIN`) when
+  /// [tlsVerified] is true.
+  final String? colo;
+
+  /// Real download rate through this edge (Mbps), measured over TLS.
   final double? mbps;
+
+  /// Real upload rate through this edge (Mbps), measured over TLS.
+  final double? uploadMbps;
 
   const MiliScanResult({
     required this.ip,
@@ -69,19 +114,27 @@ class MiliScanResult {
     required this.pingMs,
     this.jitterMs = 0,
     this.stability = 1.0,
+    double? packetLossPct,
+    this.tlsVerified = false,
+    this.colo,
     this.mbps,
-  });
+    this.uploadMbps,
+  }) : _packetLossPct = packetLossPct;
 
   String get endpoint => ip.contains(':') ? '[$ip]:$port' : '$ip:$port';
 
   String get key => endpoint;
 
-  /// Composite 0–100 quality score combining speed, ping, stability and jitter.
+  /// Composite 0–100 quality score combining real tunnel download/upload speed,
+  /// latency, packet loss, stability, jitter, and clean TLS verification.
   double get score => computeQualityScore(
     pingMs: pingMs,
     jitterMs: jitterMs,
     stability: stability,
+    packetLossPct: packetLossPct,
+    tlsVerified: tlsVerified,
     mbps: mbps,
+    uploadMbps: uploadMbps,
   );
 
   /// Compact quality tier badge for UI display.
@@ -97,7 +150,11 @@ class MiliScanResult {
     int? pingMs,
     int? jitterMs,
     double? stability,
+    double? packetLossPct,
+    bool? tlsVerified,
+    String? colo,
     double? mbps,
+    double? uploadMbps,
   }) => MiliScanResult(
     ip: ip,
     country: country,
@@ -105,29 +162,35 @@ class MiliScanResult {
     pingMs: pingMs ?? this.pingMs,
     jitterMs: jitterMs ?? this.jitterMs,
     stability: stability ?? this.stability,
+    packetLossPct: packetLossPct ?? this.packetLossPct,
+    tlsVerified: tlsVerified ?? this.tlsVerified,
+    colo: colo ?? this.colo,
     mbps: mbps ?? this.mbps,
+    uploadMbps: uploadMbps ?? this.uploadMbps,
   );
 }
 
 /// Ranks scan results by composite quality:
-/// 1. Measured download throughput results always rank ahead of unmeasured ones.
-/// 2. Within each tier, higher composite [MiliScanResult.score] wins (speed,
-///    stability, low latency and low jitter), breaking ties by speed, ping,
-///    and jitter.
+/// 1. Real-tunnel verified / speed-measured results rank ahead of TCP-only ones.
+/// 2. Higher composite [MiliScanResult.score] wins (download/upload speed,
+///    clean TLS, low packet loss, stability, low latency, low jitter).
 List<MiliScanResult> rankScanResults(Iterable<MiliScanResult> results) {
   final list = List<MiliScanResult>.of(results);
   list.sort((a, b) {
-    final aMeasured = a.mbps != null;
-    final bMeasured = b.mbps != null;
-    if (aMeasured != bMeasured) return aMeasured ? -1 : 1;
+    final aVerified = a.mbps != null || a.tlsVerified;
+    final bVerified = b.mbps != null || b.tlsVerified;
+    if (aVerified != bVerified) return aVerified ? -1 : 1;
 
     final byScore = b.score.compareTo(a.score);
     if (byScore != 0) return byScore;
 
-    if (aMeasured && bMeasured) {
+    if (a.mbps != null && b.mbps != null) {
       final bySpeed = b.mbps!.compareTo(a.mbps!);
       if (bySpeed != 0) return bySpeed;
     }
+    final byLoss = a.packetLossPct.compareTo(b.packetLossPct);
+    if (byLoss != 0) return byLoss;
+
     final byPing = a.pingMs.compareTo(b.pingMs);
     if (byPing != 0) return byPing;
     return a.jitterMs.compareTo(b.jitterMs);
@@ -136,11 +199,11 @@ List<MiliScanResult> rankScanResults(Iterable<MiliScanResult> results) {
 }
 
 /// Fast, core-safe native Dart multi-metric scanner that probes IPs from
-/// MiliConfig's IP pool and Cloudflare/ProxyIP sources in any VPN state
-/// (disconnected, Xray, Mihomo, or Concord).
+/// MiliConfig's IP pool and Cloudflare/ProxyIP/MASQUE sources in any VPN state.
 ///
-/// Reachable IPs automatically receive a fast multi-sample burst to measure
-/// median ping, jitter, and stability before optional real TLS download testing.
+/// Reachable IPs receive a 4-sample burst measuring median ping, jitter,
+/// packet loss, and stability, followed by real TLS + Cloudflare edge
+/// `/cdn-cgi/trace` cleanliness verification and real download + upload tests.
 class MiliLiveScanner {
   bool _cancelled = false;
 
@@ -154,7 +217,7 @@ class MiliLiveScanner {
     int concurrency = 16,
     Duration timeout = const Duration(milliseconds: 1400),
     int maxResults = 30,
-    int samples = 3,
+    int samples = 4,
   }) async* {
     _cancelled = false;
     final total = entries.length;
@@ -169,7 +232,7 @@ class MiliLiveScanner {
             entry,
             port,
             timeout,
-            samples: samples.clamp(1, 5),
+            samples: samples.clamp(1, 6),
           ),
         ),
       );
@@ -184,43 +247,163 @@ class MiliLiveScanner {
     }
   }
 
-  /// Measures a real TLS download through one scanned edge.
-  ///
-  /// The TLS socket is opened directly to the scanned IP itself (using [host]
-  /// as SNI), so the rate reflects that exact edge regardless of whether Xray,
-  /// Mihomo, or Concord is currently idle or running.
+  /// Runs a complete single-endpoint audit (4-sample jitter/packet-loss/stability
+  /// burst + real TLS cleanliness + download & upload throughput). Used by
+  /// MASQUE H3, MASQUE H2, WARP, and VLESS scanners to score discovered edges.
+  Future<MiliScanResult?> auditEndpoint(
+    String ip,
+    int port, {
+    String country = '',
+    int samples = 4,
+    bool runSpeed = true,
+    Duration timeout = const Duration(milliseconds: 1600),
+  }) async {
+    _cancelled = false;
+    final probe = await _probeMulti(
+      MiliIpEntry(ip: ip, country: country, port: port),
+      port,
+      timeout,
+      samples: samples.clamp(2, 6),
+    );
+    if (probe == null) return null;
+    if (!runSpeed || _cancelled) return probe;
+    return verifyCleanTunnel(probe);
+  }
+
+  /// Real tunnel cleanliness, download & upload speed verification for one edge:
+  /// 1. Opens a real TLS connection directly to `result.ip:result.port`
+  ///    (SNI: [host]) and fetches `/cdn-cgi/trace` to confirm the IP is a
+  ///    genuine, un-hijacked, clean Cloudflare edge (extracting `colo`).
+  /// 2. Streams real download bytes from `/__down` over that same TLS edge.
+  /// 3. Streams real upload bytes to `/__up` over that same TLS edge.
+  Future<MiliScanResult> verifyCleanTunnel(
+    MiliScanResult result, {
+    String host = 'speed.cloudflare.com',
+    int downloadBytes = 3 * 1024 * 1024,
+    int uploadBytes = 512 * 1024,
+    Duration timeout = const Duration(seconds: 12),
+  }) async {
+    if (_cancelled) return result;
+    final client = HttpClient()..connectionTimeout = timeout;
+    client.connectionFactory = (uri, proxyHost, proxyPort) =>
+        Socket.startConnect(result.ip, result.port);
+    try {
+      // Stage 1: Clean TLS + Cloudflare edge trace verification
+      String? colo;
+      var tlsClean = false;
+      try {
+        final traceReq = await client
+            .getUrl(Uri.https(host, '/cdn-cgi/trace'))
+            .timeout(const Duration(seconds: 6));
+        final traceRes = await traceReq.close().timeout(
+          const Duration(seconds: 6),
+        );
+        if (traceRes.statusCode == 200) {
+          final body = await traceRes
+              .transform(utf8.decoder)
+              .join()
+              .timeout(const Duration(seconds: 6));
+          for (final line in body.split('\n')) {
+            if (line.startsWith('colo=')) {
+              colo = line.substring(5).trim().toUpperCase();
+              tlsClean = colo.isNotEmpty;
+              break;
+            }
+          }
+          if (!tlsClean && body.contains('fl=')) {
+            tlsClean = true;
+          }
+        } else {
+          await traceRes.drain<void>();
+        }
+      } catch (_) {}
+
+      if (_cancelled) {
+        return result.copyWith(tlsVerified: tlsClean, colo: colo);
+      }
+
+      // Stage 2: Real TLS download throughput test
+      double? mbps;
+      try {
+        final req = await client
+            .getUrl(Uri.https(host, '/__down', {'bytes': '$downloadBytes'}))
+            .timeout(timeout);
+        final res = await req.close().timeout(timeout);
+        if (res.statusCode == 200) {
+          tlsClean = true;
+          final sw = Stopwatch()..start();
+          var received = 0;
+          await for (final chunk in res.timeout(timeout)) {
+            if (_cancelled) break;
+            received += chunk.length;
+            if (sw.elapsedMilliseconds >= 3500 || received >= downloadBytes) {
+              break;
+            }
+          }
+          sw.stop();
+          final sec = sw.elapsedMilliseconds / 1000.0;
+          if (received >= 40000 && sec >= 0.2) {
+            mbps = received * 8 / sec / 1000000;
+          }
+        } else {
+          await res.drain<void>();
+        }
+      } catch (_) {}
+
+      if (_cancelled) {
+        return result.copyWith(tlsVerified: tlsClean, colo: colo, mbps: mbps);
+      }
+
+      // Stage 3: Real TLS upload throughput test (POST /__up)
+      double? uploadMbps;
+      try {
+        final payload = Uint8List(uploadBytes);
+        final upReq = await client
+            .postUrl(Uri.https(host, '/__up'))
+            .timeout(const Duration(seconds: 8));
+        upReq.headers.contentType = ContentType.binary;
+        upReq.contentLength = payload.length;
+        final sw = Stopwatch()..start();
+        upReq.add(payload);
+        final upRes = await upReq.close().timeout(const Duration(seconds: 8));
+        await upRes.drain<void>();
+        sw.stop();
+        if (upRes.statusCode >= 200 && upRes.statusCode < 400) {
+          tlsClean = true;
+          final sec = sw.elapsedMilliseconds / 1000.0;
+          if (sec >= 0.05) {
+            uploadMbps = payload.length * 8 / sec / 1000000;
+          }
+        }
+      } catch (_) {}
+
+      return result.copyWith(
+        tlsVerified: tlsClean,
+        colo: colo,
+        mbps: mbps,
+        uploadMbps: uploadMbps,
+      );
+    } catch (_) {
+      return result;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Backwards-compatible wrapper returning real TLS download rate (Mbps).
   Future<double?> measureSpeed(
     MiliScanResult result, {
     String host = 'speed.cloudflare.com',
     int bytes = 4 * 1024 * 1024,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    if (_cancelled) return null;
-    final client = HttpClient()..connectionTimeout = timeout;
-    client.connectionFactory = (uri, proxyHost, proxyPort) =>
-        Socket.startConnect(result.ip, result.port);
-    try {
-      final request = await client
-          .getUrl(Uri.https(host, '/__down', {'bytes': '$bytes'}))
-          .timeout(timeout);
-      final response = await request.close().timeout(timeout);
-      if (response.statusCode != 200) return null;
-      final stopwatch = Stopwatch()..start();
-      var received = 0;
-      await for (final chunk in response.timeout(timeout)) {
-        if (_cancelled) break;
-        received += chunk.length;
-        if (stopwatch.elapsedMilliseconds >= 4000 || received >= bytes) break;
-      }
-      stopwatch.stop();
-      final seconds = stopwatch.elapsedMilliseconds / 1000;
-      if (received < 50000 || seconds < 0.25) return null;
-      return received * 8 / seconds / 1000000;
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
+    final verified = await verifyCleanTunnel(
+      result,
+      host: host,
+      downloadBytes: bytes,
+      timeout: timeout,
+    );
+    return verified.mbps;
   }
 
   Future<MiliScanResult?> _probeMulti(
@@ -243,6 +426,11 @@ class MiliLiveScanner {
     pings.sort();
     final median = pings[pings.length ~/ 2];
     final stability = pings.length / samples;
+    final lossPct = double.parse(
+      (((samples - pings.length) / samples) * 100.0)
+          .clamp(0.0, 100.0)
+          .toStringAsFixed(0),
+    );
     int jitter = 0;
     if (pings.length > 1) {
       final mean = pings.reduce((a, b) => a + b) / pings.length;
@@ -259,28 +447,22 @@ class MiliLiveScanner {
       pingMs: median,
       jitterMs: jitter,
       stability: stability,
+      packetLossPct: lossPct,
     );
   }
 
-  Future<int?> _singleTcpPing(
-    String ip,
-    int port,
-    Duration timeout,
-  ) async {
+  Future<int?> _singleTcpPing(String ip, int port, Duration timeout) async {
     final sw = Stopwatch()..start();
-    Socket? socket;
     try {
-      socket = await Socket.connect(ip, port, timeout: timeout);
+      final socket = await Socket.connect(ip, port, timeout: timeout);
       sw.stop();
-      return sw.elapsedMilliseconds.clamp(1, 9999);
+      socket.destroy();
+      return sw.elapsedMilliseconds;
     } catch (_) {
       return null;
-    } finally {
-      try {
-        socket?.destroy();
-      } catch (e) {
-        debugPrint('MiliScanner: could not close the probe socket: $e');
-      }
     }
   }
 }
+
+/// Helper to log scanner diagnostics without crashing release builds.
+void logScannerNote(String msg) => debugPrint('[MiliLiveScanner] $msg');

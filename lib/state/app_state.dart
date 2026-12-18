@@ -2288,9 +2288,13 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Uses [profile] as a standalone WireGuard node (Node mode): the only route
-  /// that carries Proton's UDP without a worker in front of it.
-  Future<void> useProtonProfile(ProtonProfile profile) async {
+  /// Uses [profile] either directly (default: [ConnectionMode.node]) OR chained
+  /// behind another transport ([combineWith]: worker, warp, masque, serverless)
+  /// across Xray, Mihomo, and Concord engines.
+  Future<void> useProtonProfile(
+    ProtonProfile profile, {
+    ConnectionMode? combineWith,
+  }) async {
     final identity = protonIdentity ??= ProtonIdentity.generate();
     try {
       await _secrets.write(
@@ -2307,14 +2311,22 @@ class AppState extends ChangeNotifier {
         .map((c) => c.toJson())
         .toList();
     write('chains', [...kept, chain.toJson()]);
-    write('device.exit.chains.node', chain.id);
-    setMode(ConnectionMode.node);
+
+    final targetMode = combineWith ?? ConnectionMode.node;
+    if (targetMode == ConnectionMode.node) {
+      write('device.exit.chains.node', chain.id);
+      setMode(ConnectionMode.node);
+    } else {
+      // Chain Proton as the WireGuard exit behind Worker / WARP / MASQUE / Serverless.
+      setExitChain(chain);
+      setExitNode(ExitNode.chain);
+      setMode(targetMode);
+    }
     notifyListeners();
   }
 
-  /// Uses one of the public Proton locations as the Node-mode exit, without
-  /// waiting for the certificate: the directory already carries the hostname
-  /// and the server's WireGuard public key.
+  /// Uses one of the public Proton locations either directly or chained behind
+  /// [combineWith] (Worker, WARP, MASQUE, Serverless).
   Future<void> useProtonNode({
     required String name,
     required String country,
@@ -2322,6 +2334,7 @@ class AppState extends ChangeNotifier {
     required String host,
     required String peerPublicKey,
     int port = protonDefaultPort,
+    ConnectionMode? combineWith,
   }) => useProtonProfile(
     ProtonProfile(
       server: ProtonServer(
@@ -2333,6 +2346,7 @@ class AppState extends ChangeNotifier {
       ),
       port: port,
     ),
+    combineWith: combineWith,
   );
 
   Future<void> _saveProton() async {

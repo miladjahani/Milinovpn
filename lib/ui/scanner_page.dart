@@ -148,9 +148,9 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
           onDone: () {
             if (!mounted) return;
             setState(() => _scanning = false);
-            // A ping only says the port answered; the download stage then puts
-            // real bytes through the fastest few edges and re-ranks by speed.
-            final top = List<MiliScanResult>.of(_liveResults.take(3));
+            // Verify real TLS cleanliness (/cdn-cgi/trace + colo) and actual
+            // tunnel download speed on the top 6 ranked candidates.
+            final top = List<MiliScanResult>.of(_liveResults.take(6));
             if (top.isNotEmpty) unawaited(_measureSpeeds(top));
           },
           onError: (_) {
@@ -173,15 +173,12 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
     _measuring = true;
     try {
       for (final candidate in candidates) {
-        final mbps = await _liveScanner.measureSpeed(candidate);
+        final verified = await _liveScanner.verifyCleanTunnel(candidate);
         if (!mounted) return;
-        if (mbps == null) continue;
         setState(() {
           _liveResults = rankScanResults([
             for (final result in _liveResults)
-              result.key == candidate.key
-                  ? result.copyWith(mbps: mbps)
-                  : result,
+              result.key == candidate.key ? verified : result,
           ]);
         });
       }
@@ -791,8 +788,8 @@ class _LiveScanCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       MiliLocale.t(
-                        'نمونه‌ای از مخزن را با پینگ واقعی TCP ارزیابی کنید؛ نتایج فقط اینجا نمایش داده می‌شوند.',
-                        'Probe a sample from the pool with real TCP. Results stay compact here.',
+                        'ارزیابی هوشمند بر اساس امتیاز مرکب (پینگ، جیتر، پکت لاست، پایداری) و راستی‌آزمایی تونل واقعی TLS و سرعت دانلود/آپلود واقعی روی برترین‌ها.',
+                        'Composite quality scoring (ping, jitter, packet loss, stability) plus real TLS tunnel cleanliness, download & upload speed verification on top edges.',
                       ),
                       style: TextStyle(
                         fontSize: 10,
@@ -893,51 +890,115 @@ class _ResultRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final pingColor = result.pingMs < 180
+    final grade = result.grade;
+    final scoreColor = grade == 'S' || grade == 'A'
         ? scheme.primary
-        : result.pingMs < 400
+        : grade == 'B'
         ? scheme.tertiary
         : scheme.error;
+    final lossInt = result.packetLossPct.round();
+    final stabInt = (result.stability * 100).round();
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(alpha: 0.52),
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.56),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.48),
+          color: result.tlsVerified
+              ? scheme.primary.withValues(alpha: 0.45)
+              : scheme.outlineVariant.withValues(alpha: 0.48),
         ),
       ),
       child: Row(
         children: [
           CountryFlagBadge.small(countryCode: result.country),
-          const SizedBox(width: 7),
+          const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              result.ip,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.w700,
-                fontSize: 11.5,
-              ),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: pingColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              result.mbps == null
-                  ? '${result.pingMs} ms'
-                  : '${result.pingMs} ms · ${result.mbps!.toStringAsFixed(1)} Mbps',
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w800,
-                color: pingColor,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        result.ip,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scoreColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '$grade · ${result.score.round()}',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                          color: scoreColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    if (result.tlsVerified) ...[
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          result.colo != null && result.colo!.isNotEmpty
+                              ? 'TLS · ${result.colo}'
+                              : 'TLS',
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w800,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  [
+                    '${result.pingMs} ms',
+                    'J ${result.jitterMs}ms',
+                    'Loss $lossInt%',
+                    'Stab $stabInt%',
+                    if (result.mbps != null)
+                      '↓${result.mbps!.toStringAsFixed(1)}M',
+                    if (result.uploadMbps != null)
+                      '↑${result.uploadMbps!.toStringAsFixed(1)}M',
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 4),
