@@ -239,7 +239,7 @@ class _ProtonTabState extends State<ProtonTab> {
 
   ConnectionMode _effectiveCombineMode(AppState state) {
     final supported = EngineCapabilities.supportsMode(
-      state.connectionEngine,
+      state.device.engine,
       _combineMode,
       isAndroid: Platform.isAndroid,
     );
@@ -384,7 +384,7 @@ class _ProtonTabState extends State<ProtonTab> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final engine = state.connectionEngine;
+    final engine = state.device.engine;
     final isAndroid = Platform.isAndroid;
     final effectiveMode = _effectiveCombineMode(state);
     final profiles = _filteredProfiles(state.protonProfiles);
