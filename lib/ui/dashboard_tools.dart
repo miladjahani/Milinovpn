@@ -1337,12 +1337,12 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
                 builder: (_) {
                   final origin = state.directIpInfo;
                   final destLoc = IpRouteMap.parseLoc('${info['loc'] ?? ''}');
-                  final myExit = state.myIps?.ipv4 ?? state.myIps?.ipv6;
+                  final myExit = state.myIps?.primary;
                   final destLat = destLoc?.lat ?? myExit?.latitude;
                   final destLon = destLoc?.lon ?? myExit?.longitude;
                   final originCountry = origin?.country ?? 'IR';
                   final originCity = (origin?.city ?? '').isNotEmpty
-                      ? origin!.city
+                      ? origin!.city!
                       : originCountry;
                   final destCity = '${info['city'] ?? ''}'.isNotEmpty
                       ? '${info['city']}'
