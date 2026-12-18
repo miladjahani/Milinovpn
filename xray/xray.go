@@ -29,7 +29,7 @@ import (
 	commlog "github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/core"
-	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/app/stats"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"
 	"github.com/xtls/xray-core/transport/internet/browser_dialer"
@@ -201,7 +201,7 @@ func SetBrowserDialer(address string) {
 type Controller struct {
 	mu       sync.Mutex
 	instance *core.Instance
-	stats    stats.Manager
+	stats    *stats.Instance
 }
 
 var coreReservation struct {
@@ -230,12 +230,8 @@ var registerConsole sync.Once
 // NewController sends Xray's console log (when the config names no log file) to stdout.
 func NewController() *Controller {
 	registerConsole.Do(func() {
-		err := applog.RegisterHandlerCreator(applog.LogType_Console,
-			func(applog.LogType, applog.HandlerCreatorOptions) (commlog.Handler, error) {
-				return commlog.NewLogger(func() commlog.Writer { return stdoutWriter{log.New(os.Stdout, "", 0)} }), nil
-			})
-		if err != nil {
-			log.Printf("console log: %v", err)
+		applog.HandlerCreators[applog.LogType_Console] = func(applog.LogType, applog.HandlerCreatorOptions) (commlog.Handler, error) {
+			return commlog.NewLogger(func() commlog.Writer { return stdoutWriter{log.New(os.Stdout, "", 0)} }), nil
 		}
 	})
 	return &Controller{}
@@ -289,7 +285,7 @@ func (c *Controller) Start(config string, tunFd int32) error {
 		return fmt.Errorf("startup failed: %w", err)
 	}
 	c.instance = instance
-	c.stats, _ = instance.GetFeature(stats.ManagerType()).(stats.Manager)
+	c.stats = instance.Stats()
 	started = true
 	return nil
 }

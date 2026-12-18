@@ -1,4 +1,4 @@
-## MiliConfig VPN v2.17.0 — ادغام هسته بومی MiLi-Core با SNI-Spoofing (mili.* و Decoy222.*)
+## MiliConfig VPN v2.17.1 — ادغام هسته بومی MiLi-Core با SNI-Spoofing (mili.* و Decoy222.*)
 
 - هستهٔ Xray در اندروید (`xray.aar`)، ویندوز (`xray.exe`) و لینوکس (`xray`) به **MiLi-Core v26.12.15-mili.4** ارتقا یافت.
 - پشتیبانی کامل و هم‌زمان از هر دو پیشوند **`mili.*`** (با استخر چرخشی هوشمند ۲۷۹ دامنه: `mili.auto.smart`، `mili.auto.cf`، `mili.auto.ir`، `mili.auto.global`) و **`Decoy222.*`** (از جمله `Decoy222.auto.chatgpt.com`) بدون نیاز به روت روی اندروید و لینوکس.
