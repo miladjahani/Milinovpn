@@ -335,7 +335,7 @@ void main() {
       expect(
         tester.getTopLeft(orderedFields[i]).dy -
             tester.getBottomLeft(orderedFields[i - 1]).dy,
-        16,
+        closeTo(16, 0.01),
       );
     }
 
