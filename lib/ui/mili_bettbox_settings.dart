@@ -6,6 +6,7 @@ import 'about_page.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'dns_page.dart';
+import 'engine_capabilities.dart';
 import 'engine_page.dart';
 import 'exit_locations_page.dart';
 import 'expressive.dart';
@@ -50,16 +51,18 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
 
   List<_SettingsDestination> _destinations(AppState state) => [
     _SettingsDestination(
+      id: 'engine',
       icon: Symbols.memory_rounded,
       title: MiliLocale.t('هسته اتصال', 'Connection engine'),
       subtitle: MiliLocale.t(
-        'انتخاب Xray یا Mihomo و مدیریت اشتراک‌های Mihomo',
-        'Choose Xray or Mihomo and manage Mihomo subscriptions',
+        'انتخاب Xray، Mihomo یا Concord و مدیریت اشتراک‌ها',
+        'Choose Xray, Mihomo or Concord and manage subscriptions',
       ),
       keywords: 'engine core xray mihomo clash subscription هسته موتور',
       onTap: (context) => _push(context, const EngineSettingsPage()),
     ),
     _SettingsDestination(
+      id: 'connection',
       icon: Symbols.deployed_code_rounded,
       title: MiliLocale.t('اتصال و شبکه', 'Connection & network'),
       subtitle: MiliLocale.t(
@@ -70,6 +73,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _openAdvanced(context, const SettingsPage()),
     ),
     _SettingsDestination(
+      id: 'dns',
       icon: Symbols.dns_rounded,
       title: MiliLocale.t('سرورهای DNS', 'DNS servers'),
       subtitle: MiliLocale.t(
@@ -80,6 +84,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const DnsPage()),
     ),
     _SettingsDestination(
+      id: 'routing',
       icon: Symbols.alt_route_rounded,
       title: MiliLocale.t('مسیریابی', 'Routing'),
       subtitle: MiliLocale.t(
@@ -90,6 +95,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const RoutingHubPage()),
     ),
     _SettingsDestination(
+      id: 'fragments',
       icon: Symbols.broken_image_rounded,
       title: MiliLocale.t('فرگمنت TCP', 'TCP fragments'),
       subtitle: MiliLocale.t(
@@ -100,6 +106,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const FragmentsPage()),
     ),
     _SettingsDestination(
+      id: 'noises',
       icon: Symbols.graphic_eq_rounded,
       title: MiliLocale.t('نویز UDP', 'UDP noise'),
       subtitle: MiliLocale.t(
@@ -110,6 +117,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const NoisesPage()),
     ),
     _SettingsDestination(
+      id: 'per_app',
       icon: Symbols.apps_rounded,
       title: MiliLocale.t('تفکیک برنامه‌ها', 'Per-app proxy'),
       subtitle: MiliLocale.t(
@@ -120,6 +128,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const PerAppPage()),
     ),
     _SettingsDestination(
+      id: 'chains',
       icon: Symbols.link_rounded,
       title: MiliLocale.t('زنجیره پروکسی', 'Chain proxies'),
       subtitle: MiliLocale.t(
@@ -130,6 +139,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const ChainProxiesPage()),
     ),
     _SettingsDestination(
+      id: 'exit_locations',
       icon: Symbols.travel_explore_rounded,
       title: MiliLocale.t('لوکیشن‌های خروج', 'Exit locations'),
       subtitle: MiliLocale.t(
@@ -140,6 +150,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const ExitLocationsPage()),
     ),
     _SettingsDestination(
+      id: 'cloudflare',
       icon: Symbols.cloud_rounded,
       title: MiliLocale.t('حساب‌های کلادفلر', 'Cloudflare accounts'),
       subtitle: MiliLocale.t(
@@ -150,6 +161,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const CfAccountsPage()),
     ),
     _SettingsDestination(
+      id: 'tor',
       icon: Symbols.vpn_key_rounded,
       title: MiliLocale.t('پل‌های تور', 'Tor bridges'),
       subtitle: MiliLocale.t(
@@ -160,6 +172,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const TorBridgesPage()),
     ),
     _SettingsDestination(
+      id: 'hub',
       icon: Symbols.hub_rounded,
       title: 'Mili Hub',
       subtitle: MiliLocale.t(
@@ -170,6 +183,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
       onTap: (context) => _push(context, const MiliHubPage()),
     ),
     _SettingsDestination(
+      id: 'appearance',
       icon: Symbols.palette_rounded,
       title: MiliLocale.t('ظاهر و حرکت', 'Appearance & motion'),
       subtitle: MiliLocale.t(
@@ -250,7 +264,7 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                   ),
                 ),
               ),
-            _DestinationGrid(destinations: filtered),
+            _DestinationGrid(destinations: filtered, engine: state.engine),
             const SizedBox(height: 4),
             BentoSectionLabel(
               MiliLocale.t('برنامه', 'App'),
@@ -287,6 +301,8 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                       'مدیریت اشتراک‌ها، حذف فوری و نودهای هسته Rust',
                       'Manage subscriptions, instant delete and Rust core nodes',
                     ),
+                    disabled: !EngineCapabilities.supportsSetting(state.engine, 'concord_subs'),
+                    disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'concord_subs'),
                     onTap: () => _push(context, const ConcordPage()),
                   ),
                   Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
@@ -297,6 +313,8 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                       'BBR، Smart Group، ECH و اشتراک تنظیمات Xray',
                       'BBR, Smart Group, ECH and shared Xray settings',
                     ),
+                    disabled: !EngineCapabilities.supportsSetting(state.engine, 'concord_settings'),
+                    disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'concord_settings'),
                     onTap: () => _push(context, const ConcordSettingsPage()),
                   ),
                   Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
@@ -426,7 +444,20 @@ class _SettingsHero extends StatelessWidget {
 
 class _DestinationGrid extends StatelessWidget {
   final List<_SettingsDestination> destinations;
-  const _DestinationGrid({required this.destinations});
+  final String engine;
+  const _DestinationGrid({required this.destinations, required this.engine});
+
+  Widget _buildTile(BuildContext context, _SettingsDestination d) {
+    final supported = EngineCapabilities.supportsSetting(engine, d.id);
+    return BentoNavTile(
+      icon: d.icon,
+      title: d.title,
+      subtitle: d.subtitle,
+      disabled: !supported,
+      disabledBadge: EngineCapabilities.settingDisabledBadge(engine, d.id),
+      onTap: supported ? () => d.onTap(context) : null,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -437,12 +468,7 @@ class _DestinationGrid extends StatelessWidget {
           return Column(
             children: [
               for (final destination in destinations) ...[
-                BentoNavTile(
-                  icon: destination.icon,
-                  title: destination.title,
-                  subtitle: destination.subtitle,
-                  onTap: () => destination.onTap(context),
-                ),
+                _buildTile(context, destination),
                 const SizedBox(height: kBentoGap),
               ],
             ],
@@ -455,29 +481,17 @@ class _DestinationGrid extends StatelessWidget {
           rows.add(
             IntrinsicHeight(
               child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  flex: second == null ? 2 : 1,
-                  child: BentoNavTile(
-                    icon: first.icon,
-                    title: first.title,
-                    subtitle: first.subtitle,
-                    onTap: () => first.onTap(context),
-                  ),
-                ),
-                if (second != null) ...[
-                  const SizedBox(width: kBentoGap),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                   Expanded(
-                    child: BentoNavTile(
-                      icon: second.icon,
-                      title: second.title,
-                      subtitle: second.subtitle,
-                      onTap: () => second.onTap(context),
-                    ),
+                    flex: second == null ? 2 : 1,
+                    child: _buildTile(context, first),
                   ),
+                  if (second != null) ...[
+                    const SizedBox(width: kBentoGap),
+                    Expanded(child: _buildTile(context, second)),
+                  ],
                 ],
-              ],
               ),
             ),
           );
@@ -647,6 +661,8 @@ class _AppRow extends StatelessWidget {
   final String subtitle;
   final VoidCallback onTap;
   final bool danger;
+  final bool disabled;
+  final String? disabledBadge;
 
   const _AppRow({
     required this.icon,
@@ -654,55 +670,82 @@ class _AppRow extends StatelessWidget {
     required this.subtitle,
     required this.onTap,
     this.danger = false,
+    this.disabled = false,
+    this.disabledBadge,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 21,
-              color: danger ? scheme.error : scheme.primary,
-            ),
-            const SizedBox(width: 13),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                      color: danger ? scheme.error : scheme.onSurface,
+    return Opacity(
+      opacity: disabled ? 0.45 : 1.0,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: disabled ? null : onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: disabled
+                    ? scheme.outline
+                    : (danger ? scheme.error : scheme.primary),
+              ),
+              const SizedBox(width: 13),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: danger ? scheme.error : scheme.onSurface,
+                      ),
                     ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (disabled && disabledBadge != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    disabledBadge!,
                     style: TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
-            ),
-            Icon(
-              Directionality.of(context) == TextDirection.rtl
-                  ? Symbols.chevron_left_rounded
-                  : Symbols.chevron_right_rounded,
-              size: 19,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
+                )
+              else
+                Icon(
+                  Directionality.of(context) == TextDirection.rtl
+                      ? Symbols.chevron_left_rounded
+                      : Symbols.chevron_right_rounded,
+                  size: 19,
+                  color: scheme.onSurfaceVariant,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -710,6 +753,7 @@ class _AppRow extends StatelessWidget {
 }
 
 class _SettingsDestination {
+  final String id;
   final IconData icon;
   final String title;
   final String subtitle;
@@ -717,6 +761,7 @@ class _SettingsDestination {
   final Future<void> Function(BuildContext context) onTap;
 
   const _SettingsDestination({
+    required this.id,
     required this.icon,
     required this.title,
     required this.subtitle,

@@ -165,7 +165,7 @@ class _Metrics extends StatelessWidget {
           ? 'Unavailable'
           : info.country == null
           ? info.ip
-          : '${countryFlag(info.country!)} ${info.ip}';
+          : '${info.country!.toUpperCase()} · ${info.ip}';
       return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
     }
 

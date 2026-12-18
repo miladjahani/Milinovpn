@@ -517,7 +517,7 @@ class _IpLookupToolState extends State<_IpLookupTool> {
         BettboxTileCard(
           title: MiliLocale.t('مشخصات آی‌پی و موقعیت جغرافیایی', 'IP & Geolocation'),
           icon: Symbols.public_rounded,
-          watermarkEmoji: cc.isNotEmpty ? countryFlag(cc) : null,
+          watermarkEmoji: null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -525,7 +525,7 @@ class _IpLookupToolState extends State<_IpLookupTool> {
                 _KvRow('IP', '${_info!['ip'] ?? '—'}', mono: true),
                 _KvRow(
                   MiliLocale.t('کشور', 'Country'),
-                  '${countryFlag(cc)} $cc',
+                  cc,
                 ),
                 _KvRow(MiliLocale.t('شهر', 'City'), '${_info!['city'] ?? '—'}'),
                 _KvRow(MiliLocale.t('منطقه', 'Region'), '${_info!['region'] ?? '—'}'),

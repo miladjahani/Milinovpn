@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -22,7 +23,7 @@ const double kMiliHomeHeaderHeight = 58.0;
 double miliHomeTopInset(BuildContext context) =>
     MediaQuery.paddingOf(context).top + kMiliHomeHeaderHeight;
 
-class BentoSurface extends StatelessWidget {
+class BentoSurface extends StatefulWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
@@ -30,6 +31,7 @@ class BentoSurface extends StatelessWidget {
   final bool highlight;
   final bool blur;
   final double radius;
+  final bool disabled;
 
   const BentoSurface({
     super.key,
@@ -40,27 +42,58 @@ class BentoSurface extends StatelessWidget {
     this.highlight = false,
     this.blur = false,
     this.radius = kBentoRadius,
+    this.disabled = false,
   });
+
+  @override
+  State<BentoSurface> createState() => _BentoSurfaceState();
+}
+
+class _BentoSurfaceState extends State<BentoSurface> {
+  bool _pressed = false;
+
+  void _setPressed(bool v) {
+    if (_pressed == v || !mounted) return;
+    setState(() => _pressed = v);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isLight = theme.brightness == Brightness.light;
-    final tint = accent ?? scheme.primary;
-    final border = highlight
-        ? tint.withValues(alpha: isLight ? 0.45 : 0.40)
-        : scheme.outlineVariant.withValues(alpha: isLight ? 0.85 : 0.68);
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final tint = widget.accent ?? scheme.primary;
+    final interactive = widget.onTap != null && !widget.disabled;
+    final activeBorder = widget.highlight || _pressed;
+    final border = widget.disabled
+        ? scheme.outlineVariant.withValues(alpha: isLight ? 0.45 : 0.32)
+        : (activeBorder
+              ? tint.withValues(alpha: isLight ? 0.52 : 0.48)
+              : scheme.outlineVariant.withValues(alpha: isLight ? 0.85 : 0.62));
     final decoration = BoxDecoration(
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.all(color: border, width: highlight ? 1.1 : 0.8),
+      borderRadius: BorderRadius.circular(widget.radius),
+      border: Border.all(
+        color: border,
+        width: activeBorder ? 1.15 : 0.85,
+      ),
+      boxShadow: widget.highlight && !widget.disabled
+          ? [
+              BoxShadow(
+                color: tint.withValues(alpha: isLight ? 0.10 : 0.14),
+                blurRadius: 20,
+                spreadRadius: -4,
+                offset: const Offset(0, 6),
+              ),
+            ]
+          : null,
       gradient: LinearGradient(
         begin: AlignmentDirectional.topStart,
         end: AlignmentDirectional.bottomEnd,
-        colors: highlight
+        colors: widget.highlight && !widget.disabled
             ? [
                 Color.alphaBlend(
-                  tint.withValues(alpha: isLight ? 0.10 : 0.16),
+                  tint.withValues(alpha: isLight ? 0.11 : 0.18),
                   scheme.surfaceContainer,
                 ),
                 Color.alphaBlend(
@@ -70,40 +103,58 @@ class BentoSurface extends StatelessWidget {
               ]
             : [
                 scheme.surfaceContainer.withValues(
-                  alpha: isLight ? 0.94 : 0.84,
+                  alpha: isLight ? 0.95 : 0.86,
                 ),
                 scheme.surfaceContainerLow.withValues(
-                  alpha: isLight ? 0.86 : 0.76,
+                  alpha: isLight ? 0.87 : 0.78,
                 ),
               ],
       ),
     );
 
-    final content = Padding(padding: padding, child: child);
-    final card = DecoratedBox(
+    final content = Padding(padding: widget.padding, child: widget.child);
+    final inner = AnimatedContainer(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
       decoration: decoration,
       child: Material(
         type: MaterialType.transparency,
-        child: onTap == null
+        child: !interactive
             ? content
             : InkWell(
-                borderRadius: BorderRadius.circular(radius),
+                borderRadius: BorderRadius.circular(widget.radius),
+                onHighlightChanged: _setPressed,
                 onTap: () {
                   HapticFeedback.selectionClick();
-                  onTap!();
+                  widget.onTap!();
                 },
                 overlayColor: WidgetStatePropertyAll(
-                  tint.withValues(alpha: 0.07),
+                  tint.withValues(alpha: 0.08),
                 ),
                 child: content,
               ),
       ),
     );
 
+    Widget card = interactive && !reduceMotion
+        ? AnimatedScale(
+            scale: _pressed ? 0.972 : 1.0,
+            duration: Duration(milliseconds: _pressed ? 110 : 240),
+            curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+            child: inner,
+          )
+        : inner;
+
+    if (widget.disabled) {
+      card = Opacity(opacity: 0.46, child: card);
+    }
+
     return RepaintBoundary(
-      child: blur
+      child: widget.blur
           ? ClipRRect(
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: BorderRadius.circular(widget.radius),
               child: BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                 child: card,
@@ -248,10 +299,12 @@ class BentoNavTile extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final Color? accent;
   final Widget? trailing;
   final bool featured;
+  final bool disabled;
+  final String? disabledBadge;
 
   const BentoNavTile({
     super.key,
@@ -262,15 +315,18 @@ class BentoNavTile extends StatelessWidget {
     this.accent,
     this.trailing,
     this.featured = false,
+    this.disabled = false,
+    this.disabledBadge,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final tint = accent ?? scheme.primary;
+    final tint = disabled ? scheme.outline : (accent ?? scheme.primary);
     return BentoSurface(
-      onTap: onTap,
-      highlight: featured,
+      onTap: disabled ? null : onTap,
+      highlight: featured && !disabled,
+      disabled: disabled,
       accent: tint,
       padding: EdgeInsets.all(featured ? 16 : 14),
       child: Column(
@@ -281,14 +337,37 @@ class BentoNavTile extends StatelessWidget {
             children: [
               BentoIcon(icon, color: tint, box: featured ? 46 : 40),
               const Spacer(),
-              trailing ??
-                  Icon(
-                    Directionality.of(context) == TextDirection.rtl
-                        ? Icons.arrow_back_rounded
-                        : Icons.arrow_forward_rounded,
-                    size: 18,
-                    color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+              if (disabled && disabledBadge != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 3,
                   ),
+                  decoration: BoxDecoration(
+                    color: scheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: Text(
+                    disabledBadge!,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              else
+                trailing ??
+                    Icon(
+                      Directionality.of(context) == TextDirection.rtl
+                          ? Icons.arrow_back_rounded
+                          : Icons.arrow_forward_rounded,
+                      size: 18,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.75),
+                    ),
             ],
           ),
           SizedBox(height: featured ? 14 : 12),
@@ -744,4 +823,88 @@ class BentoSearchField extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// FlClash-inspired 60-tick radial gauge with major ticks every 5th mark.
+/// Lightweight, RepaintBoundary-isolated, and smooth on low-end devices.
+class PercentRingGauge extends StatelessWidget {
+  final double value;
+  final double size;
+  final Color? activeColor;
+  final Color? trackColor;
+  final Widget? center;
+
+  const PercentRingGauge({
+    super.key,
+    required this.value,
+    this.size = 54,
+    this.activeColor,
+    this.trackColor,
+    this.center,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final on = activeColor ?? scheme.primary;
+    final off = trackColor ?? scheme.outlineVariant.withValues(alpha: 0.35);
+    return RepaintBoundary(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            CustomPaint(
+              size: Size.square(size),
+              painter: _PercentRingPainter(
+                value: value.clamp(0.0, 1.0),
+                on: on,
+                off: off,
+              ),
+            ),
+            if (center != null) center!,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PercentRingPainter extends CustomPainter {
+  final double value;
+  final Color on;
+  final Color off;
+
+  const _PercentRingPainter({
+    required this.value,
+    required this.on,
+    required this.off,
+  });
+
+  static const _count = 60;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final scale = size.shortestSide / 132.0;
+    final outer = size.shortestSide / 2 - 4 * scale;
+    final lit = (value * _count).round();
+    final paint = Paint()
+      ..strokeWidth = (2.6 * scale).clamp(1.1, 3.0)
+      ..strokeCap = StrokeCap.round;
+
+    for (var i = 0; i < _count; i++) {
+      final angle = i / _count * math.pi * 2 - math.pi / 2;
+      final inner = outer - (i % 5 == 0 ? 15 : 9) * scale;
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      paint.color = i < lit ? on : off;
+      canvas.drawLine(center + dir * outer, center + dir * inner, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PercentRingPainter old) =>
+      old.value != value || old.on != on || old.off != off;
 }

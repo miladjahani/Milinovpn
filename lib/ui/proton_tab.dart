@@ -8,6 +8,7 @@ import '../services/exit_location_service.dart';
 import '../services/my_ip.dart';
 import '../services/proton.dart';
 import '../state/app_state.dart';
+import 'country_flag.dart';
 import 'mili_i18n.dart';
 
 /// Proton VPN without an account.
@@ -621,10 +622,7 @@ class _ProtonProfileRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text(
-            country.length == 2 ? countryFlag(country) : '🌐',
-            style: const TextStyle(fontSize: 19),
-          ),
+          CountryFlagBadge.medium(countryCode: country),
           const SizedBox(width: 9),
           Expanded(
             child: Column(

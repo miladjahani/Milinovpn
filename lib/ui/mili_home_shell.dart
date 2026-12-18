@@ -23,7 +23,9 @@ import 'bettbox_widgets.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
+import 'country_flag.dart';
 import 'dashboard_page.dart';
+import 'engine_capabilities.dart';
 import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'format.dart';
@@ -938,10 +940,8 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
               child: BettboxTileCard(
                 title: MiliLocale.t('تشخیص شبکه', 'Network'),
                 icon: Symbols.language_rounded,
-                watermarkEmoji: myIp?.country != null
-                    ? countryFlag(myIp!.country!)
-                    : null,
-                watermarkIcon: myIp?.country == null ? Symbols.public_rounded : null,
+                watermarkEmoji: null,
+                watermarkIcon: Symbols.public_rounded,
                 onTap: connected
                     ? () {
                         state.testPing();
@@ -964,16 +964,26 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      myIp == null
-                          ? MiliLocale.t('آی‌پی خروج', 'Exit IP')
-                          : '${countryFlag(myIp.country ?? '')} ${myIp.ip}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _tabular.copyWith(
-                        fontSize: 11.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                    Row(
+                      children: [
+                        if (myIp != null) ...[
+                          CountryFlagBadge.small(countryCode: myIp.country),
+                          const SizedBox(width: 5),
+                        ],
+                        Expanded(
+                          child: Text(
+                            myIp == null
+                                ? MiliLocale.t('آی‌پی خروج', 'Exit IP')
+                                : myIp.ip,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _tabular.copyWith(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -1308,12 +1318,27 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
                 (ConnectionMode.psiphon, 'Psiphon', 'Built-in Tunnel'),
                 (ConnectionMode.tor, 'Tor', 'Onion Routing'),
               ])
-                _NodeCard(
-                  title: m.$2,
-                  subtitle: m.$3,
-                  badge: 'DIRECT',
-                  selected: state.mode == m.$1,
-                  onTap: () => state.setMode(m.$1),
+                Builder(
+                  builder: (_) {
+                    final supported = EngineCapabilities.supportsMode(
+                      state.engine,
+                      m.$1,
+                      isAndroid: VpnChannel.isSupported,
+                    );
+                    return _NodeCard(
+                      title: m.$2,
+                      subtitle: m.$3,
+                      badge: EngineCapabilities.modeDisabledBadge(
+                            state.engine,
+                            m.$1,
+                            isAndroid: VpnChannel.isSupported,
+                          ) ??
+                          'DIRECT',
+                      selected: supported && state.mode == m.$1,
+                      disabled: !supported,
+                      onTap: supported ? () => state.setMode(m.$1) : null,
+                    );
+                  },
                 ),
               // Proton is WireGuard too, so it lives here next to WARP; its
               // locations are picked (and used) on the Proton tab.
@@ -1507,28 +1532,36 @@ class _NodeCard extends StatelessWidget {
   final String subtitle;
   final String badge;
   final bool selected;
-  final VoidCallback onTap;
+  final bool disabled;
+  final VoidCallback? onTap;
 
   const _NodeCard({
     required this.title,
     required this.subtitle,
     required this.badge,
     required this.selected,
+    this.disabled = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
+    return Opacity(
+      opacity: disabled ? 0.44 : 1.0,
+      child: Material(
+        color: selected && !disabled
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(14),
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: disabled || onTap == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onTap!();
+                },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
           decoration: BoxDecoration(
@@ -1585,6 +1618,7 @@ class _NodeCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -2082,7 +2116,7 @@ class _MiliScannerTabState extends State<_MiliScannerTab> {
                                   ),
                                   child: Row(
                                     children: [
-                                      Text(countryFlag(r.country)),
+                                      CountryFlagBadge.small(countryCode: r.country),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
@@ -2238,9 +2272,8 @@ class _MiliScannerTabState extends State<_MiliScannerTab> {
                                       child: ChoiceChip(
                                         selected: _selectedCountry == c.code,
                                         visualDensity: VisualDensity.compact,
-                                        label: Text(
-                                          '${countryFlag(c.code)} ${c.code} (${c.count})',
-                                        ),
+                                        avatar: CountryFlagBadge.small(countryCode: c.code),
+                                        label: Text('${c.code} (${c.count})'),
                                         onSelected: (_) =>
                                             setState(() => _selectedCountry = c.code),
                                       ),
@@ -2281,10 +2314,7 @@ class _MiliScannerTabState extends State<_MiliScannerTab> {
                       ),
                       child: ListTile(
                         dense: true,
-                        leading: Text(
-                          countryFlag(item.country),
-                          style: const TextStyle(fontSize: 20),
-                        ),
+                        leading: CountryFlagBadge.medium(countryCode: item.country),
                         title: Text(
                           item.ip,
                           style: const TextStyle(

@@ -45,6 +45,7 @@ import '../services/vpn_channel.dart';
 import '../services/warp.dart';
 import '../services/xray_config.dart';
 import '../services/build_flags.dart';
+import '../ui/engine_capabilities.dart';
 import '../version.dart';
 
 /// The app's state. Settings live in three stores (see models/settings.dart): the profile,
@@ -311,25 +312,34 @@ class AppState extends ChangeNotifier {
 
   /// The connection types that can be used: Worker with an account that has both deployments,
   /// WARP / MASQUE once registered; Psiphon, Tor and Serverless always.
-  List<ConnectionMode> get availableModes => [
-    for (final m in const [
-      ConnectionMode.worker,
-      ConnectionMode.masque,
-      ConnectionMode.warp,
-      ConnectionMode.psiphon,
-      ConnectionMode.tor,
-      ConnectionMode.serverless,
-      ConnectionMode.node,
-    ])
-      if (switch (m) {
-        ConnectionMode.worker => deployments.isNotEmpty,
-        ConnectionMode.warp => profile.warp.account != null,
-        ConnectionMode.masque => profile.masque.account != null,
-        ConnectionMode.node => profile.chains.isNotEmpty,
-        _ => true,
-      })
-        m,
-  ];
+  List<ConnectionMode> get availableModes {
+    final modes = <ConnectionMode>[
+      for (final m in const [
+        ConnectionMode.worker,
+        ConnectionMode.masque,
+        ConnectionMode.warp,
+        ConnectionMode.psiphon,
+        ConnectionMode.tor,
+        ConnectionMode.serverless,
+        ConnectionMode.node,
+      ])
+        if (EngineCapabilities.supportsMode(
+              engine,
+              m,
+              isAndroid: VpnChannel.isSupported,
+            ) &&
+            switch (m) {
+              ConnectionMode.worker => deployments.isNotEmpty,
+              ConnectionMode.warp => profile.warp.account != null,
+              ConnectionMode.masque => profile.masque.account != null,
+              ConnectionMode.node => profile.chains.isNotEmpty,
+              _ => true,
+            })
+          m,
+    ];
+    if (modes.isEmpty) modes.add(ConnectionMode.worker);
+    return modes;
+  }
 
   /// The chosen type, or the first available one when it can't be used (yet).
   ConnectionMode get mode {
@@ -460,6 +470,17 @@ class AppState extends ChangeNotifier {
     }
     _clearSession();
     write('device.engine', value);
+    final currentMode =
+        ConnectionMode.values.asNameMap()[device.connectionType] ??
+        ConnectionMode.worker;
+    if (!EngineCapabilities.supportsMode(
+      value,
+      currentMode,
+      isAndroid: VpnChannel.isSupported,
+    )) {
+      final fallback = availableModes.first;
+      write('device.connection.type', fallback.name);
+    }
     notifyListeners();
   }
 
@@ -2071,34 +2092,77 @@ class AppState extends ChangeNotifier {
     pinging = true;
     notifyListeners();
     try {
+      final port = activeProxyPort;
       if (isDesktopPlatform) {
-        final port = activeProxyPort;
         final measured = port != null
             ? await DesktopNet.delay(port: port)
             : await _desktopNodeDelay();
         pingMs = measured ?? -1;
       } else if (_isClashEngine(_activeEngine ?? engine)) {
-        // The Xray channel cannot measure a Mihomo session; ask the Mihomo core
-        // itself and take the best node delay it reports.
-        final groups = await MihomoController.testGroup(
-          MihomoConfigBuilder.groupName,
-        );
-        final delays = <int>[
-          for (final group in groups)
-            for (final node in group.nodes)
-              if (node.delay != null && node.delay! > 0) node.delay!,
-        ];
-        pingMs = delays.isEmpty
-            ? -1
-            : delays.reduce((a, b) => a < b ? a : b);
+        // Measure live tunnel latency directly through the running Mihomo/Concord
+        // local mixed proxy (safe, zero JNI crash risk) and sync exit IP cards.
+        int? measured;
+        if (port != null) {
+          measured = await _proxyHttpDelay(port);
+        }
+        if (measured == null || measured <= 0) {
+          final fallback = await MihomoChannel.testDelay(
+            MihomoConfigBuilder.groupName,
+          );
+          measured = fallback;
+        }
+        pingMs = (measured != null && measured > 0) ? measured : -1;
       } else {
-        pingMs = await VpnChannel.measureDelay();
+        int measured = -1;
+        try {
+          measured = await VpnChannel.measureDelay();
+        } catch (_) {
+          measured = -1;
+        }
+        if (measured <= 0 && port != null) {
+          measured = (await _proxyHttpDelay(port)) ?? -1;
+        }
+        pingMs = measured;
       }
     } catch (_) {
       pingMs = -1;
     }
     pinging = false;
     notifyListeners();
+
+    // Keep the IP & DNS card and multi-route map 100% synced with the live exit
+    // across ALL engines (Xray, Mihomo, and Concord) whenever ping is tested.
+    if (isConnected) {
+      unawaited(refreshMyIps(force: true));
+      if (_isClashEngine(_activeEngine ?? engine)) {
+        unawaited(refreshMihomoRouteIps());
+      }
+    }
+  }
+
+  /// Measures real HTTP 204 round-trip latency through the active local proxy
+  /// port (works uniformly for Xray, Mihomo, and Concord without risking JNI crashes).
+  Future<int?> _proxyHttpDelay(int port) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
+    try {
+      final sw = Stopwatch()..start();
+      final req = await client
+          .getUrl(Uri.parse('https://www.gstatic.com/generate_204'))
+          .timeout(const Duration(seconds: 6));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      await resp.drain<void>();
+      sw.stop();
+      if (resp.statusCode >= 200 && resp.statusCode < 400) {
+        return sw.elapsedMilliseconds.clamp(1, 9999);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// TCP latency to the selected exit's own endpoint (a node's server, the worker's host or
@@ -2119,8 +2183,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// Looks up the exit IPs through the tunnel (panel's "My IP").
-  Future<void> refreshMyIps() async {
-    if (!isConnected || loadingIps) return;
+  Future<void> refreshMyIps({bool force = false}) async {
+    if (!isConnected || (loadingIps && !force)) return;
     loadingIps = true;
     notifyListeners();
     try {

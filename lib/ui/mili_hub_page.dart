@@ -9,6 +9,7 @@ import '../services/mili_panel_client.dart';
 import '../services/my_ip.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
+import 'country_flag.dart';
 import 'mili_i18n.dart';
 import 'theme.dart';
 
@@ -240,7 +241,8 @@ class _IpPoolTabState extends State<_IpPoolTab> {
                       padding: const EdgeInsets.only(right: 8),
                       child: FilterChip(
                         selected: _selectedCountry == c.code,
-                        label: Text('${countryFlag(c.code)} ${c.code} (${c.count})'),
+                        avatar: CountryFlagBadge.small(countryCode: c.code),
+                        label: Text('${c.code} (${c.count})'),
                         onSelected: (_) => setState(() => _selectedCountry = c.code),
                       ),
                     ),
@@ -261,10 +263,7 @@ class _IpPoolTabState extends State<_IpPoolTab> {
                       leading: CircleAvatar(
                         radius: 16,
                         backgroundColor: scheme.primary.withValues(alpha: 0.14),
-                        child: Text(
-                          countryFlag(item.country),
-                          style: const TextStyle(fontSize: 15),
-                        ),
+                        child: CountryFlagBadge.small(countryCode: item.country),
                       ),
                       title: Text(
                         item.ip,

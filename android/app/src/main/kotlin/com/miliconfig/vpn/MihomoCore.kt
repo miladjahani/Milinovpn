@@ -167,6 +167,7 @@ object MihomoCore {
 
     /** Runs one mihomo action and returns its `data` field as text. */
     fun action(method: String, data: Any? = null): String {
+        if (!loaded) throw IllegalStateException("Mihomo core is not running")
         val payload = JSONObject()
             .put("id", UUID.randomUUID().toString())
             .put("method", method)

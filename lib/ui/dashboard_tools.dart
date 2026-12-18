@@ -19,6 +19,7 @@ import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'dns_page.dart';
 import 'expressive.dart';
+import 'country_flag.dart';
 import 'ip_route_map.dart';
 import 'format.dart';
 import 'fragments_page.dart';
@@ -1354,6 +1355,47 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
                     'mihomo' => 'Mihomo',
                     _ => 'Xray MiLi-Core',
                   };
+                  final routeLabels = <String, (String, String)>{
+                    'ai': ('هوش مصنوعی', 'AI'),
+                    'streaming': ('ویدیو', 'Streaming'),
+                    'dev': ('توسعه', 'Dev'),
+                    'social': ('اجتماعی', 'Social'),
+                  };
+                  final destinations = <RouteDestination>[
+                    if (country.isNotEmpty || destLat != null)
+                      RouteDestination(
+                        id: 'global',
+                        routeLabel: MiliLocale.t('جهانی', 'Global'),
+                        countryCode: country.isNotEmpty
+                            ? country
+                            : (myExit?.country ?? ''),
+                        city: destCity,
+                        lat: destLat,
+                        lon: destLon,
+                        accent: scheme.primary,
+                      ),
+                    if (state.isConnected)
+                      for (final entry in state.mihomoRouteIps.entries)
+                        if (entry.value.ip != null &&
+                            (entry.value.ip!.country ?? '').isNotEmpty)
+                          RouteDestination(
+                            id: entry.key,
+                            routeLabel: MiliLocale.t(
+                              routeLabels[entry.key]?.$1 ?? entry.key,
+                              routeLabels[entry.key]?.$2 ?? entry.key,
+                            ),
+                            countryCode: entry.value.ip!.country!,
+                            city: (entry.value.ip!.city ?? '').isNotEmpty
+                                ? entry.value.ip!.city!
+                                : entry.value.ip!.country!.toUpperCase(),
+                            lat: entry.value.ip!.latitude,
+                            lon: entry.value.ip!.longitude,
+                            accent: RouteDestination.accentForRoute(
+                              entry.key,
+                              scheme.primary,
+                            ),
+                          ),
+                  ];
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: IpRouteMap(
@@ -1365,6 +1407,7 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
                       destLon: destLon,
                       destLabel: destCity,
                       destCountry: country,
+                      destinations: destinations,
                       engineLabel: engineLabel,
                       connected: state.isConnected,
                       motionEnabled: state.device.motionEnabled,
@@ -1384,14 +1427,21 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                country.isEmpty
-                                    ? MiliLocale.t('آی‌پی خروج', 'Exit IP')
-                                    : '${countryFlag(country)} ${country.toUpperCase()}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CountryFlagBadge.medium(countryCode: country),
+                                  const SizedBox(width: 7),
+                                  Text(
+                                    country.isEmpty
+                                        ? MiliLocale.t('آی‌پی خروج', 'Exit IP')
+                                        : country.toUpperCase(),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 4),
                               SelectableText(

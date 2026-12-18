@@ -19,7 +19,9 @@ import 'bettbox_widgets.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'config_view_page.dart';
+import 'country_flag.dart';
 import 'dashboard_tools.dart';
+import 'engine_capabilities.dart';
 import 'dns_page.dart';
 import 'engine_page.dart';
 import 'expressive.dart';
@@ -602,6 +604,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
           '${state.profile.fragments.length} pieces',
         ),
         detail: MiliLocale.t('تنظیم TCP', 'TCP tuning'),
+        disabled: !EngineCapabilities.supportsDashboardCard(state.engine, 'fragments'),
+        disabledBadge: EngineCapabilities.dashboardCardDisabledBadge(state.engine, 'fragments'),
         onTap: () => _openPage(const FragmentsPage(section: 'serverless.')),
       ),
       'noises' => _InfoCard(
@@ -612,6 +616,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
           '${state.profile.udpNoises.length} profiles',
         ),
         detail: MiliLocale.t('تنظیم UDP', 'UDP tuning'),
+        disabled: !EngineCapabilities.supportsDashboardCard(state.engine, 'noises'),
+        disabledBadge: EngineCapabilities.dashboardCardDisabledBadge(state.engine, 'noises'),
         onTap: () => _openPage(const NoisesPage(section: 'serverless.')),
       ),
       'perApp' => _InfoCard(
@@ -661,6 +667,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                 '${state.profile.tor.bridges.length} بریج',
                 '${state.profile.tor.bridges.length} bridges',
               ),
+        disabled: !EngineCapabilities.supportsDashboardCard(state.engine, 'tor'),
+        disabledBadge: EngineCapabilities.dashboardCardDisabledBadge(state.engine, 'tor'),
         onTap: () => _openPage(const TorBridgesPage()),
       ),
       'appearance' => _InfoCard(
@@ -1239,6 +1247,7 @@ class _DashboardCardFrame extends StatelessWidget {
   final IconData icon;
   final Color? accent;
   final bool highlight;
+  final bool disabled;
   final VoidCallback? onTap;
   final Widget child;
   final Widget? action;
@@ -1251,6 +1260,7 @@ class _DashboardCardFrame extends StatelessWidget {
     this.accent,
     // ignore: unused_element_parameter
     this.highlight = false,
+    this.disabled = false,
     this.onTap,
     this.action,
   });
@@ -1259,8 +1269,9 @@ class _DashboardCardFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return BentoSurface(
-      onTap: onTap,
-      highlight: highlight,
+      onTap: disabled ? null : onTap,
+      highlight: highlight && !disabled,
+      disabled: disabled,
       accent: accent,
       padding: const EdgeInsets.fromLTRB(15, 13, 15, 15),
       child: Column(
@@ -1308,6 +1319,8 @@ class _InfoCard extends StatelessWidget {
   final String detail;
   final VoidCallback onTap;
   final bool wide;
+  final bool disabled;
+  final String? disabledBadge;
 
   const _InfoCard({
     required this.title,
@@ -1316,6 +1329,8 @@ class _InfoCard extends StatelessWidget {
     required this.detail,
     required this.onTap,
     this.wide = false,
+    this.disabled = false,
+    this.disabledBadge,
   });
 
   @override
@@ -1324,14 +1339,31 @@ class _InfoCard extends StatelessWidget {
     return _DashboardCardFrame(
       title: title,
       icon: icon,
-      onTap: onTap,
-      action: Icon(
-        Directionality.of(context) == TextDirection.rtl
-            ? Symbols.chevron_left_rounded
-            : Symbols.chevron_right_rounded,
-        size: 17,
-        color: scheme.onSurfaceVariant,
-      ),
+      disabled: disabled,
+      onTap: disabled ? null : onTap,
+      action: disabled && disabledBadge != null
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                disabledBadge!,
+                style: TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            )
+          : Icon(
+              Directionality.of(context) == TextDirection.rtl
+                  ? Symbols.chevron_left_rounded
+                  : Symbols.chevron_right_rounded,
+              size: 17,
+              color: scheme.onSurfaceVariant,
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -1633,71 +1665,15 @@ class _ConnectionCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              GestureDetector(
+              _AnimatedConnectOrb(
+                connected: connected,
+                busy: busy,
+                compact: compact,
+                motionEnabled: state.device.motionEnabled,
                 onTap: () {
                   HapticFeedback.mediumImpact();
                   state.toggle();
                 },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutBack,
-                  width: compact ? 56 : 66,
-                  height: compact ? 50 : 56,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: connected
-                          ? [
-                              scheme.primary,
-                              Color.alphaBlend(
-                                scheme.tertiary.withValues(alpha: 0.60),
-                                scheme.primary,
-                              ),
-                            ]
-                          : [
-                              scheme.primary.withValues(alpha: 0.22),
-                              scheme.primary.withValues(alpha: 0.10),
-                            ],
-                    ),
-                    border: Border.all(
-                      color: scheme.primary.withValues(
-                        alpha: connected ? 0.6 : 0.30,
-                      ),
-                    ),
-                    boxShadow: connected
-                        ? [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.28),
-                              blurRadius: 22,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Center(
-                    child: busy
-                        ? SizedBox(
-                            width: 21,
-                            height: 21,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.4,
-                              color: connected
-                                  ? scheme.onPrimary
-                                  : scheme.primary,
-                            ),
-                          )
-                        : Icon(
-                            connected
-                                ? Symbols.stop_rounded
-                                : Symbols.play_arrow_rounded,
-                            size: compact ? 29 : 34,
-                            color: connected
-                                ? scheme.onPrimary
-                                : scheme.primary,
-                          ),
-                  ),
-                ),
               ),
             ],
           ),
@@ -1981,60 +1957,53 @@ class _QuotaCard extends StatelessWidget {
                     : scheme.onSurfaceVariant,
               ),
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          : Row(
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      formatCount(total),
-                      style: TextStyle(
-                        fontSize: compact ? 20 : 25,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -0.5,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    if (!compact) ...[
-                      const SizedBox(width: 5),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        '/ ${formatCount(100000)}',
+                        formatCount(total),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10,
+                          fontSize: compact ? 19 : 24,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.5,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        MiliLocale.t(
+                          'این ورکر: ${formatCount(usage.worker)}',
+                          'Worker: ${formatCount(usage.worker)}',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 9.5,
                           color: scheme.onSurfaceVariant,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
-                    const Spacer(),
-                    BentoTag(
-                      '${(ratio * 100).toStringAsFixed(1)}%',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PercentRingGauge(
+                  value: ratio,
+                  size: compact ? 50 : 58,
+                  activeColor: ratio > 0.85 ? scheme.error : scheme.primary,
+                  center: Text(
+                    '${(ratio * 100).toStringAsFixed(0)}%',
+                    style: TextStyle(
+                      fontSize: compact ? 10 : 11,
+                      fontWeight: FontWeight.w900,
                       color: ratio > 0.85 ? scheme.error : scheme.primary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 6,
-                    backgroundColor: scheme.surfaceContainerHighest,
-                    color: ratio > 0.85 ? scheme.error : scheme.primary,
-                  ),
-                ),
-                const SizedBox(height: 7),
-                Text(
-                  MiliLocale.t(
-                    'این ورکر: ${formatCount(usage.worker)} درخواست',
-                    'This worker: ${formatCount(usage.worker)} requests',
-                  ),
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -2099,11 +2068,8 @@ class _NetworkCardState extends State<_NetworkCard> {
           children: [
             Row(
               children: [
-                Text(
-                  !_revealed || countryCode.isEmpty
-                      ? '🌐'
-                      : countryFlag(countryCode),
-                  style: const TextStyle(fontSize: 20),
+                CountryFlagBadge.medium(
+                  countryCode: _revealed ? countryCode : '',
                 ),
                 const Spacer(),
                 Icon(
@@ -2216,43 +2182,54 @@ class _RouteExitRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final (fa, en) = _labels[routeId] ?? (routeId, routeId);
-    final code = ip?.country ?? '';
-    final ipText = revealed ? (ip?.ip ?? '—') : '•••';
-    return Row(
-      children: [
-        Text(
-          code.isEmpty ? '🌐' : countryFlag(code),
-          style: const TextStyle(fontSize: 12),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          MiliLocale.t(fa, en),
-          style: TextStyle(
-            fontSize: 9.5,
-            fontWeight: FontWeight.w800,
-            color: scheme.onSurface,
+    final code = CountryFlagBadge.normalize(ip?.country);
+    final trailing = revealed
+        ? (code.isNotEmpty ? code : (ip?.ip ?? '—'))
+        : (code.isNotEmpty ? code : '•••');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          CountryFlagBadge.small(countryCode: code),
+          const SizedBox(width: 5),
+          Expanded(
+            child: Text(
+              MiliLocale.t(fa, en),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w800,
+                color: scheme.onSurface,
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: 5),
-        Expanded(
-          child: Text(
-            node == null || node!.isEmpty ? '—' : node!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 9, color: scheme.onSurfaceVariant),
+          const SizedBox(width: 4),
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 46),
+              child: Text(
+                trailing,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w800,
+                  color: code.isNotEmpty
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: 4),
-        Text(
-          ipText,
-          style: TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w700,
-            color: scheme.onSurfaceVariant,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -2746,6 +2723,188 @@ class _DashboardCardsSheet extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Living, tactile connect orb inspired by ZedSecure & FlClash.
+/// Emits a gentle breathing radar halo when connected and springs on press.
+class _AnimatedConnectOrb extends StatefulWidget {
+  final bool connected;
+  final bool busy;
+  final bool compact;
+  final bool motionEnabled;
+  final VoidCallback onTap;
+
+  const _AnimatedConnectOrb({
+    required this.connected,
+    required this.busy,
+    required this.compact,
+    required this.motionEnabled,
+    required this.onTap,
+  });
+
+  @override
+  State<_AnimatedConnectOrb> createState() => _AnimatedConnectOrbState();
+}
+
+class _AnimatedConnectOrbState extends State<_AnimatedConnectOrb>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+  bool _pressed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedConnectOrb old) {
+    super.didUpdateWidget(old);
+    if (old.connected != widget.connected ||
+        old.motionEnabled != widget.motionEnabled) {
+      _syncPulse();
+    }
+  }
+
+  void _syncPulse() {
+    if (widget.connected && widget.motionEnabled) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final reduceMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? !widget.motionEnabled;
+    final w = widget.compact ? 58.0 : 68.0;
+    final h = widget.compact ? 52.0 : 58.0;
+
+    return GestureDetector(
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) => setState(() => _pressed = false),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.92 : 1.0,
+        duration: Duration(milliseconds: _pressed ? 90 : 220),
+        curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+        child: SizedBox(
+          width: w + 12,
+          height: h + 12,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (widget.connected && !reduceMotion)
+                RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _pulse,
+                    builder: (_, _) {
+                      final t = _pulse.value;
+                      return Container(
+                        width: w + 12 * t,
+                        height: h + 12 * t,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20 + 6 * t),
+                          border: Border.all(
+                            color: scheme.primary.withValues(
+                              alpha: (1.0 - t) * 0.45,
+                            ),
+                            width: 1.6,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutBack,
+                width: w,
+                height: h,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(widget.connected ? 20 : 18),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: widget.connected
+                        ? [
+                            scheme.primary,
+                            Color.alphaBlend(
+                              scheme.tertiary.withValues(alpha: 0.58),
+                              scheme.primary,
+                            ),
+                          ]
+                        : [
+                            scheme.primary.withValues(alpha: 0.24),
+                            scheme.primary.withValues(alpha: 0.10),
+                          ],
+                  ),
+                  border: Border.all(
+                    color: scheme.primary.withValues(
+                      alpha: widget.connected ? 0.72 : 0.34,
+                    ),
+                    width: 1.15,
+                  ),
+                  boxShadow: widget.connected
+                      ? [
+                          BoxShadow(
+                            color: scheme.primary.withValues(alpha: 0.34),
+                            blurRadius: 22,
+                            spreadRadius: -2,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Center(
+                  child: widget.busy
+                      ? SizedBox(
+                          width: 21,
+                          height: 21,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: widget.connected
+                                ? scheme.onPrimary
+                                : scheme.primary,
+                          ),
+                        )
+                      : AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          transitionBuilder: (child, anim) =>
+                              ScaleTransition(scale: anim, child: child),
+                          child: Icon(
+                            widget.connected
+                                ? Symbols.stop_rounded
+                                : Symbols.play_arrow_rounded,
+                            key: ValueKey(widget.connected),
+                            size: widget.compact ? 29 : 34,
+                            color: widget.connected
+                                ? scheme.onPrimary
+                                : scheme.primary,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

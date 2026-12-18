@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/theme_color.dart';
 import '../state/app_state.dart';
+import 'country_flag.dart';
 import 'expressive.dart';
 import 'mili_i18n.dart';
 import 'prefs.dart';
@@ -1148,9 +1149,8 @@ class _LanguagePicker extends StatelessWidget {
                     ),
                     child: Row(
                       children: [
-                        Text(
-                          lang.flag,
-                          style: const TextStyle(fontSize: 17),
+                        CountryFlagBadge.small(
+                          countryCode: lang.flag,
                         ),
                         const SizedBox(width: 7),
                         Expanded(

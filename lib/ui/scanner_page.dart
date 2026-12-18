@@ -12,6 +12,7 @@ import '../state/app_state.dart';
 import 'cloudflare_scanner_page.dart';
 import 'dashboard_tools.dart';
 import 'expressive.dart';
+import 'country_flag.dart';
 import 'mili_i18n.dart';
 
 /// UI for the Cloudflare network scanner.
@@ -909,10 +910,7 @@ class _ResultRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Text(
-            countryFlag(result.country),
-            style: const TextStyle(fontSize: 17),
-          ),
+          CountryFlagBadge.small(countryCode: result.country),
           const SizedBox(width: 7),
           Expanded(
             child: Text(
@@ -1176,7 +1174,7 @@ class _CountryFilterBar extends StatelessWidget {
         .firstOrNull;
     final label = info == null
         ? MiliLocale.t('همه کشورها', 'All countries')
-        : '${countryFlag(info.code)}  ${info.name}';
+        : '${info.code.toUpperCase()} · ${info.name}';
     final detail = info == null
         ? MiliLocale.t(
             '${countries.length} کشور · اسکن و انتخاب آی‌پی به تفکیک کشور',
@@ -1321,7 +1319,7 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
                 itemBuilder: (context, index) {
                   if (query.isEmpty && index == 0) {
                     return _CountryRow(
-                      flag: '🌐',
+                      countryCode: '',
                       title: MiliLocale.t('همه کشورها', 'All countries'),
                       subtitle: MiliLocale.t(
                         '${widget.countries.length} کشور · بدون فیلتر',
@@ -1333,7 +1331,7 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
                   }
                   final country = filtered[index - (query.isEmpty ? 1 : 0)];
                   return _CountryRow(
-                    flag: countryFlag(country.code),
+                    countryCode: country.code,
                     title: country.name,
                     subtitle: '${country.code} · ${country.count} IP',
                     selected: widget.selected == country.code,
@@ -1350,14 +1348,14 @@ class _CountryScanSheetState extends State<_CountryScanSheet> {
 }
 
 class _CountryRow extends StatelessWidget {
-  final String flag;
+  final String countryCode;
   final String title;
   final String subtitle;
   final bool selected;
   final VoidCallback onTap;
 
   const _CountryRow({
-    required this.flag,
+    required this.countryCode,
     required this.title,
     required this.subtitle,
     required this.selected,
@@ -1379,7 +1377,7 @@ class _CountryRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: Row(
             children: [
-              Text(flag, style: const TextStyle(fontSize: 22)),
+              CountryFlagBadge.medium(countryCode: countryCode),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -1610,7 +1608,7 @@ class _PoolSheetState extends State<_PoolSheet> {
                     selected: _country == country.code,
                     visualDensity: VisualDensity.compact,
                     label: Text(
-                      '${countryFlag(country.code)} ${country.code} (${country.count})',
+                      '${country.code} (${country.count})',
                     ),
                     onSelected: (_) => setState(() => _country = country.code),
                   ),
@@ -1634,10 +1632,7 @@ class _PoolSheetState extends State<_PoolSheet> {
                   ),
                   child: Row(
                     children: [
-                      Text(
-                        countryFlag(item.country),
-                        style: const TextStyle(fontSize: 18),
-                      ),
+                      CountryFlagBadge.small(countryCode: item.country),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(

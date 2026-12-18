@@ -18,12 +18,12 @@ class MiliLocale {
   static const _prefKey = 'mili_lang';
 
   static const languages = <MiliLanguage>[
-    (code: 'fa', native: 'فارسی', english: 'Persian', flag: '🇮🇷'),
-    (code: 'en', native: 'English', english: 'English', flag: '🇬🇧'),
-    (code: 'ar', native: 'العربية', english: 'Arabic', flag: '🇸🇦'),
-    (code: 'tr', native: 'Türkçe', english: 'Turkish', flag: '🇹🇷'),
-    (code: 'ru', native: 'Русский', english: 'Russian', flag: '🇷🇺'),
-    (code: 'zh', native: '简体中文', english: 'Chinese', flag: '🇨🇳'),
+    (code: 'fa', native: 'فارسی', english: 'Persian', flag: 'IR'),
+    (code: 'en', native: 'English', english: 'English', flag: 'GB'),
+    (code: 'ar', native: 'العربية', english: 'Arabic', flag: 'SA'),
+    (code: 'tr', native: 'Türkçe', english: 'Turkish', flag: 'TR'),
+    (code: 'ru', native: 'Русский', english: 'Russian', flag: 'RU'),
+    (code: 'zh', native: '简体中文', english: 'Chinese', flag: 'CN'),
   ];
 
   static Set<String> get codes => {for (final l in languages) l.code};

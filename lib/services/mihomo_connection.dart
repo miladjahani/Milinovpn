@@ -438,15 +438,29 @@ class MihomoConnection {
             'obfs-password': uri['obfs-password'],
         };
       case 'wireguard':
-        final address = (uri['address'] ?? '').split(',');
+        final rawAddrs = (uri['address'] ?? '')
+            .split(',')
+            .map((a) => a.trim())
+            .where((a) => a.isNotEmpty)
+            .toList();
+        String? wgIpv4;
+        String? wgIpv6;
+        for (final addr in rawAddrs) {
+          if (addr.contains(':')) {
+            wgIpv6 ??= addr;
+          } else {
+            wgIpv4 ??= addr;
+          }
+        }
         return {
           'name': name,
           'type': 'wireguard',
           'server': uri.server,
           'port': uri.port,
-          'private-key': uri['privateKey'] ?? '',
-          'public-key': uri['publickey'] ?? '',
-          'ip': address.where((a) => a.trim().isNotEmpty).join(','),
+          'private-key': uri['privateKey'] ?? uri['private-key'] ?? '',
+          'public-key': uri['publickey'] ?? uri['publicKey'] ?? uri['public-key'] ?? '',
+          if (wgIpv4 != null) 'ip': wgIpv4,
+          if (wgIpv6 != null) 'ipv6': wgIpv6,
           if (int.tryParse(uri['mtu'] ?? '') != null)
             'mtu': int.parse(uri['mtu']!),
           'udp': true,

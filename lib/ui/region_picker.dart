@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/settings.dart';
-import '../services/my_ip.dart';
+import 'country_flag.dart';
 import 'mili_i18n.dart';
 
 /// The selected Psiphon/Tor country, or the automatic fastest server.
 String exitRegionLabel(String code) => code.isEmpty
     ? MiliLocale.t('سریع‌ترین', 'Fastest')
-    : '${countryFlag(code)} ${exitRegions[code] ?? code}';
+    : '${code.toUpperCase()} · ${exitRegions[code] ?? code}';
 
 /// Opens the shared Psiphon/Tor location sheet. Null means the user closed it without a
 /// choice; an empty string explicitly selects the fastest server.
@@ -84,7 +84,7 @@ class _RegionSheetState extends State<_RegionSheet> {
             const SizedBox(height: 12),
             _RegionOption(
               label: MiliLocale.t('سریع‌ترین (خودکار)', 'Fastest (automatic)'),
-              leading: '⚡',
+              countryCode: '',
               selected: widget.selected.isEmpty,
               onTap: () => Navigator.of(context).pop(''),
             ),
@@ -123,7 +123,7 @@ class _RegionSheetState extends State<_RegionSheet> {
                         final e = countries[index];
                         return _RegionOption(
                           label: e.value,
-                          leading: countryFlag(e.key),
+                          countryCode: e.key,
                           selected: widget.selected == e.key,
                           onTap: () => Navigator.of(context).pop(e.key),
                         );
@@ -139,12 +139,12 @@ class _RegionSheetState extends State<_RegionSheet> {
 
 class _RegionOption extends StatelessWidget {
   final String label;
-  final String leading;
+  final String countryCode;
   final bool selected;
   final VoidCallback onTap;
   const _RegionOption({
     required this.label,
-    required this.leading,
+    required this.countryCode,
     required this.selected,
     required this.onTap,
   });
@@ -158,7 +158,7 @@ class _RegionOption extends StatelessWidget {
       tileColor: selected ? scheme.primaryContainer.withValues(alpha: 0.5) : null,
       leading: SizedBox(
         width: 32,
-        child: Text(leading, style: const TextStyle(fontSize: 20)),
+        child: Center(child: CountryFlagBadge.medium(countryCode: countryCode)),
       ),
       title: Text(label),
       trailing: selected
