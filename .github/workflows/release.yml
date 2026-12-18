@@ -286,11 +286,14 @@ jobs:
           mkdir -p "dist/$name"
           cp -r build/linux/x64/release/bundle/. "dist/$name/"
           cp linux/miliconfig.desktop linux/miliconfig.png "dist/$name/"
-          # The tunnel: the same Xray-core the Android app uses, run as a child process.
+          # The tunnel: MiLi-Core (Xray-core + native zero-copy SNI-Spoofing) + geo assets.
           XRAY_VERSION=v26.11.9
+          MILI_CORE_TAG=v26.12.15-mili.4
           curl -fsSL --retry 3 -o /tmp/xray.zip \
             "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip"
           unzip -q -o /tmp/xray.zip -d "dist/$name"
+          curl -fsSL --retry 3 -o "dist/$name/xray" \
+            "https://github.com/miladjahani/MiLi-Core/releases/download/$MILI_CORE_TAG/mili-core-linux-amd64"
           chmod +x "dist/$name/xray"
           if [ ! -x "dist/$name/xray" ]; then
             echo "::error::The bundled Xray core is missing"
@@ -403,8 +406,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\bundle" | Out-Null
           Copy-Item "build\windows\x64\runner\Release\*" "dist\bundle\" -Recurse
           $xrayVersion = 'v26.11.9'
+          $miliCoreTag = 'v26.12.15-mili.4'
           Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion/Xray-windows-64.zip" -OutFile "xray.zip"
           Expand-Archive -Path "xray.zip" -DestinationPath "dist\bundle" -Force
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/miladjahani/MiLi-Core/releases/download/$miliCoreTag/mili-core-windows-amd64.exe" -OutFile "dist\bundle\xray.exe"
 
           # Tor Project's official Windows expert bundle (tor.exe + lyrebird + geoip).
           # The published signed sums file decides the hash, so a tampered download fails.

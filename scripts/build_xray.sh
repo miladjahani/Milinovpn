@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
-# Builds the app's Xray core (xray/: Xray-core and a small Android API around it) with gomobile
+# Builds the app's Xray core (xray/: MiLi-Core and a small Android API around it) with gomobile
 # into android/app/libs/xray.aar, for every Android ABI. Needs the Android SDK and NDK; Go is
-# the version in xray/go.mod (Xray-core's), and gomobile the one pinned there too.
+# the version in xray/go.mod (MiLi-Core's), and gomobile the one pinned there too.
 set -euo pipefail
 cd "$(dirname "$0")/../xray"
 
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME to the Android SDK}}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
 OUT=../android/app/libs/xray.aar
+
+MILI_CORE_TAG="${MILI_CORE_TAG:-v26.12.15-mili.4}"
+cp go.mod go.mod.bak
+cp go.sum go.sum.bak
+cleanup() {
+  mv -f go.mod.bak go.mod 2>/dev/null || true
+  mv -f go.sum.bak go.sum 2>/dev/null || true
+  rm -rf .mili-core
+}
+trap cleanup EXIT
+
+rm -rf .mili-core
+git clone --depth 1 --branch "$MILI_CORE_TAG" https://github.com/miladjahani/MiLi-Core.git .mili-core
+go mod edit -replace github.com/xtls/xray-core=./.mili-core
+go mod tidy
 
 # gomobile and gobind at go.mod's version, in a local bin directory; gomobile also runs javac
 # (JAVA_HOME's, when set).

@@ -81,7 +81,15 @@ class MihomoConnection {
             'connection type for Mihomo.',
           );
         }
-        return MihomoConnection(entries: chains, label: 'Node');
+        return MihomoConnection(
+          entries: chains,
+          label: 'Node',
+          notes: [
+            if (profile.chains.any(_hasDialMode))
+              'Mihomo does not support kernel SNI-Spoofing (dialMode): '
+                  'switch to the Xray (MiLi-Core) engine for mili.* / Decoy222.*.',
+          ],
+        );
       case ConnectionMode.masque:
         throw StateError(
           'Mihomo has no MASQUE support. Choose the Xray engine for MASQUE, '
@@ -118,7 +126,13 @@ class MihomoConnection {
       }
     }
 
+    final selectedChain = exit == ExitNode.chain
+        ? XrayConfigBuilder.chainFor(mode, device, profile.chains)
+        : null;
     final notes = <String>[
+      if (selectedChain != null && _hasDialMode(selectedChain))
+        'Mihomo does not support kernel SNI-Spoofing (dialMode): '
+            'switch to the Xray (MiLi-Core) engine for mili.* / Decoy222.*.',
       if (mode == ConnectionMode.worker &&
           device.workerProtocol == 'vless_xhttp')
         'Mihomo has no XHTTP transport: it connects to the same worker with '
@@ -286,6 +300,15 @@ class MihomoConnection {
   // endregion
 
   // region chain proxies
+
+  static bool _hasDialMode(ChainProxy chain) {
+    try {
+      final uri = ProxyUri.parse(chain.link);
+      return (uri['dialMode'] ?? uri['dialmode'] ?? '').trim().isNotEmpty;
+    } on FormatException {
+      return false;
+    }
+  }
 
   /// One share link as a mihomo proxy; null for a protocol it cannot run.
   static MihomoProxy? _chainProxy(ChainProxy chain, String tag, int index) {

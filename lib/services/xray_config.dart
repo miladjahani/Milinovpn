@@ -1958,6 +1958,7 @@ class XrayConfigBuilder {
       'sockopt': _sockopt(
         domainStrategy: 'UseIP',
         dialerProxy: direct ? null : 'exit-dialer',
+        dialMode: (p['dialMode'] ?? p['dialmode'])?.trim(),
       ),
     };
     final enableMux =
@@ -2072,10 +2073,13 @@ class XrayConfigBuilder {
     bool tcpFastOpen = false,
     String? domainStrategy,
     String? dialerProxy,
+    String? dialMode,
   }) => {
     'domainStrategy': domainStrategy,
     'dialerProxy': dialerProxy,
-    if (tcpFastOpen) 'tcpFastOpen': true,
+    if (dialMode != null && dialMode.isNotEmpty) 'dialMode': dialMode,
+    if (tcpFastOpen && (dialMode == null || dialMode.isEmpty))
+      'tcpFastOpen': true,
     if (happyEyeballs)
       'happyEyeballs': {
         'tryDelayMs': 250,
