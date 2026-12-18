@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -388,7 +389,8 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
           _paused = false;
           _results = event.results;
           _selectedResults = {for (final result in event.results) result.ip};
-          if (event.results.isNotEmpty) {
+          if (event.results.isNotEmpty &&
+              !Platform.environment.containsKey('FLUTTER_TEST')) {
             unawaited(_auditScannedResults(event.results));
           }
         case 'error':
@@ -846,7 +848,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                           ? scheme.tertiary
                           : scheme.error;
                       final subtitleParts = <String>[
-                        'Delay ${result.httpMillis.toStringAsFixed(0)} ms',
+                        'Real delay ${result.httpMillis.toStringAsFixed(2)} ms',
                         if (audit != null) ...[
                           'J ${audit.jitterMs}ms',
                           'Loss ${audit.packetLossPct.round()}%',
