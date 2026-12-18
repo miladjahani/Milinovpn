@@ -2111,7 +2111,7 @@ class AppState extends ChangeNotifier {
           );
           measured = fallback;
         }
-        pingMs = (measured != null && measured > 0) ? measured : -1;
+        pingMs = measured > 0 ? measured : -1;
       } else {
         int measured = -1;
         try {
@@ -2133,7 +2133,8 @@ class AppState extends ChangeNotifier {
     // Keep the IP & DNS card and multi-route map 100% synced with the live exit
     // across ALL engines (Xray, Mihomo, and Concord) whenever ping is tested.
     if (isConnected) {
-      unawaited(refreshMyIps(force: true));
+      loadingIps = false;
+      unawaited(refreshMyIps());
       if (_isClashEngine(_activeEngine ?? engine)) {
         unawaited(refreshMihomoRouteIps());
       }
@@ -2183,8 +2184,8 @@ class AppState extends ChangeNotifier {
   }
 
   /// Looks up the exit IPs through the tunnel (panel's "My IP").
-  Future<void> refreshMyIps({bool force = false}) async {
-    if (!isConnected || (loadingIps && !force)) return;
+  Future<void> refreshMyIps() async {
+    if (!isConnected || loadingIps) return;
     loadingIps = true;
     notifyListeners();
     try {

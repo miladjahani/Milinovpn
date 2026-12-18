@@ -6,7 +6,6 @@ import '../models/settings.dart';
 import '../services/chain_proxy.dart';
 import '../services/mili_ip_pool.dart';
 import '../services/mili_panel_client.dart';
-import '../services/my_ip.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
 import 'country_flag.dart';

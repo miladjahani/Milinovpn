@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mili_vpn/models/settings.dart';
 import 'package:mili_vpn/services/concord_config.dart';
 import 'package:mili_vpn/services/xray_config.dart';
 import 'package:mili_vpn/ui/country_flag.dart';
@@ -16,8 +17,9 @@ void main() {
           '&mtu=1280#WG-Dual';
 
       final parsed = ConcordConnection.parseChainProxy(
-        'WG-Dual',
-        wgUri,
+        const ChainProxy(id: '1', name: 'WG-Dual', link: wgUri),
+        'CHAIN',
+        1,
         nativeConcord: false,
       );
       expect(parsed, isNotNull);
@@ -34,8 +36,9 @@ void main() {
           '?publicKey=pubKey&address=10.0.0.2/32#WG-V4';
 
       final parsed = ConcordConnection.parseChainProxy(
-        'WG-V4',
-        wgUri,
+        const ChainProxy(id: '2', name: 'WG-V4', link: wgUri),
+        'CHAIN',
+        2,
         nativeConcord: true,
       );
       expect(parsed, isNotNull);
