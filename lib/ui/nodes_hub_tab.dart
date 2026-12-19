@@ -664,7 +664,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 onTap: () {
                   state.selectDeployment(item.account, item.deployment);
                   if (state.exitNode == ExitNode.chain) {
-                    state.setExitNode(ExitNode.direct);
+                    state.setExitNode(ExitNode.worker);
                   }
                 },
                 onPingTap: state.isConnected ? state.testPing : null,

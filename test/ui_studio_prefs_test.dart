@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:miliconfig/models/ui_studio_prefs.dart';
-import 'package:miliconfig/ui/m3e_shapes.dart';
+import 'package:mili_vpn/models/ui_studio_prefs.dart';
+import 'package:mili_vpn/ui/m3e_shapes.dart';
 
 void main() {
   test('UiStudioPrefs defaults and JSON round-trip', () {

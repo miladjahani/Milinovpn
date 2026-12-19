@@ -223,8 +223,9 @@ class M3eShapeBadge extends StatelessWidget {
   final Widget? child;
   final double size;
   final double iconSize;
-  final Color fill;
-  final Color iconColor;
+  final Color? fill;
+  final Color? backgroundColor;
+  final Color? iconColor;
   final Color? borderColor;
   final double borderWidth;
 
@@ -235,28 +236,32 @@ class M3eShapeBadge extends StatelessWidget {
     this.child,
     this.size = 42,
     this.iconSize = 20,
-    required this.fill,
-    required this.iconColor,
+    this.fill,
+    this.backgroundColor,
+    this.iconColor,
     this.borderColor,
-    this.borderWidth = 0,
+    this.borderWidth = 1.0,
   });
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final resolvedFill = fill ?? backgroundColor ?? scheme.primaryContainer;
+    final resolvedIconColor = iconColor ?? scheme.primary;
     return SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
         painter: _M3eShapePainter(
           shape: shape,
-          fill: fill,
+          fill: resolvedFill,
           borderColor: borderColor,
-          borderWidth: borderWidth,
+          borderWidth: borderColor != null ? borderWidth : 0,
         ),
         child: Center(
           child: child ??
               (icon != null
-                  ? Icon(icon, size: iconSize, color: iconColor, fill: 1)
+                  ? Icon(icon, size: iconSize, color: resolvedIconColor, fill: 1)
                   : null),
         ),
       ),
@@ -299,6 +304,7 @@ class M3eWavyLine extends StatelessWidget {
   final double strokeWidth;
   final double amplitude;
   final double wavelength;
+  final double height;
 
   const M3eWavyLine({
     super.key,
@@ -307,17 +313,22 @@ class M3eWavyLine extends StatelessWidget {
     this.strokeWidth = 3.0,
     this.amplitude = 3.5,
     this.wavelength = 22.0,
+    this.height = 14.0,
   });
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _M3eWavePainter(
-        color: color,
-        phase: phase,
-        strokeWidth: strokeWidth,
-        amplitude: amplitude,
-        wavelength: wavelength,
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: CustomPaint(
+        painter: _M3eWavePainter(
+          color: color,
+          phase: phase,
+          strokeWidth: strokeWidth,
+          amplitude: amplitude,
+          wavelength: wavelength,
+        ),
       ),
     );
   }
