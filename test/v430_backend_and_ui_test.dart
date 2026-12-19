@@ -2,12 +2,12 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:miliconfig_vpn/models/settings.dart';
-import 'package:miliconfig_vpn/services/concord_config.dart';
-import 'package:miliconfig_vpn/services/mihomo_connection.dart';
-import 'package:miliconfig_vpn/services/xray_config.dart';
-import 'package:miliconfig_vpn/ui/engine_capabilities.dart';
-import 'package:miliconfig_vpn/ui/staggered_bento_grid.dart';
+import 'package:mili_vpn/models/settings.dart';
+import 'package:mili_vpn/services/concord_config.dart';
+import 'package:mili_vpn/services/mihomo_connection.dart';
+import 'package:mili_vpn/services/xray_config.dart';
+import 'package:mili_vpn/ui/engine_capabilities.dart';
+import 'package:mili_vpn/ui/staggered_bento_grid.dart';
 
 void main() {
   const worker = ActiveWorker(

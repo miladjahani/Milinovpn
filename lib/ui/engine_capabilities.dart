@@ -1,3 +1,4 @@
+import '../models/settings.dart';
 import '../services/xray_config.dart';
 import 'mili_i18n.dart';
 
