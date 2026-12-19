@@ -17,7 +17,9 @@ import 'config_view_page.dart';
 import 'interface_settings_page.dart';
 import 'log_page.dart';
 import 'mili_hub_page.dart';
+import 'm3e_shapes.dart';
 import 'mili_i18n.dart';
+import 'theme.dart';
 import 'noises_page.dart';
 import 'per_app_page.dart';
 import 'routing_page.dart';
@@ -447,35 +449,139 @@ class _DestinationGrid extends StatelessWidget {
   final String engine;
   const _DestinationGrid({required this.destinations, required this.engine});
 
-  Widget _buildTile(BuildContext context, _SettingsDestination d) {
+  Color _toneFor(MiliDesignTheme design, int index) {
+    final palette = [
+      design.toneIndigo,
+      design.toneTeal,
+      design.tonePlum,
+      design.toneSage,
+      design.toneTerracotta,
+      design.toneSlate,
+    ];
+    return palette[index % palette.length];
+  }
+
+  Widget _buildTile(
+    BuildContext context,
+    _SettingsDestination d, {
+    Color? accent,
+    bool featured = false,
+  }) {
     final supported = EngineCapabilities.supportsSetting(engine, d.id);
-    return BentoNavTile(
+    final design = MiliDesignTheme.of(context);
+    final tile = BentoNavTile(
       icon: d.icon,
       title: d.title,
       subtitle: d.subtitle,
+      accent: design.isExpressive ? accent : null,
+      featured: featured,
       disabled: !supported,
       disabledBadge: EngineCapabilities.settingDisabledBadge(engine, d.id),
       onTap: supported ? () => d.onTap(context) : null,
+    );
+    if (!design.isExpressive || !supported || accent == null) return tile;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(design.cardRadius),
+      child: Stack(
+        children: [
+          tile,
+          PositionedDirectional(
+            end: -14,
+            bottom: -16,
+            child: IgnorePointer(
+              child: M3eWatermarkShape(
+                shape: design.iconShape,
+                size: featured ? 78 : 62,
+                color: accent.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final design = MiliDesignTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final twoColumns = constraints.maxWidth >= 340;
-        if (!twoColumns) {
+        // Air Minimal style renders a calm, single-column grouped list.
+        if (!twoColumns || design.isAir) {
           return Column(
             children: [
-              for (final destination in destinations) ...[
-                _buildTile(context, destination),
+              for (final (i, destination) in destinations.indexed) ...[
+                _buildTile(
+                  context,
+                  destination,
+                  accent: _toneFor(design, i),
+                ),
                 const SizedBox(height: kBentoGap),
               ],
             ],
           );
         }
+
         final rows = <Widget>[];
-        for (var i = 0; i < destinations.length; i += 2) {
+        var startIndex = 0;
+
+        // Expressive Bento style: featured full-width header tile followed by
+        // an asymmetric 1×2 tall tile beside two stacked 1×1 tiles.
+        if (design.isExpressive && destinations.length >= 4) {
+          rows.add(
+            _buildTile(
+              context,
+              destinations[0],
+              accent: _toneFor(design, 0),
+              featured: true,
+            ),
+          );
+          rows.add(const SizedBox(height: kBentoGap));
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _buildTile(
+                      context,
+                      destinations[1],
+                      accent: _toneFor(design, 1),
+                      featured: true,
+                    ),
+                  ),
+                  const SizedBox(width: kBentoGap),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: _buildTile(
+                            context,
+                            destinations[2],
+                            accent: _toneFor(design, 2),
+                          ),
+                        ),
+                        const SizedBox(height: kBentoGap),
+                        Expanded(
+                          child: _buildTile(
+                            context,
+                            destinations[3],
+                            accent: _toneFor(design, 3),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+          rows.add(const SizedBox(height: kBentoGap));
+          startIndex = 4;
+        }
+
+        for (var i = startIndex; i < destinations.length; i += 2) {
           final first = destinations[i];
           final second = i + 1 < destinations.length ? destinations[i + 1] : null;
           rows.add(
@@ -485,11 +591,21 @@ class _DestinationGrid extends StatelessWidget {
                 children: [
                   Expanded(
                     flex: second == null ? 2 : 1,
-                    child: _buildTile(context, first),
+                    child: _buildTile(
+                      context,
+                      first,
+                      accent: _toneFor(design, i),
+                    ),
                   ),
                   if (second != null) ...[
                     const SizedBox(width: kBentoGap),
-                    Expanded(child: _buildTile(context, second)),
+                    Expanded(
+                      child: _buildTile(
+                        context,
+                        second,
+                        accent: _toneFor(design, i + 1),
+                      ),
+                    ),
                   ],
                 ],
               ),

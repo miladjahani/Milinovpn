@@ -1,75 +1,73 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mili_vpn/models/ui_studio_prefs.dart';
+import 'package:miliconfig/models/ui_studio_prefs.dart';
+import 'package:miliconfig/ui/m3e_shapes.dart';
 
 void main() {
-  test('UiStudioPrefs defaults and JSON roundtrip preserve all fields', () {
-    const original = UiStudioPrefs(
-      style: MiliUiStyle.obsidian,
-      accent: ObsidianAccent.ice,
-      ground: ObsidianGround.ink,
-      cornerRadius: 18,
-      glow: false,
-      glowStrength: 0.85,
-      flagGlow: false,
-      hero: ObsidianHero.globe,
-      stars: false,
-      arrivalFlash: false,
-      board: ObsidianBoard.clean,
-      connectStyle: ObsidianConnectStyle.ring,
-      motionSpeed: 1.5,
-      springPress: false,
-      tilt3d: false,
-      rollingNumbers: false,
-      dockBlur: false,
-      dockBlurStrength: 0.25,
+  test('UiStudioPrefs defaults and JSON round-trip', () {
+    const prefs = UiStudioPrefs(
+      style: MiliUiStyle.expressive,
+      iconShape: M3eIconShape.clover,
+      pureBlack: true,
+      cornerRadius: 26,
+      uiScale: 1.05,
+      multiColumnNodes: true,
+      nodeColumns: 3,
+      showSpeedUnderConnect: true,
+      showTimerUnderConnect: false,
+      pingColoredWave: true,
+      dockBlur: true,
+      dockBlurStrength: 0.75,
       dockLabels: false,
-      dockAutoHide: true,
-      statusPill: false,
-      blocks: [
-        ObsidianBlock.speed,
-        ObsidianBlock.board,
-        ObsidianBlock.plan,
-        ObsidianBlock.quick,
-      ],
-      hiddenBlocks: {ObsidianBlock.plan},
-      rowFlag: false,
-      rowSignal: false,
-      rowPing: false,
-      rowProtocol: false,
-      density: ObsidianDensity.compact,
-      tabularNumbers: false,
       haptics: false,
-      gridCorners: MiliGridCorners.round,
-      gridConnectStyle: MiliGridConnectStyle.rail,
-      gridWave: false,
-      gridIndexes: false,
-      gridPlayfulTouch: false,
     );
 
-    final encoded = original.encode();
-    final decoded = UiStudioPrefs.decode(encoded);
-
-    expect(decoded.style, MiliUiStyle.obsidian);
-    expect(decoded.accent, ObsidianAccent.ice);
-    expect(decoded.ground, ObsidianGround.ink);
-    expect(decoded.cornerRadius, 18);
-    expect(decoded.glow, isFalse);
-    expect(decoded.glowStrength, 0.85);
-    expect(decoded.hero, ObsidianHero.globe);
-    expect(decoded.board, ObsidianBoard.clean);
-    expect(decoded.connectStyle, ObsidianConnectStyle.ring);
-    expect(decoded.motionSpeed, 1.5);
-    expect(decoded.dockAutoHide, isTrue);
-    expect(decoded.orderedBlocks.first, ObsidianBlock.speed);
-    expect(decoded.visibleBlocks, isNot(contains(ObsidianBlock.plan)));
-    expect(decoded.density, ObsidianDensity.compact);
-    expect(decoded.gridCorners, MiliGridCorners.round);
-    expect(decoded.gridConnectStyle, MiliGridConnectStyle.rail);
+    final decoded = UiStudioPrefs.decode(prefs.encode());
+    expect(decoded.style, MiliUiStyle.expressive);
+    expect(decoded.iconShape, M3eIconShape.clover);
+    expect(decoded.pureBlack, isTrue);
+    expect(decoded.cornerRadius, 26);
+    expect(decoded.uiScale, 1.05);
+    expect(decoded.multiColumnNodes, isTrue);
+    expect(decoded.nodeColumns, 3);
+    expect(decoded.effectiveNodeColumns, 3);
+    expect(decoded.showSpeedUnderConnect, isTrue);
+    expect(decoded.showTimerUnderConnect, isFalse);
+    expect(decoded.pingColoredWave, isTrue);
+    expect(decoded.dockBlur, isTrue);
+    expect(decoded.dockBlurStrength, 0.75);
+    expect(decoded.dockLabels, isFalse);
+    expect(decoded.haptics, isFalse);
   });
 
-  test('UiStudioPrefs.decode handles invalid or null JSON safely', () {
-    expect(UiStudioPrefs.decode(null).style, MiliUiStyle.classic);
-    expect(UiStudioPrefs.decode('not json').style, MiliUiStyle.classic);
-    expect(UiStudioPrefs.decode('{}').visibleBlocks.length, 4);
+  test('UiStudioPrefs migrates legacy v3.3.0 style names gracefully', () {
+    expect(
+      UiStudioPrefs.decode('{"style":"miligrid"}').style,
+      MiliUiStyle.expressive,
+    );
+    expect(
+      UiStudioPrefs.decode('{"style":"obsidian"}').style,
+      MiliUiStyle.air,
+    );
+    expect(
+      UiStudioPrefs.decode('{"style":"classic"}').style,
+      MiliUiStyle.studio,
+    );
+  });
+
+  test('UiStudioPrefs clamps numeric ranges and handles invalid JSON', () {
+    final clamped = UiStudioPrefs.decode(
+      '{"cornerRadius":99,"uiScale":2.5,"nodeColumns":9,"dockBlurStrength":-2}',
+    );
+    expect(clamped.cornerRadius, 30.0);
+    expect(clamped.uiScale, 1.15);
+    expect(clamped.nodeColumns, 3);
+    expect(clamped.dockBlurStrength, 0.1);
+
+    final singleCol = clamped.copyWith(multiColumnNodes: false);
+    expect(singleCol.effectiveNodeColumns, 1);
+
+    final fallback = UiStudioPrefs.decode('not-json');
+    expect(fallback.style, MiliUiStyle.studio);
+    expect(fallback.iconShape, M3eIconShape.squircle);
   });
 }

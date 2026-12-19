@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'theme.dart';
+
 /// Bettbox-style opaque, calm, high-contrast dashboard card with `InfoHeader`,
 /// subtle tilted background watermark icon, and tactile press feedback.
 class BettboxTileCard extends StatefulWidget {
@@ -43,15 +45,17 @@ class _BettboxTileCardState extends State<BettboxTileCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final design = MiliDesignTheme.of(context);
     final isLight = theme.brightness == Brightness.light;
     final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    const radiusValue = 24.0;
+    final radiusValue = design.cardRadius;
     final radius = BorderRadius.circular(radiusValue);
-    final edge = widget.borderColor ?? scheme.onSurface;
-    final edgeAlpha = widget.borderColor != null ? 0.82 : (isLight ? 0.30 : 0.20);
-    final base = isLight
-        ? Colors.white.withValues(alpha: 0.92)
-        : scheme.surfaceContainer.withValues(alpha: 0.76);
+    final borderCol = widget.borderColor != null
+        ? widget.borderColor!.withValues(alpha: 0.45)
+        : design.cardBorder;
+    final base = design.isExpressive && widget.borderColor != null
+        ? design.tonalSurface(widget.borderColor!, theme.brightness)
+        : design.cardBg;
 
     return AnimatedScale(
       scale: _pressed ? 0.985 : 1,
@@ -62,42 +66,28 @@ class _BettboxTileCardState extends State<BettboxTileCard> {
       child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: radius,
-            gradient: LinearGradient(
-              begin: AlignmentDirectional.topStart,
-              end: AlignmentDirectional.bottomEnd,
-              colors: [
-                edge.withValues(alpha: edgeAlpha),
-                edge.withValues(alpha: 0.025),
-              ],
-            ),
-            boxShadow: [
-              if (isLight)
-                const BoxShadow(
-                  color: Color(0x12000000),
-                  offset: Offset(0, 4),
-                  blurRadius: 14,
-                ),
-              if (widget.borderColor != null)
-                BoxShadow(
-                  color: widget.borderColor!.withValues(alpha: 0.16),
-                  blurRadius: 20,
-                  offset: const Offset(0, 4),
-                ),
-            ],
+            border: Border.all(color: borderCol, width: 0.9),
+            boxShadow: isLight && !design.isAir
+                ? const [
+                    BoxShadow(
+                      color: Color(0x0B000000),
+                      offset: Offset(0, 3),
+                      blurRadius: 12,
+                    ),
+                  ]
+                : null,
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(1),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(radiusValue - 1),
-              child: Material(
-                color: base,
-                child: InkWell(
-                  onTap: widget.onTap == null
-                      ? null
-                      : () {
-                          HapticFeedback.selectionClick();
-                          widget.onTap!();
-                        },
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Material(
+              color: base,
+              child: InkWell(
+                onTap: widget.onTap == null
+                    ? null
+                    : () {
+                        if (design.haptics) HapticFeedback.selectionClick();
+                        widget.onTap!();
+                      },
                   onHighlightChanged: widget.onTap == null
                       ? null
                       : (highlighted) =>
@@ -190,7 +180,6 @@ class _BettboxTileCardState extends State<BettboxTileCard> {
                   ),
                 ),
               ),
-            ),
           ),
         ),
     );
@@ -448,15 +437,10 @@ class BettboxFloatingNavBar extends StatelessWidget {
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withValues(
-                        alpha: isLight ? 0.10 : 0.34,
+                        alpha: isLight ? 0.08 : 0.32,
                       ),
-                      blurRadius: 28,
-                      offset: const Offset(0, 10),
-                    ),
-                    BoxShadow(
-                      color: accent.withValues(alpha: 0.10),
-                      blurRadius: 20,
-                      spreadRadius: -4,
+                      blurRadius: 22,
+                      offset: const Offset(0, 8),
                     ),
                   ],
                 ),
@@ -567,6 +551,10 @@ class BentoBackground extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final design = MiliDesignTheme.of(context);
+    if (design.pureBlack || design.isAir) {
+      return IgnorePointer(child: ColoredBox(color: design.pageBg));
+    }
     final accentColor = failed
         ? Theme.of(context).colorScheme.error
         : connected
@@ -574,14 +562,12 @@ class BentoBackground extends StatelessWidget {
         : accent;
     return IgnorePointer(
       child: RepaintBoundary(
-        // A static painter avoids a permanent 60fps ticker behind the whole app.
-        // State changes still repaint it; while the UI is idle it costs no frames.
         child: CustomPaint(
           painter: _BentoMeshPainter(
             accent: accentColor,
             secondary: secondary ?? accentColor,
             tertiary: tertiary ?? accentColor,
-            intensity: busy ? 1.15 : 1.0,
+            intensity: busy ? 0.85 : 0.65,
             isLight: isLight,
           ),
           size: Size.infinite,

@@ -27,7 +27,8 @@ import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
 import 'country_flag.dart';
 import 'dashboard_page.dart';
-import 'obsidian_dashboard.dart';
+import 'circular_theme_reveal.dart';
+import 'nodes_hub_tab.dart';
 import 'engine_capabilities.dart';
 import 'exit_locations_page.dart';
 import 'expressive.dart';
@@ -165,6 +166,7 @@ class MiliHomeShell extends StatefulWidget {
 
 class _MiliHomeShellState extends State<MiliHomeShell> {
   int _tab = 0;
+  final PageController _pageController = PageController(initialPage: 0);
 
   @override
   void initState() {
@@ -173,6 +175,28 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
       if (!mounted) return;
       unawaited(AppScope.read(context).checkForUpdate(silent: true));
     });
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int index) {
+    if (index == _tab) return;
+    setState(() => _tab = index);
+    if (!_pageController.hasClients) return;
+    final motion = AppScope.read(context).motionEnabled.value;
+    if (!motion) {
+      _pageController.jumpToPage(index);
+    } else {
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
@@ -187,6 +211,10 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
       (
         icon: Symbols.space_dashboard_rounded,
         label: MiliLocale.t('داشبورد', 'Dashboard'),
+      ),
+      (
+        icon: Symbols.hub_rounded,
+        label: MiliLocale.t('نودها', 'Nodes'),
       ),
       (
         icon: Symbols.radar_rounded,
@@ -206,11 +234,13 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
         bindings: {
           if (isDesktopPlatform) ...{
             const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
-                setState(() => _tab = 0),
+                _selectTab(0),
             const SingleActivator(LogicalKeyboardKey.digit2, control: true): () =>
-                setState(() => _tab = 1),
+                _selectTab(1),
             const SingleActivator(LogicalKeyboardKey.digit3, control: true): () =>
-                setState(() => _tab = 2),
+                _selectTab(2),
+            const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
+                _selectTab(3),
             const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
                 _openPalette(context),
           },
@@ -259,6 +289,34 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             ],
           ),
           actions: [
+            Builder(
+              builder: (btnCtx) => IconButton(
+                tooltip: isLight
+                    ? MiliLocale.t('حالت تاریک', 'Dark mode')
+                    : MiliLocale.t('حالت روشن', 'Light mode'),
+                icon: Icon(
+                  isLight ? Symbols.dark_mode_rounded : Symbols.light_mode_rounded,
+                  size: 20,
+                  color: scheme.onSurface,
+                ),
+                onPressed: () {
+                  final appState = AppScope.read(btnCtx);
+                  if (studio.haptics) HapticFeedback.selectionClick();
+                  final nextMode = isLight ? ThemeMode.dark : ThemeMode.light;
+                  final reveal = CircularThemeReveal.of(btnCtx);
+                  if (reveal != null) {
+                    unawaited(
+                      reveal.toggleFromContext(
+                        btnCtx,
+                        onToggle: () => appState.setThemeMode(nextMode),
+                      ),
+                    );
+                  } else {
+                    appState.setThemeMode(nextMode);
+                  }
+                },
+              ),
+            ),
             if (AppScope.of(context).availableUpdate != null)
               IconButton(
                 tooltip: MiliLocale.t('بروزرسانی آماده است', 'Update available'),
@@ -277,47 +335,33 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
         body: DesktopFrame(
           wide: wide,
           selectedIndex: _tab,
-          onSelect: (i) => setState(() => _tab = i),
+          onSelect: _selectTab,
           items: navItems,
           child: LayoutBuilder(
           builder: (context, constraints) {
             final state = AppScope.of(context);
+            final design = MiliDesignTheme.of(context);
             final width = constraints.maxWidth > 920
                 ? 920.0
                 : constraints.maxWidth;
             final topInset = miliHomeTopInset(context);
-            final tabTransition = state.tabTransition.value;
-            final tabDuration = !state.motionEnabled.value
-                ? Duration.zero
-                : switch (tabTransition) {
-                    'fade' => const Duration(milliseconds: 220),
-                    'scale' => const Duration(milliseconds: 300),
-                    'lift' => const Duration(milliseconds: 360),
-                    _ => const Duration(milliseconds: 320),
-                  };
             return Stack(
               children: [
                 Positioned.fill(
-                  child: studio.style != MiliUiStyle.classic
-                      ? ColoredBox(color: studio.ground.bg)
-                      : (state.meshBackground.value
-                            ? BentoBackground(
-                                accent: scheme.primary,
-                                secondary: scheme.secondary,
-                                tertiary: scheme.tertiary,
-                                connected: state.isConnected,
-                                busy: state.isBusy,
-                                failed:
-                                    state.status == VpnStatus.disconnected &&
-                                    state.error != null,
-                                isLight: isLight,
-                              )
-                            : ColoredBox(color: scheme.surface)),
+                  child: state.meshBackground.value && !design.pureBlack && !design.isAir
+                      ? BentoBackground(
+                          accent: scheme.primary,
+                          secondary: scheme.secondary,
+                          tertiary: scheme.tertiary,
+                          connected: state.isConnected,
+                          busy: state.isBusy,
+                          failed:
+                              state.status == VpnStatus.disconnected &&
+                              state.error != null,
+                          isLight: isLight,
+                        )
+                      : ColoredBox(color: design.pageBg),
                 ),
-                // The header itself is fully transparent. The page is taller
-                // than its old clipped viewport and its top edge is masked with
-                // a soft alpha fade, so scrolling cards dissolve under the
-                // header instead of ending on a straight horizontal cut.
                 Positioned.fill(
                   child: Center(
                     child: SizedBox(
@@ -345,75 +389,35 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                             stops: [0.0, fadeStart, fadeEnd, 1.0],
                           ).createShader(rect);
                         },
-                        child: AnimatedSwitcher(
-                          duration: tabDuration,
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (child, anim) {
-                            final curved = CurvedAnimation(
-                              parent: anim,
-                              curve: Curves.easeOutCubic,
-                              reverseCurve: Curves.easeInCubic,
-                            );
-                            final faded = FadeTransition(
-                              opacity: curved,
-                              child: child,
-                            );
-                            return switch (tabTransition) {
-                              'fade' => faded,
-                              'scale' => ScaleTransition(
-                                scale: Tween<double>(
-                                  begin: 0.94,
-                                  end: 1,
-                                ).animate(curved),
-                                child: faded,
-                              ),
-                              'lift' => SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0, 0.045),
-                                  end: Offset.zero,
-                                ).animate(curved),
-                                child: ScaleTransition(
-                                  scale: Tween<double>(
-                                    begin: 0.985,
-                                    end: 1,
-                                  ).animate(curved),
-                                  child: faded,
-                                ),
-                              ),
-                              _ => SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0.045, 0),
-                                  end: Offset.zero,
-                                ).animate(curved),
-                                child: faded,
-                              ),
-                            };
+                        child: PageView(
+                          controller: _pageController,
+                          physics: const BouncingScrollPhysics(),
+                          onPageChanged: (index) {
+                            if (_tab != index) {
+                              if (studio.haptics) HapticFeedback.selectionClick();
+                              setState(() => _tab = index);
+                            }
                           },
-                          child: RepaintBoundary(
-                            key: ValueKey(_tab),
-                            child: switch (_tab) {
-                              0 => studio.style == MiliUiStyle.classic
-                                  ? ExpressiveDashboardTab(
-                                      onOpenScanner: () =>
-                                          setState(() => _tab = 1),
-                                      onOpenSettings: () =>
-                                          setState(() => _tab = 2),
-                                      onManageNodes: () =>
-                                          _showNodeManager(context),
-                                    )
-                                  : MiliStudioDashboard(
-                                      onOpenScanner: () =>
-                                          setState(() => _tab = 1),
-                                      onOpenSettings: () =>
-                                          setState(() => _tab = 2),
-                                      onManageNodes: () =>
-                                          _showNodeManager(context),
-                                    ),
-                              1 => const ExpressiveScannerTab(),
-                              _ => const MiliBettboxSettingsTab(),
-                            },
-                          ),
+                          children: [
+                            RepaintBoundary(
+                              child: ExpressiveDashboardTab(
+                                onOpenScanner: () => _selectTab(2),
+                                onOpenSettings: () => _selectTab(3),
+                                onManageNodes: () => _selectTab(1),
+                              ),
+                            ),
+                            RepaintBoundary(
+                              child: NodesHubTab(
+                                onOpenSettings: () => _selectTab(3),
+                              ),
+                            ),
+                            const RepaintBoundary(
+                              child: ExpressiveScannerTab(),
+                            ),
+                            const RepaintBoundary(
+                              child: MiliBettboxSettingsTab(),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -431,8 +435,8 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
                           colors: [
-                            scheme.surface.withValues(alpha: 0),
-                            scheme.surface.withValues(alpha: 0.88),
+                            design.pageBg.withValues(alpha: 0),
+                            design.pageBg.withValues(alpha: 0.90),
                           ],
                         ),
                       ),
@@ -448,21 +452,16 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             ? null
             : BettboxFloatingNavBar(
                 selectedIndex: _tab,
-                onChanged: (i) => setState(() => _tab = i),
+                onChanged: _selectTab,
                 items: navItems,
                 showLabels: studio.dockLabels,
                 blurEnabled: studio.dockBlur,
                 blurSigma: 8 + studio.dockBlurStrength * 26,
                 haptics: studio.haptics,
-                accentOverride: studio.style == MiliUiStyle.classic
-                    ? null
-                    : studio.accent.color,
-                surfaceOverride: studio.style == MiliUiStyle.classic
-                    ? null
-                    : studio.ground.card,
-                cornerRadius: studio.style == MiliUiStyle.classic
-                    ? 34.0
-                    : studio.cornerRadius.clamp(16.0, 34.0),
+                surfaceOverride: MiliDesignTheme.of(context).pureBlack
+                    ? const Color(0xFF0E1117)
+                    : null,
+                cornerRadius: studio.cornerRadius.clamp(18.0, 34.0),
               ),
         ),
       ),
@@ -475,7 +474,7 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
     final state = AppScope.read(context);
     void goTab(int i) {
       if (!mounted) return;
-      setState(() => _tab = i);
+      _selectTab(i);
     }
 
     unawaited(
@@ -487,16 +486,22 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
           run: () => goTab(0),
         ),
         PaletteAction(
-          icon: Symbols.radar_rounded,
-          label: MiliLocale.t('اسکنر', 'Scanner'),
+          icon: Symbols.hub_rounded,
+          label: MiliLocale.t('نودها', 'Nodes'),
           hint: 'Ctrl+2',
           run: () => goTab(1),
         ),
         PaletteAction(
-          icon: Symbols.tune_rounded,
-          label: MiliLocale.t('تنظیمات', 'Settings'),
+          icon: Symbols.radar_rounded,
+          label: MiliLocale.t('اسکنر', 'Scanner'),
           hint: 'Ctrl+3',
           run: () => goTab(2),
+        ),
+        PaletteAction(
+          icon: Symbols.tune_rounded,
+          label: MiliLocale.t('تنظیمات', 'Settings'),
+          hint: 'Ctrl+4',
+          run: () => goTab(3),
         ),
         PaletteAction(
           icon: Symbols.hub_rounded,

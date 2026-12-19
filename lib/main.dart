@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'desktop/window_setup.dart';
 import 'state/app_state.dart';
+import 'ui/circular_theme_reveal.dart';
 import 'ui/mili_home_shell.dart';
 import 'ui/mili_i18n.dart';
 import 'ui/setup_wizard.dart';
@@ -38,64 +39,73 @@ class MiliApp extends StatelessWidget {
           state.motionEnabled,
           state.pageTransition,
           state.meshBackground,
+          state.uiStudio,
           MiliLocale.code,
         ]),
-        builder: (context, _) => MaterialApp(
-          title: 'MiliConfig',
-          debugShowCheckedModeBanner: false,
-          locale: Locale(MiliLocale.code.value),
-          supportedLocales: [
-            for (final language in MiliLocale.languages) Locale(language.code),
-          ],
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          builder: (context, child) {
-            final media = MediaQuery.of(context);
-            // Keep the phone's accessibility scale, then apply the in-app text-size choice.
-            final systemScale = media.textScaler.scale(14) / 14;
-            return MediaQuery(
-              data: media.copyWith(
-                textScaler: TextScaler.linear(
-                  systemScale * state.fontScale.value,
+        builder: (context, _) {
+          final studio = state.uiStudio.value;
+          return MaterialApp(
+            title: 'MiliConfig',
+            debugShowCheckedModeBanner: false,
+            locale: Locale(MiliLocale.code.value),
+            supportedLocales: [
+              for (final language in MiliLocale.languages) Locale(language.code),
+            ],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            builder: (context, child) {
+              final media = MediaQuery.of(context);
+              // Keep the phone's accessibility scale, then apply fontScale * uiScale.
+              final systemScale = media.textScaler.scale(14) / 14;
+              final combinedScale =
+                  (systemScale * state.fontScale.value * studio.uiScale)
+                      .clamp(0.75, 1.5);
+              return MediaQuery(
+                data: media.copyWith(
+                  textScaler: TextScaler.linear(combinedScale),
+                  disableAnimations:
+                      media.disableAnimations || !state.motionEnabled.value,
                 ),
-                disableAnimations:
-                    media.disableAnimations || !state.motionEnabled.value,
-              ),
-              child: Directionality(
-                textDirection: MiliLocale.direction,
-                child: SafeArea(
-                  top: false,
-                  child: child ?? const SizedBox.shrink(),
+                child: Directionality(
+                  textDirection: MiliLocale.direction,
+                  child: CircularThemeReveal(
+                    child: SafeArea(
+                      top: false,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
-              ),
-            );
-          },
-          theme: buildTheme(
-            Brightness.light,
-            state.themeColor.value,
-            fontFamily: state.fontFamily.value,
-            pageTransition: state.pageTransition.value,
-            motionEnabled: state.motionEnabled.value,
-          ),
-          darkTheme: buildTheme(
-            Brightness.dark,
-            state.themeColor.value,
-            fontFamily: state.fontFamily.value,
-            pageTransition: state.pageTransition.value,
-            motionEnabled: state.motionEnabled.value,
-          ),
-          themeMode: state.themeMode.value,
-          home: const _Root(),
-        ),
+              );
+            },
+            theme: buildTheme(
+              Brightness.light,
+              state.themeColor.value,
+              fontFamily: state.fontFamily.value,
+              pageTransition: state.pageTransition.value,
+              motionEnabled: state.motionEnabled.value,
+              studio: studio,
+            ),
+            darkTheme: buildTheme(
+              Brightness.dark,
+              state.themeColor.value,
+              fontFamily: state.fontFamily.value,
+              pageTransition: state.pageTransition.value,
+              motionEnabled: state.motionEnabled.value,
+              studio: studio,
+            ),
+            themeMode: state.themeMode.value,
+            home: const _Root(),
+          );
+        },
       ),
     );
   }
 }
 
-/// Opens SetupWizard on first launch (with Skip option), then the Bettbox MiliHomeShell.
+/// Opens SetupWizard on first launch (with Skip option), then the MiliHomeShell.
 class _Root extends StatelessWidget {
   const _Root();
 

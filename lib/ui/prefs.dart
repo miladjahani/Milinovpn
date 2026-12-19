@@ -8,7 +8,9 @@ import '../models/settings.dart';
 import '../state/app_state.dart';
 import 'chip_menu.dart';
 import 'expressive.dart';
+import 'm3e_shapes.dart';
 import 'mili_i18n.dart';
+import 'theme.dart';
 
 typedef Validator = String? Function(String value);
 typedef ListValidator = String? Function(List<String> values);
@@ -392,17 +394,16 @@ Widget? _leading(IconData? icon) {
   return Builder(
     builder: (context) {
       final scheme = Theme.of(context).colorScheme;
-      return Container(
-        width: 34,
-        height: 34,
-        decoration: BoxDecoration(
-          color: scheme.primary.withValues(alpha: 0.09),
-          borderRadius: BorderRadius.circular(11),
-          border: Border.all(
-            color: scheme.primary.withValues(alpha: 0.13),
-          ),
+      final design = MiliDesignTheme.of(context);
+      return M3eShapeBadge(
+        shape: design.iconShape,
+        size: 36,
+        backgroundColor: Color.alphaBlend(
+          scheme.primary.withValues(alpha: 0.11),
+          design.insetBg,
         ),
-        child: Icon(icon, size: 19, color: scheme.primary),
+        borderColor: scheme.primary.withValues(alpha: 0.18),
+        child: Icon(icon, size: 18, color: scheme.primary),
       );
     },
   );

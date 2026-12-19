@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import 'country_flag.dart';
 import 'expressive.dart';
 import 'mili_i18n.dart';
+import 'nodes_hub_tab.dart';
 
 /// Native Bowel-style concurrent multi-node category routing for BOTH
 /// Mihomo and Concord cores.
@@ -579,37 +580,30 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                     )
                   else
                     Flexible(
-                      child: ListView.builder(
+                      child: GridView.builder(
                         shrinkWrap: true,
+                        padding: const EdgeInsets.only(top: 6, bottom: 8),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          mainAxisExtent: 74,
+                        ),
                         itemCount: nodes.length,
                         itemBuilder: (context, index) {
                           final node = nodes[index];
                           final current = info?.now == node.name;
-                          return ListTile(
-                            dense: true,
+                          return CompactNodeCard(
+                            title: node.name,
+                            protocol: node.name == 'DIRECT'
+                                ? 'DIRECT'
+                                : node.name == 'REJECT'
+                                ? 'BLOCK'
+                                : engineName,
+                            pingMs: node.delay,
                             selected: current,
-                            leading: Icon(
-                              current
-                                  ? Symbols.check_circle_rounded
-                                  : Symbols.circle_rounded,
-                              size: 20,
-                            ),
-                            title: Text(
-                              node.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            subtitle: Text(
-                              node.delayLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: node.alive
-                                    ? Theme.of(context).colorScheme.primary
-                                    : Theme.of(context).colorScheme.onSurfaceVariant,
-                              ),
-                            ),
                             onTap: () => choose(node.name),
+                            onPingTap: testAll,
                           );
                         },
                       ),

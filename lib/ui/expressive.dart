@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/theme_color.dart';
+import 'm3e_shapes.dart';
+import 'theme.dart';
 
 /// Shared Material Expressive / Bento primitives.
 ///
@@ -61,62 +63,59 @@ class _BentoSurfaceState extends State<BentoSurface> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final design = MiliDesignTheme.of(context);
     final isLight = theme.brightness == Brightness.light;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final tint = widget.accent ?? scheme.primary;
     final interactive = widget.onTap != null && !widget.disabled;
+    final effectiveRadius =
+        widget.radius == kBentoRadius ? design.cardRadius : widget.radius;
     final activeBorder = widget.highlight || _pressed;
     final border = widget.disabled
-        ? scheme.outlineVariant.withValues(alpha: isLight ? 0.45 : 0.32)
+        ? design.cardBorder.withValues(alpha: isLight ? 0.45 : 0.35)
         : (activeBorder
-              ? tint.withValues(alpha: isLight ? 0.52 : 0.48)
-              : scheme.outlineVariant.withValues(alpha: isLight ? 0.85 : 0.62));
+              ? tint.withValues(alpha: isLight ? 0.46 : 0.44)
+              : design.cardBorder);
+
+    final Color fillColor;
+    if (widget.highlight && !widget.disabled) {
+      fillColor = Color.alphaBlend(
+        tint.withValues(
+          alpha: design.isExpressive
+              ? (isLight ? 0.14 : 0.20)
+              : (isLight ? 0.08 : 0.13),
+        ),
+        design.cardBg,
+      );
+    } else if (design.isExpressive && widget.accent != null && !widget.disabled) {
+      fillColor = design.tonalSurface(tint, theme.brightness);
+    } else {
+      fillColor = design.cardBg;
+    }
+
     final decoration = BoxDecoration(
-      borderRadius: BorderRadius.circular(widget.radius),
+      color: fillColor,
+      borderRadius: BorderRadius.circular(effectiveRadius),
       border: Border.all(
         color: border,
-        width: activeBorder ? 1.15 : 0.85,
+        width: activeBorder ? 1.1 : 0.85,
       ),
-      boxShadow: widget.highlight && !widget.disabled
+      boxShadow: isLight && !design.isAir
           ? [
               BoxShadow(
-                color: tint.withValues(alpha: isLight ? 0.10 : 0.14),
-                blurRadius: 20,
-                spreadRadius: -4,
-                offset: const Offset(0, 6),
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
               ),
             ]
           : null,
-      gradient: LinearGradient(
-        begin: AlignmentDirectional.topStart,
-        end: AlignmentDirectional.bottomEnd,
-        colors: widget.highlight && !widget.disabled
-            ? [
-                Color.alphaBlend(
-                  tint.withValues(alpha: isLight ? 0.11 : 0.18),
-                  scheme.surfaceContainer,
-                ),
-                Color.alphaBlend(
-                  tint.withValues(alpha: isLight ? 0.04 : 0.07),
-                  scheme.surfaceContainerLow,
-                ),
-              ]
-            : [
-                scheme.surfaceContainer.withValues(
-                  alpha: isLight ? 0.95 : 0.86,
-                ),
-                scheme.surfaceContainerLow.withValues(
-                  alpha: isLight ? 0.87 : 0.78,
-                ),
-              ],
-      ),
     );
 
     final content = Padding(padding: widget.padding, child: widget.child);
     final inner = AnimatedContainer(
       duration: reduceMotion
           ? Duration.zero
-          : const Duration(milliseconds: 220),
+          : const Duration(milliseconds: 200),
       curve: Curves.easeOutCubic,
       decoration: decoration,
       child: Material(
@@ -124,10 +123,10 @@ class _BentoSurfaceState extends State<BentoSurface> {
         child: !interactive
             ? content
             : InkWell(
-                borderRadius: BorderRadius.circular(widget.radius),
+                borderRadius: BorderRadius.circular(effectiveRadius),
                 onHighlightChanged: _setPressed,
                 onTap: () {
-                  HapticFeedback.selectionClick();
+                  if (design.haptics) HapticFeedback.selectionClick();
                   widget.onTap!();
                 },
                 overlayColor: WidgetStatePropertyAll(
@@ -184,18 +183,16 @@ class BentoIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
     final tint = color ?? scheme.primary;
-    return Container(
-      width: box,
-      height: box,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(box * .34),
-        color: Color.alphaBlend(
-          tint.withValues(alpha: filled ? 0.26 : 0.13),
-          scheme.surfaceContainerHigh,
-        ),
-        border: Border.all(color: tint.withValues(alpha: 0.22)),
+    return M3eShapeBadge(
+      shape: design.iconShape,
+      size: box,
+      backgroundColor: Color.alphaBlend(
+        tint.withValues(alpha: filled ? 0.24 : 0.13),
+        design.insetBg,
       ),
+      borderColor: tint.withValues(alpha: 0.22),
       child: Icon(
         icon,
         size: size,
@@ -707,67 +704,10 @@ class ExpressivePageBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isLight = theme.brightness == Brightness.light;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.surface,
-            Color.alphaBlend(
-              scheme.primary.withValues(alpha: isLight ? 0.035 : 0.055),
-              scheme.surface,
-            ),
-            scheme.surface,
-          ],
-        ),
-      ),
-      child: Stack(
-        children: [
-          PositionedDirectional(
-            top: -120,
-            end: -80,
-            child: IgnorePointer(
-              child: Container(
-                width: 280,
-                height: 280,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      scheme.primary.withValues(alpha: isLight ? 0.07 : 0.10),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          PositionedDirectional(
-            bottom: -140,
-            start: -100,
-            child: IgnorePointer(
-              child: Container(
-                width: 300,
-                height: 300,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      scheme.tertiary.withValues(alpha: isLight ? 0.05 : 0.07),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          child,
-        ],
-      ),
+    final design = MiliDesignTheme.of(context);
+    return ColoredBox(
+      color: design.pageBg,
+      child: child,
     );
   }
 }

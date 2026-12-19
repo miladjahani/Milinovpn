@@ -1,0 +1,959 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:material_symbols_icons/symbols.dart';
+
+import '../models/settings.dart';
+import '../services/mihomo_controller.dart';
+import '../state/app_state.dart';
+import 'cf_accounts_page.dart';
+import 'chain_proxies_page.dart';
+import 'concord_page.dart';
+import 'country_flag.dart';
+import 'expressive.dart';
+import 'm3e_shapes.dart';
+import 'mihomo_page.dart';
+import 'mihomo_routes_page.dart';
+import 'mili_i18n.dart';
+import 'theme.dart';
+
+/// Infers a 2-letter ISO country code from a node name (e.g. `DE-10`, `US-7`,
+/// `FI-1`, `Germany`, `Netherlands`) for crisp vector [CountryFlagBadge] display.
+String _chainProtocol(String link) {
+  final trimmed = link.trim().toLowerCase();
+  if (trimmed.startsWith('vless://')) return 'VLESS';
+  if (trimmed.startsWith('vmess://')) return 'VMESS';
+  if (trimmed.startsWith('trojan://')) return 'TROJAN';
+  if (trimmed.startsWith('ss://')) return 'SS';
+  if (trimmed.startsWith('socks')) return 'SOCKS';
+  if (trimmed.startsWith('http')) return 'HTTP';
+  if (trimmed.contains('[interface]')) return 'WG';
+  return 'PROXY';
+}
+
+String? inferCountryFromNodeName(String raw) {
+  final upper = raw.toUpperCase();
+  const known = {
+    'DE', 'US', 'NL', 'FI', 'GB', 'UK', 'FR', 'JP', 'SG', 'TR', 'SE', 'CA',
+    'CH', 'AE', 'HK', 'KR', 'AU', 'IT', 'ES', 'PL', 'AT', 'BE', 'NO', 'DK',
+    'IE', 'CZ', 'RO', 'BG', 'RU', 'UA', 'IN', 'BR', 'MX', 'TW', 'IR',
+  };
+  final tokenMatch = RegExp(r'(?:^|[\s\-_|#\[\(])([A-Z]{2})(?:$|[\s\-_|\d#\]\)])')
+      .firstMatch(upper);
+  if (tokenMatch != null) {
+    var code = tokenMatch.group(1)!;
+    if (code == 'UK') code = 'GB';
+    if (known.contains(code)) return code;
+  }
+  const names = {
+    'GERMANY': 'DE',
+    'FRANKFURT': 'DE',
+    'UNITED STATES': 'US',
+    'AMERICA': 'US',
+    'NETHERLANDS': 'NL',
+    'AMSTERDAM': 'NL',
+    'FINLAND': 'FI',
+    'HELSINKI': 'FI',
+    'LONDON': 'GB',
+    'BRITAIN': 'GB',
+    'FRANCE': 'FR',
+    'PARIS': 'FR',
+    'JAPAN': 'JP',
+    'TOKYO': 'JP',
+    'SINGAPORE': 'SG',
+    'TURKEY': 'TR',
+    'ISTANBUL': 'TR',
+    'SWEDEN': 'SE',
+    'CANADA': 'CA',
+    'SWITZERLAND': 'CH',
+    'ZURICH': 'CH',
+    'DUBAI': 'AE',
+    'HONG KONG': 'HK',
+    'KOREA': 'KR',
+    'AUSTRALIA': 'AU',
+  };
+  for (final entry in names.entries) {
+    if (upper.contains(entry.key)) return entry.value;
+  }
+  return null;
+}
+
+/// Unified compact framed node card used across Nodes Hub, Chain Proxies,
+/// and Multi-Node Category Routing pickers (supports 1, 2, or 3 columns).
+class CompactNodeCard extends StatelessWidget {
+  final String title;
+  final String protocol;
+  final String? countryCode;
+  final int? pingMs;
+  final bool selected;
+  final bool testing;
+  final bool dense;
+  final VoidCallback? onTap;
+  final VoidCallback? onPingTap;
+  final VoidCallback? onLongPress;
+
+  const CompactNodeCard({
+    super.key,
+    required this.title,
+    required this.protocol,
+    this.countryCode,
+    this.pingMs,
+    this.selected = false,
+    this.testing = false,
+    this.dense = false,
+    this.onTap,
+    this.onPingTap,
+    this.onLongPress,
+  });
+
+  Color _pingColor(ColorScheme scheme) {
+    if (pingMs == null || pingMs! <= 0) return scheme.onSurfaceVariant;
+    if (pingMs! < 250) return const Color(0xFF2EAD68);
+    if (pingMs! < 550) return const Color(0xFFD9952B);
+    return const Color(0xFFD95850);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final isLight = theme.brightness == Brightness.light;
+    final radius = (design.cardRadius - 8).clamp(12.0, 20.0);
+    final pingCol = _pingColor(scheme);
+    final code = countryCode ?? inferCountryFromNodeName(title);
+
+    final bg = selected
+        ? Color.alphaBlend(
+            scheme.primary.withValues(alpha: isLight ? 0.12 : 0.20),
+            design.cardBg,
+          )
+        : (design.isExpressive
+              ? Color.alphaBlend(
+                  scheme.primary.withValues(alpha: isLight ? 0.03 : 0.05),
+                  design.cardBg,
+                )
+              : design.cardBg);
+
+    final borderCol = selected
+        ? scheme.primary.withValues(alpha: isLight ? 0.65 : 0.72)
+        : design.cardBorder;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: borderCol,
+          width: selected ? 1.45 : 0.85,
+        ),
+        boxShadow: isLight && !design.isAir
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.035),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(radius),
+          onTap: onTap == null
+              ? null
+              : () {
+                  if (design.haptics) HapticFeedback.selectionClick();
+                  onTap!();
+                },
+          onLongPress: onLongPress,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? 9 : 11,
+              vertical: dense ? 8 : 10,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    CountryFlagBadge.small(countryCode: code),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: dense ? 11 : 12,
+                          fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+                          color: selected ? scheme.primary : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (selected) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Symbols.check_circle_rounded,
+                        size: dense ? 13 : 15,
+                        color: scheme.primary,
+                        fill: 1,
+                      ),
+                    ],
+                  ],
+                ),
+                SizedBox(height: dense ? 6 : 8),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: design.insetBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          protocol,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: dense ? 9 : 9.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (testing)
+                      SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: scheme.primary,
+                        ),
+                      )
+                    else if (pingMs != null && pingMs! > 0)
+                      GestureDetector(
+                        onTap: onPingTap,
+                        child: Text(
+                          '$pingMs ms',
+                          style: TextStyle(
+                            fontSize: dense ? 9.5 : 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: pingCol,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      )
+                    else
+                      GestureDetector(
+                        onTap: onPingTap,
+                        child: Icon(
+                          Symbols.bolt_rounded,
+                          size: dense ? 15 : 16,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// First-class Nodes Hub tab giving fast 1-tap access to every node across
+/// Xray (Workers + Chain Proxies), Concord, and Mihomo cores.
+class NodesHubTab extends StatefulWidget {
+  final VoidCallback? onOpenSettings;
+  const NodesHubTab({super.key, this.onOpenSettings});
+
+  @override
+  State<NodesHubTab> createState() => _NodesHubTabState();
+}
+
+class _NodesHubTabState extends State<NodesHubTab> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+  String _xrayFilter = 'all'; // all | workers | chains
+  List<MihomoGroupInfo> _groups = const [];
+  String? _selectedGroup;
+  bool _loadingGroups = false;
+  bool _testingAll = false;
+  String? _lastLoadedEngine;
+  bool _lastConnected = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadClashGroups({bool silent = false}) async {
+    if (!MihomoController.isSupported) return;
+    if (!silent && mounted) setState(() => _loadingGroups = true);
+    final groups = await MihomoController.groups();
+    if (!mounted) return;
+    setState(() {
+      _groups = groups;
+      _loadingGroups = false;
+      if (_selectedGroup == null ||
+          !groups.any((g) => g.name == _selectedGroup)) {
+        _selectedGroup = groups.isNotEmpty ? groups.first.name : null;
+      }
+    });
+  }
+
+  Future<void> _testActiveGroup() async {
+    if (_testingAll || _selectedGroup == null) return;
+    setState(() => _testingAll = true);
+    final fresh = await MihomoController.testGroup(_selectedGroup!);
+    if (!mounted) return;
+    setState(() {
+      _groups = fresh;
+      _testingAll = false;
+    });
+  }
+
+  void _cycleColumns(AppState state) {
+    final prefs = state.uiStudio.value;
+    if (!prefs.multiColumnNodes) {
+      state.setUiStudio(prefs.copyWith(multiColumnNodes: true, nodeColumns: 2));
+    } else if (prefs.nodeColumns == 2) {
+      state.setUiStudio(prefs.copyWith(multiColumnNodes: true, nodeColumns: 3));
+    } else {
+      state.setUiStudio(prefs.copyWith(multiColumnNodes: false));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+
+    // Refresh Clash/Concord groups automatically when switching to a clash core or connecting.
+    if (state.isClashLike &&
+        (_lastLoadedEngine != state.engine || _lastConnected != state.isConnected)) {
+      _lastLoadedEngine = state.engine;
+      _lastConnected = state.isConnected;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadClashGroups(silent: _groups.isNotEmpty);
+      });
+    }
+
+    final cols = design.nodeColumns;
+    final dense = cols >= 3;
+
+    return Stack(
+      children: [
+        ListView(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            miliHomeTopInset(context) + 6,
+            16,
+            116,
+          ),
+          children: [
+            // Header row + column toggle
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        MiliLocale.t('نودها و پروکسی‌ها', 'Nodes & Proxies'),
+                        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        state.isConcord
+                            ? MiliLocale.t('هسته Concord · انتخاب سریع نود', 'Concord core · Quick node switch')
+                            : state.isMihomo
+                            ? MiliLocale.t('هسته Mihomo · انتخاب سریع نود', 'Mihomo core · Quick node switch')
+                            : MiliLocale.t('هسته Xray · ورکرها و زنجیره پروکسی', 'Xray core · Workers & Chain proxies'),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Column grid toggle (1 / 2 / 3)
+                Material(
+                  color: design.cardBg,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: design.cardBorder),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      if (design.haptics) HapticFeedback.selectionClick();
+                      _cycleColumns(state);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            cols == 1
+                                ? Symbols.view_agenda_rounded
+                                : cols == 2
+                                ? Symbols.grid_view_rounded
+                                : Symbols.apps_rounded,
+                            size: 16,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '$cols',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Core selector pill bar (Xray / Concord / Mihomo)
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: design.cardBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: design.cardBorder),
+              ),
+              child: Row(
+                children: [
+                  for (final entry in const [
+                    ('xray', 'Xray', Symbols.bolt_rounded),
+                    ('concord', 'Concord', Symbols.hub_rounded),
+                    ('mihomo', 'Mihomo', Symbols.route_rounded),
+                  ])
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          if (design.haptics) HapticFeedback.selectionClick();
+                          state.setEngine(entry.$1);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: state.engine == entry.$1
+                                ? scheme.primaryContainer
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                entry.$3,
+                                size: 15,
+                                color: state.engine == entry.$1
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                entry.$2,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: state.engine == entry.$1
+                                      ? FontWeight.w800
+                                      : FontWeight.w600,
+                                  color: state.engine == entry.$1
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            // Search bar
+            BentoSearchField(
+              hint: MiliLocale.t('جستجوی نام نود، کشور یا پروتکل…', 'Search node, country or protocol…'),
+              value: _query,
+              controller: _search,
+              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+              onClear: () {
+                _search.clear();
+                setState(() => _query = '');
+              },
+            ),
+            const SizedBox(height: 12),
+
+            if (state.isClashLike)
+              ..._buildClashBody(context, state, cols, dense)
+            else
+              ..._buildXrayBody(context, state, cols, dense),
+          ],
+        ),
+
+        // Floating Latency Test FAB (matches Bettbox/FlClash UX)
+        PositionedDirectional(
+          end: 18,
+          bottom: 100,
+          child: FloatingActionButton.extended(
+            heroTag: 'nodes-hub-ping-fab',
+            onPressed: state.isClashLike
+                ? (_testingAll ? null : _testActiveGroup)
+                : (state.pinging ? null : state.testPing),
+            backgroundColor: design.cardBg,
+            foregroundColor: scheme.primary,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+              side: BorderSide(color: scheme.primary.withValues(alpha: 0.35)),
+            ),
+            icon: (_testingAll || state.pinging)
+                ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: scheme.primary,
+                    ),
+                  )
+                : const Icon(Symbols.monitor_heart_rounded, size: 19),
+            label: Text(
+              MiliLocale.t('تست تأخیر', 'Test latency'),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buildXrayBody(
+    BuildContext context,
+    AppState state,
+    int cols,
+    bool dense,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final deployments = state.deployments;
+    final chains = state.profile.chains;
+    final selectedKey = state.selected == null
+        ? null
+        : AppState.deploymentKey(
+            state.selected!.account,
+            state.selected!.deployment,
+          );
+    final activeChainId =
+        state.exitNode == ExitNode.chain ? state.exitChain?.id : null;
+
+    final filteredDeployments = deployments.where((e) {
+      if (_xrayFilter == 'chains') return false;
+      if (_query.isEmpty) return true;
+      final hay = '${e.deployment.host} ${e.account.name} ${e.deployment.type.name}'.toLowerCase();
+      return hay.contains(_query);
+    }).toList();
+
+    final filteredChains = chains.where((c) {
+      if (_xrayFilter == 'workers') return false;
+      if (_query.isEmpty) return true;
+      final hay = '${c.name} ${_chainProtocol(c.link)}'.toLowerCase();
+      return hay.contains(_query);
+    }).toList();
+
+    return [
+      // Filter chips + Quick actions
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _FilterPill(
+              label: '${MiliLocale.t('همه', 'All')} (${deployments.length + chains.length})',
+              selected: _xrayFilter == 'all',
+              onTap: () => setState(() => _xrayFilter = 'all'),
+            ),
+            const SizedBox(width: 7),
+            _FilterPill(
+              label: '${MiliLocale.t('ورکرها', 'Workers')} (${deployments.length})',
+              selected: _xrayFilter == 'workers',
+              onTap: () => setState(() => _xrayFilter = 'workers'),
+            ),
+            const SizedBox(width: 7),
+            _FilterPill(
+              label: '${MiliLocale.t('زنجیره پروکسی', 'Chain Proxies')} (${chains.length})',
+              selected: _xrayFilter == 'chains',
+              onTap: () => setState(() => _xrayFilter = 'chains'),
+            ),
+            const SizedBox(width: 7),
+            ActionChip(
+              avatar: Icon(Symbols.add_rounded, size: 15, color: scheme.primary),
+              label: Text(
+                MiliLocale.t('مدیریت زنجیره‌ها', 'Manage chains'),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ChainProxiesPage()),
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+
+      if (filteredDeployments.isNotEmpty) ...[
+        BentoSectionLabel(
+          MiliLocale.t('ورکرها و دامنه‌های کلودفلر', 'Cloudflare Workers & Pages'),
+          icon: Symbols.cloud_done_rounded,
+          trailing: TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CfAccountsPage()),
+            ),
+            child: Text(MiliLocale.t('اکانت‌ها', 'Accounts')),
+          ),
+        ),
+        _buildResponsiveGrid(
+          cols: cols,
+          children: [
+            for (final item in filteredDeployments)
+              CompactNodeCard(
+                title: item.deployment.host,
+                protocol: state.device.workerProtocol.toUpperCase(),
+                selected:
+                    AppState.deploymentKey(item.account, item.deployment) ==
+                        selectedKey &&
+                    state.exitNode != ExitNode.chain,
+                pingMs: AppState.deploymentKey(item.account, item.deployment) ==
+                        selectedKey
+                    ? state.pingMs
+                    : null,
+                dense: dense,
+                onTap: () {
+                  state.selectDeployment(item.account, item.deployment);
+                  if (state.exitNode == ExitNode.chain) {
+                    state.setExitNode(ExitNode.direct);
+                  }
+                },
+                onPingTap: state.isConnected ? state.testPing : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+      ],
+
+      if (filteredChains.isNotEmpty) ...[
+        BentoSectionLabel(
+          MiliLocale.t('زنجیره پروکسی (خروجی)', 'Chain Proxies (Exit)'),
+          icon: Symbols.link_rounded,
+        ),
+        _buildResponsiveGrid(
+          cols: cols,
+          children: [
+            for (final chain in filteredChains)
+              CompactNodeCard(
+                title: chain.name,
+                protocol: _chainProtocol(chain.link),
+                selected: chain.id == activeChainId,
+                pingMs: chain.id == activeChainId ? state.pingMs : null,
+                dense: dense,
+                onTap: () {
+                  state.setExitChain(chain);
+                  state.setExitNode(ExitNode.chain);
+                },
+                onPingTap: state.isConnected ? state.testPing : null,
+              ),
+          ],
+        ),
+      ],
+
+      if (filteredDeployments.isEmpty && filteredChains.isEmpty)
+        BentoSurface(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              M3eShapeBadge(
+                shape: design.iconShape,
+                size: 52,
+                backgroundColor: scheme.primary.withValues(alpha: 0.12),
+                child: Icon(Symbols.dns_rounded, color: scheme.primary),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                MiliLocale.t('نودی یافت نشد', 'No nodes found'),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                MiliLocale.t(
+                  'از بخش اکانت‌های کلودفلر یا زنجیره پروکسی نود اضافه کنید.',
+                  'Add a worker or chain proxy to see nodes here.',
+                ),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _buildClashBody(
+    BuildContext context,
+    AppState state,
+    int cols,
+    bool dense,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final engineName = state.isConcord ? 'Concord' : 'Mihomo';
+    final subsCount = state.isConcord
+        ? state.concordSubscriptions.length
+        : state.mihomoSubscriptions.length;
+
+    final activeGroup = _groups
+        .where((g) => g.name == _selectedGroup)
+        .firstOrNull;
+    final nodes = (activeGroup?.nodes ?? const <MihomoNodeInfo>[]).where((n) {
+      if (_query.isEmpty) return true;
+      return n.name.toLowerCase().contains(_query);
+    }).toList();
+
+    return [
+      // Quick bar: Subscriptions + Multi-Node Category Routing + Refresh
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            ActionChip(
+              avatar: Icon(Symbols.subscriptions_rounded, size: 15, color: scheme.primary),
+              label: Text(
+                '${MiliLocale.t('اشتراک‌ها', 'Subscriptions')} ($subsCount)',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => state.isConcord
+                      ? const ConcordPage()
+                      : const MihomoPage(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 7),
+            ActionChip(
+              avatar: Icon(Symbols.alt_route_rounded, size: 15, color: design.toneTeal),
+              label: Text(
+                MiliLocale.t('مسیریابی چندنوده', 'Multi-Node Routes'),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const MihomoRoutesPage()),
+              ),
+            ),
+            const SizedBox(width: 7),
+            ActionChip(
+              avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
+              label: Text(
+                MiliLocale.t('بروزرسانی', 'Refresh'),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              onPressed: _loadingGroups ? null : () => _loadClashGroups(),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+
+      // Proxy group pills (e.g. MILI, MILI-AI, MILI-STREAMING, ...)
+      if (_groups.isNotEmpty) ...[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final g in _groups) ...[
+                _FilterPill(
+                  label: '${g.name} (${g.nodes.length})',
+                  selected: g.name == _selectedGroup,
+                  onTap: () => setState(() => _selectedGroup = g.name),
+                ),
+                const SizedBox(width: 7),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+
+      if (_loadingGroups && _groups.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 42),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (nodes.isEmpty)
+        BentoSurface(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              M3eShapeBadge(
+                shape: design.iconShape,
+                size: 52,
+                backgroundColor: scheme.primary.withValues(alpha: 0.12),
+                child: Icon(Symbols.hub_rounded, color: scheme.primary),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                state.isConnected
+                    ? MiliLocale.t('نودی در این گروه یافت نشد', 'No nodes in this group')
+                    : MiliLocale.t(
+                        'برای مشاهده و تست نودهای $engineName ابتدا متصل شوید',
+                        'Connect to load and switch $engineName nodes',
+                      ),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              if (!state.isConnected)
+                FilledButton.icon(
+                  onPressed: state.isBusy ? null : state.toggle,
+                  icon: const Icon(Symbols.play_arrow_rounded, size: 18),
+                  label: Text(MiliLocale.t('اتصال با $engineName', 'Connect with $engineName')),
+                ),
+            ],
+          ),
+        )
+      else
+        _buildResponsiveGrid(
+          cols: cols,
+          children: [
+            for (final node in nodes)
+              CompactNodeCard(
+                title: node.name,
+                protocol: node.name == 'DIRECT'
+                    ? 'DIRECT'
+                    : node.name == 'REJECT'
+                    ? 'BLOCK'
+                    : engineName,
+                pingMs: node.delay,
+                selected: activeGroup?.now == node.name,
+                dense: dense,
+                onTap: () async {
+                  if (_selectedGroup == null) return;
+                  final ok = await MihomoController.select(
+                    _selectedGroup!,
+                    node.name,
+                  );
+                  if (ok && mounted) {
+                    await _loadClashGroups(silent: true);
+                  }
+                },
+                onPingTap: _testingAll ? null : _testActiveGroup,
+              ),
+          ],
+        ),
+    ];
+  }
+
+  Widget _buildResponsiveGrid({
+    required int cols,
+    required List<Widget> children,
+  }) {
+    const gap = 9.0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final itemWidth = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        final itemHeight = cols >= 3 ? 72.0 : (cols == 2 ? 78.0 : 68.0);
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final child in children)
+              SizedBox(
+                width: itemWidth,
+                height: itemHeight,
+                child: child,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    return Material(
+      color: selected ? scheme.primaryContainer : design.cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.48)
+              : design.cardBorder,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          if (design.haptics) HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              color: selected ? scheme.primary : scheme.onSurface,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

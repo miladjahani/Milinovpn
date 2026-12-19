@@ -29,7 +29,10 @@ import 'format.dart';
 import 'fragments_page.dart';
 import 'interface_settings_page.dart';
 import 'log_page.dart';
+import 'm3e_shapes.dart';
 import 'mili_i18n.dart';
+import 'staggered_bento_grid.dart';
+import 'theme.dart';
 import 'mili_toolbox_page.dart';
 import 'windows_tunnel_page.dart';
 import 'noises_page.dart';
@@ -423,117 +426,131 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
         ],
         LayoutBuilder(
           builder: (context, constraints) {
+            final design = MiliDesignTheme.of(context);
             final width = constraints.maxWidth;
             final half = (width - kBentoGap) / 2;
-            // Compute row placement so half-width cards never sit orphaned in
-            // an awkward half-empty row during normal view mode, and every
-            // non-hero card keeps a fixed outer height while its internal
-            // content scales dynamically to fit.
-            final specs = <({String id, BentoSize bento, bool expandFull})>[];
-            double rowCols = 0;
+
+            // Keep the hero connection card as a flexible-height full-width
+            // top block when it sits first and spans both columns, so dynamic
+            // errors or slide-to-connect controls never clip.
+            Widget? heroWidget;
+            final gridCards = <String>[];
             for (var i = 0; i < cards.length; i++) {
               final id = cards[i];
               final bento = BentoSize.parse(state.device.dashboardSizes[id]);
-              final cols = bento.columns;
-              if (!_editMode && cols < 1.99) {
-                if (rowCols + cols > 2.01) {
-                  if (specs.isNotEmpty && rowCols < 1.99) {
-                    final prev = specs.removeLast();
-                    specs.add((id: prev.id, bento: prev.bento, expandFull: true));
-                  }
-                  rowCols = cols;
-                } else {
-                  rowCols += cols;
-                }
-                specs.add((id: id, bento: bento, expandFull: false));
-                if (rowCols >= 1.99) rowCols = 0;
-              } else {
-                if (!_editMode && rowCols > 0 && rowCols < 1.99 && specs.isNotEmpty) {
-                  final prev = specs.removeLast();
-                  specs.add((id: prev.id, bento: prev.bento, expandFull: true));
-                }
-                rowCols = 0;
-                specs.add((id: id, bento: bento, expandFull: false));
-              }
-            }
-            if (!_editMode && rowCols > 0 && rowCols < 1.99 && specs.isNotEmpty) {
-              final last = specs.removeLast();
-              specs.add((id: last.id, bento: last.bento, expandFull: true));
-            }
-
-            final children = <Widget>[];
-            for (final spec in specs) {
-              final id = spec.id;
-              final effectiveBento = spec.expandFull
-                  ? BentoSize(2.0, spec.bento.rows)
-                  : spec.bento;
-              final cardWidth = effectiveBento.width(width, kBentoGap);
-              final cardWidget = _buildCard(
-                context,
-                state,
-                id,
-                compact: effectiveBento.compact,
-                size: effectiveBento,
-              );
-              final sizedChild = id == 'connection'
-                  ? ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: effectiveBento.minHeight,
-                      ),
-                      child: cardWidget,
-                    )
-                  : SizedBox(
-                      width: cardWidth,
-                      height: effectiveBento.minHeight,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: LayoutBuilder(
-                          builder: (context, cardBox) => FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.center,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minWidth: cardBox.maxWidth,
-                                maxWidth: cardBox.maxWidth,
-                                minHeight: cardBox.maxHeight,
-                              ),
-                              child: cardWidget,
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-              children.add(
-                _BentoEditSlot(
+              if (i == 0 && id == 'connection' && bento.columns > 1.25) {
+                final heroCard = _buildCard(
+                  context,
+                  state,
+                  id,
+                  compact: false,
+                  size: BentoSize(2.0, bento.rows),
+                );
+                heroWidget = _BentoEditSlot(
                   key: ValueKey(id),
                   id: id,
-                  width: cardWidth,
+                  width: width,
                   editing: _editMode,
                   animate: state.motionEnabled.value,
                   onMove: (from) => _moveCard(state, from, id),
                   onResize: () => _setSize(context, state, id),
                   onHide: () => _hideCard(state, id),
-                  child: sizedChild,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: bento.minHeight),
+                    child: heroCard,
+                  ),
+                );
+              } else {
+                gridCards.add(id);
+              }
+            }
+
+            final staggeredItems = <MiliStaggeredBentoItem>[];
+            for (final id in gridCards) {
+              final bento = BentoSize.parse(state.device.dashboardSizes[id]);
+              final spanCols = bento.columns <= 1.25 ? 1 : 2;
+              final effectiveBento = BentoSize(spanCols.toDouble(), bento.rows);
+              final cardWidth = spanCols == 1 ? half : width;
+              final cardHeight = bento.minHeight;
+              final cardWidget = _buildCard(
+                context,
+                state,
+                id,
+                compact: spanCols == 1,
+                size: effectiveBento,
+              );
+              final framedChild = SizedBox(
+                width: cardWidth,
+                height: cardHeight,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(design.cardRadius),
+                  child: LayoutBuilder(
+                    builder: (context, cardBox) => FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: cardBox.maxWidth,
+                          maxWidth: cardBox.maxWidth,
+                          minHeight: cardBox.maxHeight,
+                        ),
+                        child: cardWidget,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+              staggeredItems.add(
+                MiliStaggeredBentoItem(
+                  id: id,
+                  spanCols: spanCols,
+                  height: cardHeight,
+                  child: _BentoEditSlot(
+                    key: ValueKey(id),
+                    id: id,
+                    width: cardWidth,
+                    editing: _editMode,
+                    animate: state.motionEnabled.value,
+                    onMove: (from) => _moveCard(state, from, id),
+                    onResize: () => _setSize(context, state, id),
+                    onHide: () => _hideCard(state, id),
+                    child: framedChild,
+                  ),
                 ),
               );
             }
-            if (_editMode) {
-              for (final id in hidden) {
-                children.add(
-                  SizedBox(
-                    width: half,
-                    child: _HiddenCardSlot(
-                      id: id,
-                      onAdd: () => _addCard(state, id),
-                    ),
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (heroWidget != null) ...[
+                  heroWidget,
+                  if (staggeredItems.isNotEmpty) const SizedBox(height: kBentoGap),
+                ],
+                if (staggeredItems.isNotEmpty)
+                  MiliStaggeredBentoGrid(
+                    items: staggeredItems,
+                    gap: kBentoGap,
+                    animate: state.motionEnabled.value,
                   ),
-                );
-              }
-            }
-            return Wrap(
-              spacing: kBentoGap,
-              runSpacing: kBentoGap,
-              children: children,
+                if (_editMode && hidden.isNotEmpty) ...[
+                  const SizedBox(height: kBentoGap),
+                  Wrap(
+                    spacing: kBentoGap,
+                    runSpacing: kBentoGap,
+                    children: [
+                      for (final id in hidden)
+                        SizedBox(
+                          width: half,
+                          child: _HiddenCardSlot(
+                            id: id,
+                            onAdd: () => _addCard(state, id),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
             );
           },
         ),
@@ -1330,46 +1347,86 @@ class _DashboardCardFrame extends StatelessWidget {
     this.action,
   });
 
+  Color _expressiveTone(MiliDesignTheme design) {
+    if (accent != null) return accent!;
+    final tones = [
+      design.toneIndigo,
+      design.toneTeal,
+      design.tonePlum,
+      design.toneSage,
+      design.toneTerracotta,
+      design.toneSlate,
+    ];
+    return tones[title.hashCode.abs() % tones.length];
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final tone = design.isExpressive ? _expressiveTone(design) : accent;
+    final iconColor = design.isExpressive
+        ? tone!
+        : (highlight ? (accent ?? scheme.primary) : scheme.onSurfaceVariant);
+
     return BentoSurface(
       onTap: disabled ? null : onTap,
       highlight: highlight && !disabled,
       disabled: disabled,
-      accent: accent,
+      accent: tone,
       padding: const EdgeInsets.fromLTRB(15, 13, 15, 15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Row(
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: highlight
-                    ? (accent ?? scheme.primary)
-                    : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurfaceVariant,
-                  ),
+          if (design.isExpressive && !disabled)
+            PositionedDirectional(
+              end: -14,
+              bottom: -16,
+              child: IgnorePointer(
+                child: M3eWatermarkShape(
+                  shape: design.iconShape,
+                  size: 66,
+                  color: tone!.withValues(alpha: 0.08),
                 ),
               ),
-              if (action != null) action!,
+            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  if (design.isExpressive) ...[
+                    M3eShapeBadge(
+                      shape: design.iconShape,
+                      size: 28,
+                      backgroundColor: tone!.withValues(alpha: 0.16),
+                      child: Icon(icon, size: 15, color: iconColor),
+                    ),
+                    const SizedBox(width: 8),
+                  ] else ...[
+                    Icon(icon, size: 16, color: iconColor),
+                    const SizedBox(width: 6),
+                  ],
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (action != null) action!,
+                ],
+              ),
+              const SizedBox(height: 11),
+              child,
             ],
           ),
-          const SizedBox(height: 11),
-          child,
         ],
       ),
     );
@@ -1742,13 +1799,99 @@ class _ConnectionCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 13),
+          if (MiliDesignTheme.of(context).isExpressive && !compact && !isDesktopPlatform) ...[
+            const SizedBox(height: 12),
+            MiliSlideToConnectBar(
+              connected: connected,
+              busy: busy,
+              pingMs: state.pingMs,
+              onToggle: state.toggle,
+            ),
+          ],
+          if (connected &&
+              (MiliDesignTheme.of(context).showSpeedUnderConnect ||
+                  MiliDesignTheme.of(context).showTimerUnderConnect)) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (context) {
+                final design = MiliDesignTheme.of(context);
+                final ms = state.pingMs;
+                final waveColor = !design.pingColoredWave || ms == null || ms <= 0
+                    ? scheme.primary
+                    : (ms < 250
+                          ? const Color(0xFF34C77B)
+                          : (ms < 550
+                                ? const Color(0xFFE8A838)
+                                : const Color(0xFFE0645C)));
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: design.insetBg,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: design.cardBorder, width: 0.8),
+                  ),
+                  child: Row(
+                    children: [
+                      if (design.showSpeedUnderConnect) ...[
+                        Icon(Symbols.arrow_downward_rounded, size: 13, color: waveColor),
+                        const SizedBox(width: 3),
+                        Text(
+                          '${formatBytes(state.downSpeed)}/s',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: scheme.onSurface,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(Symbols.arrow_upward_rounded, size: 13, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 2),
+                        Text(
+                          '${formatBytes(state.upSpeed)}/s',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: M3eWavyLine(
+                          color: waveColor.withValues(alpha: 0.65),
+                          amplitude: 2.2,
+                          wavelength: 18,
+                          strokeWidth: 1.8,
+                          height: 12,
+                        ),
+                      ),
+                      if (design.showTimerUnderConnect) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          elapsed,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: waveColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+          const SizedBox(height: 12),
           Material(
-            color: scheme.surfaceContainerHigh.withValues(alpha: 0.56),
+            color: MiliDesignTheme.of(context).insetBg,
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: state.isClashLike ? openEngine : onManageNodes,
+              onTap: onManageNodes,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
                 child: Row(
