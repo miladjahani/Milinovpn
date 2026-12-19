@@ -9,6 +9,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../desktop/command_palette.dart';
 import '../desktop/desktop_frame.dart';
 import '../models/settings.dart';
+import '../models/ui_studio_prefs.dart';
 import '../platform_support.dart';
 import '../services/chain_proxy.dart';
 import '../services/easy_mode.dart';
@@ -26,6 +27,7 @@ import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
 import 'country_flag.dart';
 import 'dashboard_page.dart';
+import 'obsidian_dashboard.dart';
 import 'engine_capabilities.dart';
 import 'exit_locations_page.dart';
 import 'expressive.dart';
@@ -198,7 +200,9 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
 
     return ValueListenableBuilder<String>(
       valueListenable: MiliLocale.code,
-      builder: (context, _, __) => CallbackShortcuts(
+      builder: (context, _, __) => ValueListenableBuilder<UiStudioPrefs>(
+        valueListenable: AppScope.of(context).uiStudio,
+        builder: (context, studio, ___) => CallbackShortcuts(
         bindings: {
           if (isDesktopPlatform) ...{
             const SingleActivator(LogicalKeyboardKey.digit1, control: true): () =>
@@ -294,19 +298,21 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
             return Stack(
               children: [
                 Positioned.fill(
-                  child: state.meshBackground.value
-                      ? BentoBackground(
-                          accent: scheme.primary,
-                          secondary: scheme.secondary,
-                          tertiary: scheme.tertiary,
-                          connected: state.isConnected,
-                          busy: state.isBusy,
-                          failed:
-                              state.status == VpnStatus.disconnected &&
-                              state.error != null,
-                          isLight: isLight,
-                        )
-                      : ColoredBox(color: scheme.surface),
+                  child: studio.style != MiliUiStyle.classic
+                      ? ColoredBox(color: studio.ground.bg)
+                      : (state.meshBackground.value
+                            ? BentoBackground(
+                                accent: scheme.primary,
+                                secondary: scheme.secondary,
+                                tertiary: scheme.tertiary,
+                                connected: state.isConnected,
+                                busy: state.isBusy,
+                                failed:
+                                    state.status == VpnStatus.disconnected &&
+                                    state.error != null,
+                                isLight: isLight,
+                              )
+                            : ColoredBox(color: scheme.surface)),
                 ),
                 // The header itself is fully transparent. The page is taller
                 // than its old clipped viewport and its top edge is masked with
@@ -387,11 +393,23 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                           child: RepaintBoundary(
                             key: ValueKey(_tab),
                             child: switch (_tab) {
-                              0 => ExpressiveDashboardTab(
-                                onOpenScanner: () => setState(() => _tab = 1),
-                                onOpenSettings: () => setState(() => _tab = 2),
-                                onManageNodes: () => _showNodeManager(context),
-                              ),
+                              0 => studio.style == MiliUiStyle.classic
+                                  ? ExpressiveDashboardTab(
+                                      onOpenScanner: () =>
+                                          setState(() => _tab = 1),
+                                      onOpenSettings: () =>
+                                          setState(() => _tab = 2),
+                                      onManageNodes: () =>
+                                          _showNodeManager(context),
+                                    )
+                                  : MiliStudioDashboard(
+                                      onOpenScanner: () =>
+                                          setState(() => _tab = 1),
+                                      onOpenSettings: () =>
+                                          setState(() => _tab = 2),
+                                      onManageNodes: () =>
+                                          _showNodeManager(context),
+                                    ),
                               1 => const ExpressiveScannerTab(),
                               _ => const MiliBettboxSettingsTab(),
                             },
@@ -432,8 +450,22 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                 selectedIndex: _tab,
                 onChanged: (i) => setState(() => _tab = i),
                 items: navItems,
+                showLabels: studio.dockLabels,
+                blurEnabled: studio.dockBlur,
+                blurSigma: 8 + studio.dockBlurStrength * 26,
+                haptics: studio.haptics,
+                accentOverride: studio.style == MiliUiStyle.classic
+                    ? null
+                    : studio.accent.color,
+                surfaceOverride: studio.style == MiliUiStyle.classic
+                    ? null
+                    : studio.ground.card,
+                cornerRadius: studio.style == MiliUiStyle.classic
+                    ? 34.0
+                    : studio.cornerRadius.clamp(16.0, 34.0),
               ),
         ),
+      ),
       ),
     );
   }

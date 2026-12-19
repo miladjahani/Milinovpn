@@ -8,6 +8,7 @@ import 'expressive.dart';
 import 'mili_i18n.dart';
 import 'prefs.dart';
 import 'theme.dart';
+import 'ui_studio_settings_section.dart';
 
 /// A dedicated, rich home for appearance and motion settings. The main Settings page links
 /// here from a prominent card at the top instead of exposing a few bare rows.
@@ -54,6 +55,7 @@ class InterfaceSettingsPage extends StatelessWidget {
           state.pageTransition,
           state.tabTransition,
           state.meshBackground,
+          state.uiStudio,
         ]),
         builder: (context, _) {
           final scheme = Theme.of(context).colorScheme;
@@ -74,6 +76,7 @@ class InterfaceSettingsPage extends StatelessWidget {
                   icon: Symbols.phone_iphone_rounded,
                 ),
                 _PreviewCard(state: state, colorName: _colorName),
+                UiStudioSettingsSection(state: state),
                 SectionHeader(
                   MiliLocale.t('تم و رنگ', 'Theme & color'),
                   icon: Symbols.palette_rounded,

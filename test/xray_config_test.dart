@@ -282,18 +282,34 @@ void main() {
     dump('worker_best', c);
   });
 
-  test('Shadowsocks uses aes-256-gcm, the AEAD cipher the worker speaks', () async {
+  test('Shadowsocks uses flat v26 settings with aes-256-gcm', () async {
     final c = (await builder({}, {
       'connection': {'workerProtocol': 'shadowsocks_ws'},
     }).build(ConnectionMode.worker)).config;
     final proxy = (c['outbounds'] as List).first as Map;
     expect(proxy['protocol'], 'shadowsocks');
-    final servers = proxy['settings']['servers'] as List;
-    expect(servers, hasLength(1));
-    expect(servers.first['method'], 'aes-256-gcm');
-    expect(servers.first['password'], uuid);
+    final settings = proxy['settings'] as Map;
+    expect(settings.containsKey('servers'), isFalse);
+    expect(settings['address'], isNotEmpty);
+    expect(settings['port'], isA<int>());
+    expect(settings['method'], 'aes-256-gcm');
+    expect(settings['password'], uuid);
     expect(proxy['streamSettings']['network'], 'ws');
     expect(proxy['streamSettings']['wsSettings']['path'], '/$uuid/ss?ed=2560');
+  });
+
+  test('Trojan over WS uses flat v26 settings without legacy servers list', () async {
+    final c = (await builder({}, {
+      'connection': {'workerProtocol': 'trojan_ws'},
+    }).build(ConnectionMode.worker)).config;
+    final proxy = (c['outbounds'] as List).first as Map;
+    expect(proxy['protocol'], 'trojan');
+    final settings = proxy['settings'] as Map;
+    expect(settings.containsKey('servers'), isFalse);
+    expect(settings['address'], isNotEmpty);
+    expect(settings['port'], isA<int>());
+    expect(settings['password'], uuid);
+    expect(proxy['streamSettings']['network'], 'ws');
   });
 
   test('XHTTP is stream-one and Xray gets the trailing-slash path', () async {

@@ -299,6 +299,17 @@ jobs:
             echo "::error::The bundled Xray core is missing"
             exit 1
           fi
+          # Mihomo (Clash.Meta) core for Linux (same version as Windows/Android).
+          MIHOMO_VERSION=v1.19.34
+          mkdir -p "dist/$name/engines/mihomo"
+          curl -fsSL --retry 3 -o /tmp/mihomo.gz \
+            "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_VERSION/mihomo-linux-amd64-$MIHOMO_VERSION.gz"
+          gunzip -c /tmp/mihomo.gz > "dist/$name/engines/mihomo/mihomo"
+          chmod +x "dist/$name/engines/mihomo/mihomo"
+          if [ ! -x "dist/$name/engines/mihomo/mihomo" ]; then
+            echo "::error::The bundled Mihomo core is missing"
+            exit 1
+          fi
           # Concord (Rust proxy core, prebuilt binary — zero Rust build overhead).
           mkdir -p "dist/$name/engines/concord"
           curl -fsSL --retry 3 -o "dist/$name/engines/concord/concord" \

@@ -40,22 +40,24 @@ class MihomoVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED) return
+            if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED && !MihomoCore.isTunRunning()) return
+            // Immediately release the TUN socket so a blocked setup/connect never stalls stop.
+            MihomoCore.forceStop()
             try {
                 context.startService(
                     Intent(context, MihomoVpnService::class.java).setAction(ACTION_STOP),
                 )
             } catch (e: RuntimeException) {
-                // The service could not start (background limits, dead process): tear the
-                // core down from here so the old TUN never stays behind.
                 Log.w(TAG, "Mihomo stop service failed; stopping the core directly", e)
-                MihomoCore.stopTun()
+                MihomoCore.forceStop()
                 MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
             }
         }
     }
 
     private val worker = Executors.newSingleThreadExecutor()
+    private val stopExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
     private var tun: ParcelFileDescriptor? = null
 
     /** The core's TUN callbacks must not implement TunInterface on the service itself:
@@ -90,7 +92,12 @@ class MihomoVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
-            dispatchToWorker { stopVpn() }
+            // Run stop on its own executor so it never queues behind a slow startVpn()/setup().
+            try {
+                stopExecutor.execute { stopVpn() }
+            } catch (_: RejectedExecutionException) {
+                stopVpn()
+            }
             return START_NOT_STICKY
         }
         stopRequested = false
@@ -121,15 +128,20 @@ class MihomoVpnService : VpnService() {
             // Android has a single TUN slot. Stop the Xray tunnel before asking for this one.
             if (CoreManager.state != CoreManager.State.DISCONNECTED) {
                 MiliVpnService.stop(this)
-                val deadline = System.currentTimeMillis() + 10_000
+                val deadline = System.currentTimeMillis() + 5_000
                 while (CoreManager.state != CoreManager.State.DISCONNECTED &&
                     System.currentTimeMillis() < deadline
                 ) {
                     Thread.sleep(100)
                 }
                 if (CoreManager.state != CoreManager.State.DISCONNECTED) {
-                    fail("Main VPN is still connected. Stop it, then connect Mihomo.")
-                    return
+                    Log.w(TAG, "Main VPN did not stop in time; forcing clean core teardown")
+                    try {
+                        if (CoreManager.controller.isRunning) CoreManager.controller.stop()
+                    } catch (_: Exception) {
+                    }
+                    CoreManager.setState(CoreManager.State.DISCONNECTED)
+                    Thread.sleep(200)
                 }
             }
 
@@ -203,6 +215,7 @@ class MihomoVpnService : VpnService() {
             MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
         }
         worker.shutdownNow()
+        stopExecutor.shutdownNow()
         super.onDestroy()
     }
 

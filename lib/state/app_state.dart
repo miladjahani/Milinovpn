@@ -21,6 +21,7 @@ import '../models/mihomo_routes.dart';
 import '../services/mihomo_controller.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
+import '../models/ui_studio_prefs.dart';
 import '../platform_support.dart';
 import '../services/chain_proxy.dart';
 import '../services/cloudflare_api.dart';
@@ -58,6 +59,7 @@ class AppState extends ChangeNotifier {
   static const _kMihomoSubs = 'mihomoSubscriptions';
   static const _kConcordSubs = 'concordSubscriptions';
   static const _kMihomoRoutes = 'mihomoRoutes';
+  static const _kUiStudio = 'ui_studio_prefs_v1';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
   static const _kProtonIdentity = 'protonIdentity';
   static const _kProtonProfiles = 'protonProfiles';
@@ -176,6 +178,7 @@ class AppState extends ChangeNotifier {
   final pageTransition = ValueNotifier<String>('fade');
   final tabTransition = ValueNotifier<String>('slide');
   final meshBackground = ValueNotifier<bool>(true);
+  final uiStudio = ValueNotifier<UiStudioPrefs>(UiStudioPrefs.defaults);
 
   VpnStatus status = VpnStatus.disconnected;
 
@@ -715,8 +718,20 @@ class AppState extends ChangeNotifier {
 
   void setMeshBackground(bool value) => write('device.ui.mesh', value);
 
+  Future<void> setUiStudio(UiStudioPrefs next) async {
+    uiStudio.value = next;
+    if (_ready) {
+      await _prefs.setString(_kUiStudio, next.encode());
+    }
+    notifyListeners();
+  }
+
   /// Restores the visual preferences without touching profiles, accounts or routing.
   void resetAppearance() {
+    uiStudio.value = UiStudioPrefs.defaults;
+    if (_ready) {
+      unawaited(_prefs.remove(_kUiStudio));
+    }
     _setDevice(
       device
           .updated('theme.color', ThemeColor.neon.name)
@@ -860,6 +875,7 @@ class AppState extends ChangeNotifier {
         .updated('vless', null);
     device = DeviceSettings.fromJson(_decodeMap(_prefs.getString(_kDevice)));
     mihomoRoutes = MihomoRoutes.decode(_prefs.getString(_kMihomoRoutes));
+    uiStudio.value = UiStudioPrefs.decode(_prefs.getString(_kUiStudio));
     mihomoProviderInfo = MihomoProviderInfo.decodeMap(
       _prefs.getString(_kMihomoProviderInfo),
     );
@@ -1337,13 +1353,14 @@ class AppState extends ChangeNotifier {
     final groups = await MihomoController.groups();
     if (!isConnected || !_isClashEngine(runningEngine)) return;
     final next = <String, ({String? node, IpInfo? ip})>{};
-    for (final entry in MihomoConfigBuilder.routeListenerPorts.entries) {
+    final portMap = MihomoConfigBuilder.listenerPortsFor(mihomoRoutes);
+    for (final entry in portMap.entries) {
       final route = mihomoRoutes.group(entry.key);
       if (!route.enabled) continue;
       String? node;
       for (final group in groups) {
         if (group.name == route.groupName ||
-            group.name == MihomoConfigBuilder.failoverName(route.id)) {
+            group.name == MihomoConfigBuilder.failoverName(route.safeKey)) {
           node ??= group.now;
         }
       }
@@ -1402,14 +1419,24 @@ class AppState extends ChangeNotifier {
 
   Future<void> disconnect() async {
     if (!VpnChannel.isSupported) return _disconnectDesktop();
-    // Stop the engine that is running, not the one the selector shows now.
+    // Stop the engine that is running AND defensively stop the alternate service
+    // if it lingered in the background, so neither Mihomo/Concord nor Xray can stay stuck.
     final running = _activeEngine ?? engine;
     final wasClash = _isClashEngine(running);
     try {
       await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
-    } catch (_) {
-      // The core may already be gone; the UI must not stay "connected".
-    }
+    } catch (_) {}
+    try {
+      if (wasClash) {
+        if (await VpnChannel.state() != VpnStatus.disconnected) {
+          await VpnChannel.stop();
+        }
+      } else {
+        if ((await MihomoChannel.status()).state != 'disconnected') {
+          await MihomoChannel.stop();
+        }
+      }
+    } catch (_) {}
     await _waitForNativeStop(mihomo: wasClash);
     _clearSession();
     notifyListeners();

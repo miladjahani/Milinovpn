@@ -1084,13 +1084,24 @@ class ConcordConfigBuilder {
       }
     }
 
-    // Per-purpose route groups (AI, Streaming, Dev, Social).
+    // Concurrent multi-node category groups (built-in + custom Bowel-style categories).
+    final portMap = MihomoConfigBuilder.listenerPortsFor(plan);
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;
-      if (!hasNodes) break;
+      if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
+        final action = route.mode == MihomoRouteMode.direct ? 'DIRECT' : 'REJECT';
+        for (final domain in plan.domainsOf(route)) {
+          rules.writeln('  - DOMAIN-SUFFIX,$domain,$action');
+        }
+        for (final cidr in plan.ipCidrsOf(route)) {
+          rules.writeln('  - IP-CIDR,$cidr,$action,no-resolve');
+        }
+        continue;
+      }
+      if (!hasNodes) continue;
       final label = route.groupName;
-      final autoLabel = MihomoConfigBuilder.autoName(route.id);
-      final failoverLabel = MihomoConfigBuilder.failoverName(route.id);
+      final autoLabel = MihomoConfigBuilder.autoName(route.safeKey);
+      final failoverLabel = MihomoConfigBuilder.failoverName(route.safeKey);
 
       groups
         ..writeln('  - name: $autoLabel')
@@ -1164,10 +1175,10 @@ class ConcordConfigBuilder {
         ruleTarget = failoverLabel;
       }
 
-      final port = MihomoConfigBuilder.routeListenerPorts[route.id];
+      final port = portMap[route.id];
       if (port != null) {
         listeners
-          ..writeln('  - name: mili-${route.id}')
+          ..writeln('  - name: mili-${route.safeKey.toLowerCase()}')
           ..writeln('    type: mixed')
           ..writeln('    listen: 127.0.0.1')
           ..writeln('    port: $port')
@@ -1175,6 +1186,9 @@ class ConcordConfigBuilder {
       }
       for (final domain in plan.domainsOf(route)) {
         rules.writeln('  - DOMAIN-SUFFIX,$domain,$ruleTarget');
+      }
+      for (final cidr in plan.ipCidrsOf(route)) {
+        rules.writeln('  - IP-CIDR,$cidr,$ruleTarget,no-resolve');
       }
     }
 

@@ -754,28 +754,35 @@ class WindowsMihomo {
 
   Future<void> stop() async {
     final process = _process;
-    if (process == null) return;
     _stopping = true;
     _process = null;
-    if (WindowsEngines.isWindows) {
+    if (process != null) {
+      if (WindowsEngines.isWindows) {
+        try {
+          await Process.run(
+            'taskkill',
+            ['/PID', '${process.pid}', '/T', '/F'],
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      } else {
+        try {
+          process.kill(ProcessSignal.sigterm);
+        } catch (_) {}
+      }
       try {
-        await Process.run(
-          'taskkill',
-          ['/PID', '${process.pid}', '/T', '/F'],
-        ).timeout(const Duration(seconds: 5));
+        await process.exitCode.timeout(const Duration(seconds: 2));
       } catch (_) {
-        // Fall through to kill().
+        try {
+          process.kill(ProcessSignal.sigkill);
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {}
       }
     }
-    try {
-      process.kill();
-    } catch (_) {
-      // Already gone.
-    }
-    try {
-      await process.exitCode.timeout(const Duration(seconds: 4));
-    } catch (_) {
-      process.kill(ProcessSignal.sigkill);
+    if (!WindowsEngines.isWindows) {
+      try {
+        final work = WindowsEngines.runtimeDir('mihomo').path;
+        await Process.run('pkill', ['-9', '-f', work]).timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
     _stopping = false;
   }
@@ -930,24 +937,35 @@ class WindowsConcord {
 
   Future<void> stop() async {
     final process = _process;
-    if (process == null) return;
     _stopping = true;
     _process = null;
-    if (Platform.isWindows) {
+    if (process != null) {
+      if (Platform.isWindows) {
+        try {
+          await Process.run(
+            'taskkill',
+            ['/PID', '${process.pid}', '/T', '/F'],
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      } else {
+        try {
+          process.kill(ProcessSignal.sigterm);
+        } catch (_) {}
+      }
       try {
-        await Process.run(
-          'taskkill',
-          ['/PID', '${process.pid}', '/T', '/F'],
-        ).timeout(const Duration(seconds: 5));
-      } catch (_) {}
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        try {
+          process.kill(ProcessSignal.sigkill);
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {}
+      }
     }
-    try {
-      process.kill();
-    } catch (_) {}
-    try {
-      await process.exitCode.timeout(const Duration(seconds: 4));
-    } catch (_) {
-      process.kill(ProcessSignal.sigkill);
+    if (!Platform.isWindows) {
+      try {
+        final work = WindowsEngines.runtimeDir('concord').path;
+        await Process.run('pkill', ['-9', '-f', work]).timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
     _stopping = false;
   }

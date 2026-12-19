@@ -65,6 +65,26 @@ class MihomoConfigBuilder {
     'social': 7896,
   };
 
+  /// Returns a unique local listener port for any category (built-in or custom).
+  /// Built-ins keep 7893..7896; custom categories start at 7899 (skipping 7898 Concord mixed).
+  static Map<String, int> listenerPortsFor(MihomoRoutes plan) {
+    final map = <String, int>{};
+    var nextCustomPort = 7899;
+    for (final route in plan.groups) {
+      if (route.isGlobal || !route.enabled) continue;
+      if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
+        continue;
+      }
+      final builtIn = routeListenerPorts[route.id];
+      if (builtIn != null) {
+        map[route.id] = builtIn;
+      } else {
+        map[route.id] = nextCustomPort++;
+      }
+    }
+    return map;
+  }
+
   /// The global mixed port (also WindowsEngines.mihomoMixedPort).
   static const globalListenerPort = 7892;
 
@@ -252,12 +272,23 @@ tun:
     }
 
     final rules = StringBuffer();
+    final portMap = listenerPortsFor(plan);
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;
-      if (!hasNodes) break;
+      if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
+        final action = route.mode == MihomoRouteMode.direct ? 'DIRECT' : 'REJECT';
+        for (final domain in plan.domainsOf(route)) {
+          rules.writeln('  - DOMAIN-SUFFIX,$domain,$action');
+        }
+        for (final cidr in plan.ipCidrsOf(route)) {
+          rules.writeln('  - IP-CIDR,$cidr,$action,no-resolve');
+        }
+        continue;
+      }
+      if (!hasNodes) continue;
       final label = route.groupName;
-      final autoLabel = autoName(route.id);
-      final failoverLabel = failoverName(route.id);
+      final autoLabel = autoName(route.safeKey);
+      final failoverLabel = failoverName(route.safeKey);
       // A hand-picked node can die while the tunnel stays up, and a `select`
       // group never moves by itself. Every route therefore carries a url-test
       // companion that is never lazy, so a dead node is replaced quickly.
@@ -332,10 +363,10 @@ tun:
       }
 
       // A dedicated local port per purpose route, for its own exit IP.
-      final port = routeListenerPorts[route.id];
+      final port = portMap[route.id];
       if (port != null) {
         listeners
-          ..writeln('  - name: mili-${route.id}')
+          ..writeln('  - name: mili-${route.safeKey.toLowerCase()}')
           ..writeln('    type: mixed')
           ..writeln('    listen: 127.0.0.1')
           ..writeln('    port: $port')
@@ -343,6 +374,9 @@ tun:
       }
       for (final domain in plan.domainsOf(route)) {
         rules.writeln('  - DOMAIN-SUFFIX,$domain,$ruleTarget');
+      }
+      for (final cidr in plan.ipCidrsOf(route)) {
+        rules.writeln('  - IP-CIDR,$cidr,$ruleTarget,no-resolve');
       }
     }
     rules.writeln('  - MATCH,$groupName');

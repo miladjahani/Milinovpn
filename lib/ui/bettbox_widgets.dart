@@ -377,34 +377,53 @@ class BettboxFloatingNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onChanged;
   final List<({IconData icon, String label})> items;
+  final bool showLabels;
+  final bool blurEnabled;
+  final double blurSigma;
+  final bool haptics;
+  final Color? accentOverride;
+  final Color? surfaceOverride;
+  final double cornerRadius;
 
   const BettboxFloatingNavBar({
     super.key,
     required this.selectedIndex,
     required this.onChanged,
     required this.items,
+    this.showLabels = true,
+    this.blurEnabled = true,
+    this.blurSigma = 26.0,
+    this.haptics = true,
+    this.accentOverride,
+    this.surfaceOverride,
+    this.cornerRadius = 34.0,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isLight = theme.brightness == Brightness.light;
+    final isLight = surfaceOverride == null && theme.brightness == Brightness.light;
+    final accent = accentOverride ?? scheme.primary;
+    final baseSurface = surfaceOverride ?? scheme.surfaceContainerHigh;
     final barBg = isLight
-        ? Colors.white.withValues(alpha: 0.82)
+        ? Colors.white.withValues(alpha: blurEnabled ? 0.82 : 0.96)
         : Color.alphaBlend(
-            scheme.primary.withValues(alpha: 0.06),
-            scheme.surfaceContainerHigh,
-          ).withValues(alpha: 0.82);
+            accent.withValues(alpha: 0.06),
+            baseSurface,
+          ).withValues(alpha: blurEnabled ? 0.84 : 0.97);
+    final radius = cornerRadius.clamp(16.0, 34.0);
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
         child: RepaintBoundary(
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(34),
+            borderRadius: BorderRadius.circular(radius),
             child: BackdropFilter(
-              filter: ui.ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+              filter: blurEnabled
+                  ? ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma)
+                  : ui.ImageFilter.blur(sigmaX: 0.001, sigmaY: 0.001),
               child: Container(
                 height: 68,
                 decoration: BoxDecoration(
@@ -414,12 +433,12 @@ class BettboxFloatingNavBar extends StatelessWidget {
                     colors: [
                       barBg,
                       Color.alphaBlend(
-                        scheme.primary.withValues(alpha: isLight ? 0.035 : 0.09),
+                        accent.withValues(alpha: isLight ? 0.035 : 0.09),
                         barBg,
                       ),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(34),
+                  borderRadius: BorderRadius.circular(radius),
                   border: Border.all(
                     color: scheme.onSurface.withValues(
                       alpha: isLight ? 0.10 : 0.16,
@@ -435,7 +454,7 @@ class BettboxFloatingNavBar extends StatelessWidget {
                       offset: const Offset(0, 10),
                     ),
                     BoxShadow(
-                      color: scheme.primary.withValues(alpha: 0.10),
+                      color: accent.withValues(alpha: 0.10),
                       blurRadius: 20,
                       spreadRadius: -4,
                     ),
@@ -495,11 +514,13 @@ class BettboxFloatingNavBar extends StatelessWidget {
                                 child: _NavPillItem(
                                   icon: items[i].icon,
                                   label: items[i].label,
-                                  compact: items.length > 4,
+                                  compact: items.length > 4 || !showLabels,
+                                  showLabel: showLabels,
+                                  accentOverride: accentOverride,
                                   selected: i == selectedIndex,
                                   onTap: () {
                                     if (i != selectedIndex) {
-                                      HapticFeedback.selectionClick();
+                                      if (haptics) HapticFeedback.selectionClick();
                                       onChanged(i);
                                     }
                                   },
@@ -649,6 +670,8 @@ class _NavPillItem extends StatelessWidget {
   final String label;
   final bool selected;
   final bool compact;
+  final bool showLabel;
+  final Color? accentOverride;
   final VoidCallback onTap;
 
   const _NavPillItem({
@@ -657,6 +680,8 @@ class _NavPillItem extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.compact = false,
+    this.showLabel = true,
+    this.accentOverride,
   });
 
   @override
@@ -689,7 +714,9 @@ class _NavPillItem extends StatelessWidget {
                     icon,
                     size: selected ? 21 : 19,
                     fill: selected ? 1 : 0,
-                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                    color: selected
+                        ? (accentOverride ?? scheme.primary)
+                        : scheme.onSurfaceVariant,
                   ),
                 ),
                 AnimatedSwitcher(
@@ -718,7 +745,7 @@ class _NavPillItem extends StatelessWidget {
                       ),
                     ),
                   ),
-                  child: selected
+                  child: (selected && showLabel)
                       ? Padding(
                           key: ValueKey('nav-label-$label'),
                           padding: const EdgeInsetsDirectional.only(start: 6),

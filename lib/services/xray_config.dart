@@ -1620,25 +1620,22 @@ class XrayConfigBuilder {
     final Map<String, dynamic> xraySettings;
     if (proto == 'trojan_ws') {
       xrayProtocol = 'trojan';
+      // Xray-core v26+ uses flat outbound settings (address, port, password)
+      // instead of the removed legacy `servers` list wrapper.
       xraySettings = {
-        'servers': [
-          {'address': address, 'port': port, 'password': uuid},
-        ],
+        'address': address,
+        'port': port,
+        'password': uuid,
       };
     } else if (proto == 'shadowsocks_ws') {
       xrayProtocol = 'shadowsocks';
-      // Xray-core's shadowsocks implementation rejects CipherType_NONE ("Unsupported
-      // cipher"), which is why the old "none" setting never connected. The worker implements
-      // this classic AEAD cipher (aes-256-gcm, EVP_BytesToKey + HKDF-SHA1, length chunks).
+      // Xray-core v26+ uses flat outbound settings (address, port, method, password)
+      // and rejects CipherType_NONE. The worker implements classic AEAD aes-256-gcm.
       xraySettings = {
-        'servers': [
-          {
-            'address': address,
-            'port': port,
-            'method': 'aes-256-gcm',
-            'password': uuid,
-          },
-        ],
+        'address': address,
+        'port': port,
+        'method': 'aes-256-gcm',
+        'password': uuid,
       };
     } else {
       xrayProtocol = 'vless';

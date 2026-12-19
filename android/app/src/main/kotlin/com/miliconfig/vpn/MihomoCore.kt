@@ -62,6 +62,7 @@ object MihomoCore {
     private const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
 
     private val lock = Any()
+    private val tunLock = Any()
 
     @Volatile
     private var loaded = false
@@ -71,6 +72,8 @@ object MihomoCore {
 
     @Volatile
     private var tunRunning = false
+
+    fun isTunRunning(): Boolean = tunRunning
 
     fun profileDir(context: Context): File =
         File(context.filesDir, DIR).apply {
@@ -155,14 +158,22 @@ object MihomoCore {
         }
     }
 
-    fun stopTun() = synchronized(lock) {
-        if (!loaded || !tunRunning) return
+    fun stopTun() = synchronized(tunLock) {
+        if (!loaded) {
+            tunRunning = false
+            return
+        }
         try {
             Clash.stopTun()
         } catch (_: Exception) {
         } finally {
             tunRunning = false
         }
+    }
+
+    /** Immediately tears down the Mihomo TUN without waiting on a slow setup() lock. */
+    fun forceStop() {
+        stopTun()
     }
 
     /** Runs one mihomo action and returns its `data` field as text. */

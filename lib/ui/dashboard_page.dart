@@ -425,10 +425,84 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
           builder: (context, constraints) {
             final width = constraints.maxWidth;
             final half = (width - kBentoGap) / 2;
-            final children = <Widget>[];
-            for (final id in cards) {
+            // Compute row placement so half-width cards never sit orphaned in
+            // an awkward half-empty row during normal view mode, and every
+            // non-hero card keeps a fixed outer height while its internal
+            // content scales dynamically to fit.
+            final specs = <({String id, BentoSize bento, bool expandFull})>[];
+            double rowCols = 0;
+            for (var i = 0; i < cards.length; i++) {
+              final id = cards[i];
               final bento = BentoSize.parse(state.device.dashboardSizes[id]);
-              final cardWidth = bento.width(width, kBentoGap);
+              final cols = bento.columns;
+              if (!_editMode && cols < 1.99) {
+                if (rowCols + cols > 2.01) {
+                  if (specs.isNotEmpty && rowCols < 1.99) {
+                    final prev = specs.removeLast();
+                    specs.add((id: prev.id, bento: prev.bento, expandFull: true));
+                  }
+                  rowCols = cols;
+                } else {
+                  rowCols += cols;
+                }
+                specs.add((id: id, bento: bento, expandFull: false));
+                if (rowCols >= 1.99) rowCols = 0;
+              } else {
+                if (!_editMode && rowCols > 0 && rowCols < 1.99 && specs.isNotEmpty) {
+                  final prev = specs.removeLast();
+                  specs.add((id: prev.id, bento: prev.bento, expandFull: true));
+                }
+                rowCols = 0;
+                specs.add((id: id, bento: bento, expandFull: false));
+              }
+            }
+            if (!_editMode && rowCols > 0 && rowCols < 1.99 && specs.isNotEmpty) {
+              final last = specs.removeLast();
+              specs.add((id: last.id, bento: last.bento, expandFull: true));
+            }
+
+            final children = <Widget>[];
+            for (final spec in specs) {
+              final id = spec.id;
+              final effectiveBento = spec.expandFull
+                  ? BentoSize(2.0, spec.bento.rows)
+                  : spec.bento;
+              final cardWidth = effectiveBento.width(width, kBentoGap);
+              final cardWidget = _buildCard(
+                context,
+                state,
+                id,
+                compact: effectiveBento.compact,
+                size: effectiveBento,
+              );
+              final sizedChild = id == 'connection'
+                  ? ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: effectiveBento.minHeight,
+                      ),
+                      child: cardWidget,
+                    )
+                  : SizedBox(
+                      width: cardWidth,
+                      height: effectiveBento.minHeight,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(24),
+                        child: LayoutBuilder(
+                          builder: (context, cardBox) => FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.center,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minWidth: cardBox.maxWidth,
+                                maxWidth: cardBox.maxWidth,
+                                minHeight: cardBox.maxHeight,
+                              ),
+                              child: cardWidget,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
               children.add(
                 _BentoEditSlot(
                   key: ValueKey(id),
@@ -439,16 +513,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                   onMove: (from) => _moveCard(state, from, id),
                   onResize: () => _setSize(context, state, id),
                   onHide: () => _hideCard(state, id),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: bento.minHeight),
-                    child: _buildCard(
-                      context,
-                      state,
-                      id,
-                      compact: bento.compact,
-                      size: bento,
-                    ),
-                  ),
+                  child: sizedChild,
                 ),
               );
             }

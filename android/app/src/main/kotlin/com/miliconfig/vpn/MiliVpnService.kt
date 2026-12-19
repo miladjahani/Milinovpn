@@ -152,15 +152,19 @@ class MiliVpnService : VpnService() {
         }
         // Android allows one TUN slot: stop a running Mihomo tunnel and wait until it is
         // really gone before this service creates its own.
-        if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+        if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED || MihomoCore.isTunRunning()) {
             MihomoVpnService.stop(this)
-            val deadline = System.currentTimeMillis() + 10_000
-            while (MihomoStatus.state != MihomoStatus.State.DISCONNECTED && System.currentTimeMillis() < deadline) {
+            val deadline = System.currentTimeMillis() + 4_000
+            while ((MihomoStatus.state != MihomoStatus.State.DISCONNECTED || MihomoCore.isTunRunning()) &&
+                System.currentTimeMillis() < deadline
+            ) {
                 Thread.sleep(100)
             }
-            if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
-                fail("Mihomo VPN is still connected. Stop it, then connect again.")
-                return
+            if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED || MihomoCore.isTunRunning()) {
+                Log.w(TAG, "Mihomo VPN did not report disconnected in time; forcing TUN teardown")
+                MihomoCore.forceStop()
+                MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
+                Thread.sleep(250)
             }
         }
         val config = ConfigStore.loadConfig(this)?.let { CoreLog.attach(this, it) }
