@@ -2234,7 +2234,7 @@ class _NetworkCard extends StatefulWidget {
 class _NetworkCardState extends State<_NetworkCard> {
   bool _revealed = false;
   bool _systemVpnActive = false;
-  MyIps? _directIps;
+  IpInfo? _directIp;
   bool _probingDirect = false;
 
   static const _maskedIp = '•••.•••.•••.•••';
@@ -2266,8 +2266,8 @@ class _NetworkCardState extends State<_NetworkCard> {
     if (!_probingDirect && widget.state.myIps?.primary == null) {
       _probingDirect = true;
       try {
-        final fetched = await fetchMyIps();
-        if (mounted) setState(() => _directIps = fetched);
+        final fetched = await fetchDirectIpInfo();
+        if (mounted) setState(() => _directIp = fetched);
       } catch (_) {
       } finally {
         _probingDirect = false;
@@ -2278,7 +2278,7 @@ class _NetworkCardState extends State<_NetworkCard> {
   void _toggleReveal() {
     HapticFeedback.mediumImpact();
     setState(() => _revealed = !_revealed);
-    if (_revealed && widget.state.myIps?.primary == null && _directIps == null) {
+    if (_revealed && widget.state.myIps?.primary == null && _directIp == null) {
       unawaited(_probeNetworkPresence());
     }
   }
@@ -2288,7 +2288,7 @@ class _NetworkCardState extends State<_NetworkCard> {
     final state = widget.state;
     final compact = widget.compact;
     final scheme = Theme.of(context).colorScheme;
-    final ip = state.myIps?.primary ?? _directIps?.primary;
+    final ip = state.myIps?.primary ?? _directIp;
     final countryCode = ip?.country ?? '';
     final place = ip?.place ?? '';
     final network = ip?.network ?? '';
@@ -3513,8 +3513,13 @@ class _IpHealthCheckContentState extends State<_IpHealthCheckContent> {
     setState(() => _running = true);
     try {
       final port = widget.state.isConnected ? widget.state.activeProxyPort : null;
-      final fetched = await fetchMyIps(proxyPort: port);
-      if (fetched.primary != null) _ip = fetched.primary;
+      if (port != null) {
+        final fetched = await fetchMyIps(proxyPort: port);
+        if (fetched.primary != null) _ip = fetched.primary;
+      } else {
+        final direct = await fetchDirectIpInfo();
+        if (direct != null) _ip = direct;
+      }
     } catch (_) {}
 
     try {
@@ -3620,7 +3625,7 @@ class _IpHealthCheckContentState extends State<_IpHealthCheckContent> {
                   row(
                     MiliLocale.t('موقعیت و شبکه', 'Location & ASN'),
                     (_ip?.place.isNotEmpty ?? false)
-                        ? '${_ip!.place}${_ip!.network.isEmpty ? '' : ' · ${_ip!.network}'}'
+                        ? '${_ip!.place}${(_ip!.network ?? '').isEmpty ? '' : ' · ${_ip!.network}'}'
                         : '—',
                     scheme.onSurface,
                   ),

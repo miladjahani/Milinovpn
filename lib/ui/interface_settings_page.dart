@@ -6,7 +6,6 @@ import 'country_flag.dart';
 import 'expressive.dart';
 import 'mili_i18n.dart';
 import 'prefs.dart';
-import 'theme.dart';
 import 'ui_studio_settings_section.dart';
 
 /// A dedicated, rich home for appearance and motion settings. The main Settings page links
