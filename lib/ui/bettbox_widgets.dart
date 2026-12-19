@@ -663,7 +663,7 @@ class BettboxFloatingNavBar extends StatelessWidget {
                         label: items[i].label,
                         compact: items.length > 4 || !showLabels,
                         showLabel: showLabels,
-                        flclashLayout: dockStyle == MiliDockStyle.flclash ||
+                        flclashLayout: dockStyle == MiliDockStyle.minimal ||
                             indicatorStyle == MiliDockIndicator.dot ||
                             indicatorStyle == MiliDockIndicator.underline,
                         accentOverride: accentOverride,
