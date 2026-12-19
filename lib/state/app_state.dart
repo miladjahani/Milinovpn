@@ -1426,6 +1426,7 @@ class AppState extends ChangeNotifier {
     try {
       await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {}
+    await _waitForNativeStop(mihomo: wasClash);
     try {
       if (wasClash) {
         if (await VpnChannel.state() != VpnStatus.disconnected) {
@@ -1437,7 +1438,6 @@ class AppState extends ChangeNotifier {
         }
       }
     } catch (_) {}
-    await _waitForNativeStop(mihomo: wasClash);
     _clearSession();
     notifyListeners();
   }
