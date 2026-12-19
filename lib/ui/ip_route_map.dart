@@ -256,6 +256,14 @@ class IpRouteMap extends StatefulWidget {
 class _IpRouteMapState extends State<IpRouteMap>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  final TransformationController _zoomCtrl = TransformationController();
+  double _zoomScale = 1.0;
+
+  void _setZoom(double scale) {
+    final clamped = scale.clamp(1.0, 3.2);
+    setState(() => _zoomScale = clamped);
+    _zoomCtrl.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+  }
 
   @override
   void initState() {
@@ -287,6 +295,7 @@ class _IpRouteMapState extends State<IpRouteMap>
 
   @override
   void dispose() {
+    _zoomCtrl.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -337,23 +346,94 @@ class _IpRouteMapState extends State<IpRouteMap>
         child: Stack(
           children: [
             Positioned.fill(
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (_, _) => CustomPaint(
-                    painter: _MultiLocationMapPainter(
-                      originLat: oLat,
-                      originLon: oLon,
-                      originCode: CountryFlagBadge.normalize(
-                        widget.originCountry.isEmpty ? 'IR' : widget.originCountry,
+              child: InteractiveViewer(
+                transformationController: _zoomCtrl,
+                minScale: 1.0,
+                maxScale: 3.2,
+                panEnabled: true,
+                scaleEnabled: true,
+                onInteractionEnd: (_) {
+                  final next = _zoomCtrl.value.getMaxScaleOnAxis();
+                  if ((next - _zoomScale).abs() > 0.04 && mounted) {
+                    setState(() => _zoomScale = next);
+                  }
+                },
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (_, _) => CustomPaint(
+                      size: Size.infinite,
+                      painter: _MultiLocationMapPainter(
+                        originLat: oLat,
+                        originLon: oLon,
+                        originCode: CountryFlagBadge.normalize(
+                          widget.originCountry.isEmpty ? 'IR' : widget.originCountry,
+                        ),
+                        pins: pins,
+                        progress: reduceMotion ? 0.55 : _controller.value,
+                        connected: widget.connected,
+                        primary: scheme.primary,
+                        isDark: isDark,
                       ),
-                      pins: pins,
-                      progress: reduceMotion ? 0.55 : _controller.value,
-                      connected: widget.connected,
-                      primary: scheme.primary,
-                      isDark: isDark,
                     ),
                   ),
+                ),
+              ),
+            ),
+            // Interactive zoom controls (bottom-end)
+            PositionedDirectional(
+              end: 10,
+              bottom: 10,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: (isDark ? const Color(0xFF0E151C) : Colors.white)
+                      .withValues(alpha: 0.86),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _setZoom(_zoomScale + 0.5),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Icon(
+                          Symbols.add_rounded,
+                          size: 15,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _setZoom(_zoomScale - 0.5),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Icon(
+                          Symbols.remove_rounded,
+                          size: 15,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (_zoomScale > 1.05)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => _setZoom(1.0),
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Icon(
+                            Symbols.my_location_rounded,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),

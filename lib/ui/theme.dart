@@ -34,8 +34,11 @@ const kRangeDashGap = 12.0;
 class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   final MiliUiStyle style;
   final M3eIconShape iconShape;
+  final MiliDockStyle dockStyle;
+  final MiliDockIndicator dockIndicator;
   final double cardRadius;
   final bool pureBlack;
+  final bool highContrastCards;
   final int nodeColumns;
   final bool showSpeedUnderConnect;
   final bool showTimerUnderConnect;
@@ -45,6 +48,7 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   final bool dockLabels;
   final bool haptics;
   final double uiScale;
+  final double animationSpeed;
   final Color pageBg;
   final Color cardBg;
   final Color insetBg;
@@ -61,8 +65,11 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   const MiliDesignTheme({
     required this.style,
     required this.iconShape,
+    required this.dockStyle,
+    required this.dockIndicator,
     required this.cardRadius,
     required this.pureBlack,
+    required this.highContrastCards,
     required this.nodeColumns,
     required this.showSpeedUnderConnect,
     required this.showTimerUnderConnect,
@@ -72,6 +79,7 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
     required this.dockLabels,
     required this.haptics,
     required this.uiScale,
+    required this.animationSpeed,
     required this.pageBg,
     required this.cardBg,
     required this.insetBg,
@@ -88,11 +96,18 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   bool get isExpressive => style == MiliUiStyle.expressive;
   bool get isAir => style == MiliUiStyle.air;
 
+  /// Scales animation durations cleanly by the user's animationSpeed setting.
+  Duration scaledDuration(int ms) {
+    final factor = 1.0 / animationSpeed.clamp(0.5, 1.6);
+    return Duration(milliseconds: (ms * factor).round().clamp(60, 900));
+  }
+
   /// Soft matte tonal card fill for Expressive Bento cards.
   Color tonalSurface(Color tone, Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    final boost = highContrastCards ? 0.04 : 0.0;
     return Color.alphaBlend(
-      tone.withValues(alpha: isDark ? (pureBlack ? 0.16 : 0.20) : 0.14),
+      tone.withValues(alpha: (isDark ? (pureBlack ? 0.15 : 0.19) : 0.13) + boost),
       cardBg,
     );
   }
@@ -100,7 +115,10 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   /// Crisp border for a tonal Expressive Bento card.
   Color tonalBorder(Color tone, Brightness brightness) {
     final isDark = brightness == Brightness.dark;
-    return tone.withValues(alpha: isDark ? 0.28 : 0.26);
+    final alpha = highContrastCards
+        ? (isDark ? 0.38 : 0.34)
+        : (isDark ? 0.24 : 0.22);
+    return tone.withValues(alpha: alpha);
   }
 
   static MiliDesignTheme of(BuildContext context) {
@@ -123,31 +141,37 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
     final isDark = brightness == Brightness.dark;
     final pure = isDark && studio.pureBlack;
     final pageBg = pure ? Colors.black : scheme.surface;
+    final hc = studio.highContrastCards;
     final cardBg = pure
-        ? const Color(0xFF0E1117)
+        ? (hc ? const Color(0xFF12161E) : const Color(0xFF0E1117))
         : (isDark
               ? (studio.style == MiliUiStyle.air
-                    ? const Color(0xFF151921)
-                    : scheme.surfaceContainer)
+                    ? const Color(0xFF161B24)
+                    : (hc ? const Color(0xFF191F29) : scheme.surfaceContainer))
               : (studio.style == MiliUiStyle.air
                     ? const Color(0xFFFAFBFD)
                     : Colors.white));
     final insetBg = pure
-        ? const Color(0xFF161B23)
+        ? (hc ? const Color(0xFF1B212D) : const Color(0xFF161B23))
         : (isDark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLow);
     final cardBorder = pure
-        ? const Color(0xFF232935)
+        ? (hc ? const Color(0xFF2E3748) : const Color(0xFF232935))
         : scheme.outlineVariant.withValues(
-            alpha: studio.style == MiliUiStyle.air
-                ? (isDark ? 0.48 : 0.65)
-                : (isDark ? 0.72 : 0.85),
+            alpha: hc
+                ? (isDark ? 0.90 : 0.95)
+                : (studio.style == MiliUiStyle.air
+                      ? (isDark ? 0.48 : 0.65)
+                      : (isDark ? 0.72 : 0.85)),
           );
 
     return MiliDesignTheme(
       style: studio.style,
       iconShape: studio.iconShape,
+      dockStyle: studio.dockStyle,
+      dockIndicator: studio.dockIndicator,
       cardRadius: studio.cornerRadius,
       pureBlack: pure,
+      highContrastCards: hc,
       nodeColumns: studio.effectiveNodeColumns,
       showSpeedUnderConnect: studio.showSpeedUnderConnect,
       showTimerUnderConnect: studio.showTimerUnderConnect,
@@ -157,6 +181,7 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
       dockLabels: studio.dockLabels,
       haptics: studio.haptics,
       uiScale: studio.uiScale,
+      animationSpeed: studio.animationSpeed,
       pageBg: pageBg,
       cardBg: cardBg,
       insetBg: insetBg,
@@ -174,8 +199,11 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   MiliDesignTheme copyWith({
     MiliUiStyle? style,
     M3eIconShape? iconShape,
+    MiliDockStyle? dockStyle,
+    MiliDockIndicator? dockIndicator,
     double? cardRadius,
     bool? pureBlack,
+    bool? highContrastCards,
     int? nodeColumns,
     bool? showSpeedUnderConnect,
     bool? showTimerUnderConnect,
@@ -185,6 +213,7 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
     bool? dockLabels,
     bool? haptics,
     double? uiScale,
+    double? animationSpeed,
     Color? pageBg,
     Color? cardBg,
     Color? insetBg,
@@ -198,8 +227,11 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
   }) => MiliDesignTheme(
     style: style ?? this.style,
     iconShape: iconShape ?? this.iconShape,
+    dockStyle: dockStyle ?? this.dockStyle,
+    dockIndicator: dockIndicator ?? this.dockIndicator,
     cardRadius: cardRadius ?? this.cardRadius,
     pureBlack: pureBlack ?? this.pureBlack,
+    highContrastCards: highContrastCards ?? this.highContrastCards,
     nodeColumns: nodeColumns ?? this.nodeColumns,
     showSpeedUnderConnect: showSpeedUnderConnect ?? this.showSpeedUnderConnect,
     showTimerUnderConnect: showTimerUnderConnect ?? this.showTimerUnderConnect,
@@ -209,6 +241,7 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
     dockLabels: dockLabels ?? this.dockLabels,
     haptics: haptics ?? this.haptics,
     uiScale: uiScale ?? this.uiScale,
+    animationSpeed: animationSpeed ?? this.animationSpeed,
     pageBg: pageBg ?? this.pageBg,
     cardBg: cardBg ?? this.cardBg,
     insetBg: insetBg ?? this.insetBg,
@@ -227,8 +260,12 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
     return MiliDesignTheme(
       style: t < 0.5 ? style : other.style,
       iconShape: t < 0.5 ? iconShape : other.iconShape,
+      dockStyle: t < 0.5 ? dockStyle : other.dockStyle,
+      dockIndicator: t < 0.5 ? dockIndicator : other.dockIndicator,
       cardRadius: lerpDouble(cardRadius, other.cardRadius, t) ?? cardRadius,
       pureBlack: t < 0.5 ? pureBlack : other.pureBlack,
+      highContrastCards:
+          t < 0.5 ? highContrastCards : other.highContrastCards,
       nodeColumns: t < 0.5 ? nodeColumns : other.nodeColumns,
       showSpeedUnderConnect:
           t < 0.5 ? showSpeedUnderConnect : other.showSpeedUnderConnect,
@@ -242,6 +279,8 @@ class MiliDesignTheme extends ThemeExtension<MiliDesignTheme> {
       dockLabels: t < 0.5 ? dockLabels : other.dockLabels,
       haptics: t < 0.5 ? haptics : other.haptics,
       uiScale: lerpDouble(uiScale, other.uiScale, t) ?? uiScale,
+      animationSpeed:
+          lerpDouble(animationSpeed, other.animationSpeed, t) ?? animationSpeed,
       pageBg: Color.lerp(pageBg, other.pageBg, t) ?? pageBg,
       cardBg: Color.lerp(cardBg, other.cardBg, t) ?? cardBg,
       insetBg: Color.lerp(insetBg, other.insetBg, t) ?? insetBg,

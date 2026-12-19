@@ -25,6 +25,7 @@ import 'bettbox_widgets.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
+import 'config_view_page.dart';
 import 'country_flag.dart';
 import 'dashboard_page.dart';
 import 'circular_theme_reveal.dart';
@@ -166,7 +167,8 @@ class MiliHomeShell extends StatefulWidget {
 
 class _MiliHomeShellState extends State<MiliHomeShell> {
   int _tab = 0;
-  final PageController _pageController = PageController(initialPage: 0);
+  int _logoTapCount = 0;
+  DateTime? _lastLogoTap;
 
   @override
   void initState() {
@@ -177,24 +179,40 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
     });
   }
 
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
   void _selectTab(int index) {
     if (index == _tab) return;
     setState(() => _tab = index);
-    if (!_pageController.hasClients) return;
-    final motion = AppScope.read(context).motionEnabled.value;
-    if (!motion) {
-      _pageController.jumpToPage(index);
+  }
+
+  void _onBrandTap() {
+    final now = DateTime.now();
+    if (_lastLogoTap == null ||
+        now.difference(_lastLogoTap!) > const Duration(milliseconds: 2800)) {
+      _logoTapCount = 1;
     } else {
-      _pageController.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOutCubic,
+      _logoTapCount++;
+    }
+    _lastLogoTap = now;
+    if (_logoTapCount >= 10) {
+      _logoTapCount = 0;
+      final state = AppScope.read(context);
+      state.unlockExport();
+      if (state.uiStudio.value.haptics) {
+        HapticFeedback.mediumImpact();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            MiliLocale.t(
+              'خروجی نودها و کانفیگ‌ها فعال شد',
+              'Node & config export unlocked',
+            ),
+          ),
+        ),
+      );
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const ConfigViewPage()),
       );
     }
   }
@@ -269,24 +287,29 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                 : Brightness.light,
           ),
           titleSpacing: 16,
-          title: Row(
-            children: [
-              const MiliShieldLogo(size: 26),
-              const SizedBox(width: 9),
-              Flexible(
-                child: Text(
-                  'MiliConfig',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 18,
-                    letterSpacing: 0.2,
-                    color: scheme.onSurface,
+          title: GestureDetector(
+            onTap: _onBrandTap,
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MiliShieldLogo(size: 26),
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Text(
+                    'MiliConfig',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      letterSpacing: 0.2,
+                      color: scheme.onSurface,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
             Builder(
@@ -367,57 +390,49 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                     child: SizedBox(
                       width: width,
                       height: constraints.maxHeight,
-                      child: ShaderMask(
-                        blendMode: BlendMode.dstIn,
-                        shaderCallback: (rect) {
-                          final height = rect.height;
-                          final fadeStart = ((topInset - 22) / height)
-                              .clamp(0.0, 1.0)
-                              .toDouble();
-                          final fadeEnd = ((topInset + 8) / height)
-                              .clamp(0.0, 1.0)
-                              .toDouble();
-                          return LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: const [
-                              Colors.transparent,
-                              Colors.transparent,
-                              Colors.white,
-                              Colors.white,
-                            ],
-                            stops: [0.0, fadeStart, fadeEnd, 1.0],
-                          ).createShader(rect);
-                        },
-                        child: PageView(
-                          controller: _pageController,
-                          physics: const BouncingScrollPhysics(),
-                          onPageChanged: (index) {
-                            if (_tab != index) {
-                              if (studio.haptics) HapticFeedback.selectionClick();
-                              setState(() => _tab = index);
-                            }
-                          },
-                          children: [
-                            RepaintBoundary(
-                              child: ExpressiveDashboardTab(
-                                onOpenScanner: () => _selectTab(2),
-                                onOpenSettings: () => _selectTab(3),
-                                onManageNodes: () => _selectTab(1),
-                              ),
+                      child: IndexedStack(
+                        index: _tab,
+                        children: [
+                          RepaintBoundary(
+                            child: ExpressiveDashboardTab(
+                              onOpenScanner: () => _selectTab(2),
+                              onOpenSettings: () => _selectTab(3),
+                              onManageNodes: () => _selectTab(1),
                             ),
-                            RepaintBoundary(
-                              child: NodesHubTab(
-                                onOpenSettings: () => _selectTab(3),
-                              ),
+                          ),
+                          RepaintBoundary(
+                            child: NodesHubTab(
+                              onOpenSettings: () => _selectTab(3),
                             ),
-                            const RepaintBoundary(
-                              child: ExpressiveScannerTab(),
-                            ),
-                            const RepaintBoundary(
-                              child: MiliBettboxSettingsTab(),
-                            ),
+                          ),
+                          const RepaintBoundary(
+                            child: ExpressiveScannerTab(),
+                          ),
+                          const RepaintBoundary(
+                            child: MiliBettboxSettingsTab(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: topInset + 10,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            design.pageBg,
+                            design.pageBg.withValues(alpha: 0.85),
+                            design.pageBg.withValues(alpha: 0),
                           ],
+                          stops: const [0.0, 0.62, 1.0],
                         ),
                       ),
                     ),
@@ -456,10 +471,15 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                 items: navItems,
                 showLabels: studio.dockLabels,
                 blurEnabled: studio.dockBlur,
-                blurSigma: 8 + studio.dockBlurStrength * 26,
+                blurSigma: 8 + studio.dockBlurStrength * 22,
                 haptics: studio.haptics,
+                dockStyle: studio.dockStyle,
+                indicatorStyle: studio.dockIndicator,
+                animationSpeed: studio.animationSpeed,
                 surfaceOverride: MiliDesignTheme.of(context).pureBlack
-                    ? const Color(0xFF0E1117)
+                    ? (studio.highContrastCards
+                          ? const Color(0xFF12161E)
+                          : const Color(0xFF0E1117))
                     : null,
                 cornerRadius: studio.cornerRadius.clamp(18.0, 34.0),
               ),

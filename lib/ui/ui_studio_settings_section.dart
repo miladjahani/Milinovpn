@@ -316,6 +316,33 @@ class _ThemesTab extends StatelessWidget {
                 value: studio.pureBlack,
                 onChanged: (v) => onUpdate(studio.copyWith(pureBlack: v)),
               ),
+              const Divider(height: 1),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  MiliLocale.t(
+                    'کنتراست بالای کارت‌ها و نوشته‌ها',
+                    'High-contrast cards & text',
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                subtitle: Text(
+                  MiliLocale.t(
+                    'کادر شفاف‌تر و خوانایی بیشتر در داشبورد و تنظیمات',
+                    'Crisper borders and higher readability across all cards',
+                  ),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                value: studio.highContrastCards,
+                onChanged: (v) =>
+                    onUpdate(studio.copyWith(highContrastCards: v)),
+              ),
             ],
           ),
         ),
@@ -911,11 +938,85 @@ class _GeneralTab extends StatelessWidget {
         ),
         const SizedBox(height: 12),
 
-        // 4. Floating Dock & Haptics
+        // 4. Floating Dock, Indicator Shape, Animation Speed & Haptics
         BentoSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(
+                MiliLocale.t('سبک نوار پایین', 'Bottom dock style'),
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<MiliDockStyle>(
+                  segments: [
+                    for (final style in MiliDockStyle.values)
+                      ButtonSegment(
+                        value: style,
+                        label: Text(
+                          MiliLocale.t(style.labelFa, style.labelEn),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                  selected: {studio.dockStyle},
+                  onSelectionChanged: (s) =>
+                      onUpdate(studio.copyWith(dockStyle: s.first)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                MiliLocale.t('شکل حباب تب فعال', 'Active tab indicator shape'),
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final ind in MiliDockIndicator.values)
+                    ChoiceChip(
+                      label: Text(
+                        MiliLocale.t(ind.labelFa, ind.labelEn),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                      selected: studio.dockIndicator == ind,
+                      onSelected: (_) =>
+                          onUpdate(studio.copyWith(dockIndicator: ind)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      MiliLocale.t('سرعت انیمیشن‌ها', 'Animation speed'),
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text(
+                    '${studio.animationSpeed.toStringAsFixed(1)}×',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                min: 0.5,
+                max: 1.6,
+                divisions: 11,
+                value: studio.animationSpeed,
+                onChanged: (v) =>
+                    onUpdate(studio.copyWith(animationSpeed: v)),
+              ),
+              const Divider(height: 1),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(

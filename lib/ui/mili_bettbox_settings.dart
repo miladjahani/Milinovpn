@@ -319,16 +319,18 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                     disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'concord_settings'),
                     onTap: () => _push(context, const ConcordSettingsPage()),
                   ),
-                  Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
-                  _AppRow(
-                    icon: Symbols.data_object_rounded,
-                    title: MiliLocale.t('خروجی کانفیگ هسته‌ها', 'Engine configs'),
-                    subtitle: MiliLocale.t(
-                      'دریافت و کپی خروجی Xray JSON، Mihomo YAML و Concord YAML',
-                      'Preview and copy Xray JSON, Mihomo YAML and Concord YAML',
+                  if (state.exportUnlocked.value) ...[
+                    Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
+                    _AppRow(
+                      icon: Symbols.data_object_rounded,
+                      title: MiliLocale.t('خروجی کانفیگ هسته‌ها', 'Engine configs'),
+                      subtitle: MiliLocale.t(
+                        'دریافت و کپی خروجی Xray JSON، Mihomo YAML و Concord YAML',
+                        'Preview and copy Xray JSON, Mihomo YAML and Concord YAML',
+                      ),
+                      onTap: () => _push(context, const ConfigViewPage()),
                     ),
-                    onTap: () => _push(context, const ConfigViewPage()),
-                  ),
+                  ],
                   Divider(
                     height: 1,
                     color: Theme.of(context).colorScheme.outlineVariant

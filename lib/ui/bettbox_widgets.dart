@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/ui_studio_prefs.dart';
 import 'theme.dart';
 
 /// Bettbox-style opaque, calm, high-contrast dashboard card with `InfoHeader`,
@@ -359,9 +360,142 @@ class _BettboxLineChartPainter extends CustomPainter {
       oldDelegate.revision != revision || oldDelegate.color != color;
 }
 
-/// Floating bottom navigation with a physical spring indicator and playful
-/// icon response. The indicator slides with an overshoot curve while the active
-/// icon lifts and the destination label settles into the pill.
+/// Dual-series smooth cubic-Bezier area chart (Download + Upload) for Speed Test
+/// and live traffic monitoring.
+class BettboxDualLineChart extends StatelessWidget {
+  final List<double> downloadValues;
+  final List<double> uploadValues;
+  final int revision;
+  final Color downloadColor;
+  final Color uploadColor;
+  final double height;
+
+  const BettboxDualLineChart({
+    super.key,
+    required this.downloadValues,
+    required this.uploadValues,
+    required this.revision,
+    required this.downloadColor,
+    required this.uploadColor,
+    this.height = 110,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      width: double.infinity,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _BettboxDualLineChartPainter(
+            downloadValues: downloadValues,
+            uploadValues: uploadValues,
+            revision: revision,
+            downloadColor: downloadColor,
+            uploadColor: uploadColor,
+            baselineColor: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BettboxDualLineChartPainter extends CustomPainter {
+  final List<double> downloadValues;
+  final List<double> uploadValues;
+  final int revision;
+  final Color downloadColor;
+  final Color uploadColor;
+  final Color baselineColor;
+
+  const _BettboxDualLineChartPainter({
+    required this.downloadValues,
+    required this.uploadValues,
+    required this.revision,
+    required this.downloadColor,
+    required this.uploadColor,
+    required this.baselineColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Subtle horizontal grid lines
+    final gridPaint = Paint()
+      ..color = baselineColor.withValues(alpha: 0.25)
+      ..strokeWidth = 0.8;
+    for (final frac in const [0.25, 0.5, 0.75, 1.0]) {
+      final y = size.height * frac - (frac == 1.0 ? 1.5 : 0);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    double maxVal = 1.0;
+    for (final v in downloadValues) {
+      if (v > maxVal) maxVal = v;
+    }
+    for (final v in uploadValues) {
+      if (v > maxVal) maxVal = v;
+    }
+
+    void drawSeries(List<double> values, Color color, double strokeWidth) {
+      if (values.isEmpty) return;
+      final pts = values.length == 1 ? [values.first, values.first] : values;
+      final stepX = size.width / (pts.length - 1);
+      const topPad = 8.0;
+      final usableH = size.height - topPad - 3.0;
+      final coords = <Offset>[
+        for (int i = 0; i < pts.length; i++)
+          Offset(
+            i * stepX,
+            size.height - 3.0 - ((pts[i] / maxVal).clamp(0.0, 1.0)) * usableH,
+          ),
+      ];
+      final path = Path()..moveTo(coords.first.dx, coords.first.dy);
+      for (int i = 0; i < coords.length - 1; i++) {
+        final p0 = coords[i];
+        final p1 = coords[i + 1];
+        final midX = (p0.dx + p1.dx) / 2;
+        path.cubicTo(midX, p0.dy, midX, p1.dy, p1.dx, p1.dy);
+      }
+      final fillPath = Path.from(path)
+        ..lineTo(coords.last.dx, size.height - 1.5)
+        ..lineTo(coords.first.dx, size.height - 1.5)
+        ..close();
+      canvas.drawPath(
+        fillPath,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            const Offset(0, 0),
+            Offset(0, size.height),
+            [color.withValues(alpha: 0.22), color.withValues(alpha: 0.0)],
+          ),
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    drawSeries(uploadValues, uploadColor, 2.0);
+    drawSeries(downloadValues, downloadColor, 2.4);
+  }
+
+  @override
+  bool shouldRepaint(_BettboxDualLineChartPainter oldDelegate) =>
+      oldDelegate.revision != revision ||
+      oldDelegate.downloadColor != downloadColor ||
+      oldDelegate.uploadColor != uploadColor;
+}
+
+
+/// FlClash-inspired snappy bottom navigation dock with customizable style,
+/// indicator shape, animation speed, and optional blur (off by default for
+/// butter-smooth 60fps performance and zero overheating).
 class BettboxFloatingNavBar extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onChanged;
@@ -373,6 +507,9 @@ class BettboxFloatingNavBar extends StatelessWidget {
   final Color? accentOverride;
   final Color? surfaceOverride;
   final double cornerRadius;
+  final MiliDockStyle dockStyle;
+  final MiliDockIndicator indicatorStyle;
+  final double animationSpeed;
 
   const BettboxFloatingNavBar({
     super.key,
@@ -380,146 +517,194 @@ class BettboxFloatingNavBar extends StatelessWidget {
     required this.onChanged,
     required this.items,
     this.showLabels = true,
-    this.blurEnabled = true,
-    this.blurSigma = 26.0,
+    this.blurEnabled = false,
+    this.blurSigma = 18.0,
     this.haptics = true,
     this.accentOverride,
     this.surfaceOverride,
-    this.cornerRadius = 34.0,
+    this.cornerRadius = 26.0,
+    this.dockStyle = MiliDockStyle.flclash,
+    this.indicatorStyle = MiliDockIndicator.pill,
+    this.animationSpeed = 1.0,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isLight = surfaceOverride == null && theme.brightness == Brightness.light;
+    final design = MiliDesignTheme.of(context);
+    final isLight =
+        surfaceOverride == null && theme.brightness == Brightness.light;
     final accent = accentOverride ?? scheme.primary;
-    final baseSurface = surfaceOverride ?? scheme.surfaceContainerHigh;
+    final baseSurface = surfaceOverride ?? design.cardBg;
+    final isMinimal = dockStyle == MiliDockStyle.minimal;
+    final isCapsule = dockStyle == MiliDockStyle.capsule;
+
     final barBg = isLight
-        ? Colors.white.withValues(alpha: blurEnabled ? 0.82 : 0.96)
+        ? Colors.white.withValues(alpha: blurEnabled ? 0.86 : 0.98)
         : Color.alphaBlend(
-            accent.withValues(alpha: 0.06),
+            accent.withValues(alpha: 0.04),
             baseSurface,
-          ).withValues(alpha: blurEnabled ? 0.84 : 0.97);
-    final radius = cornerRadius.clamp(16.0, 34.0);
+          ).withValues(alpha: blurEnabled ? 0.86 : 0.98);
+
+    final radius = isMinimal
+        ? 0.0
+        : (isCapsule ? 34.0 : cornerRadius.clamp(16.0, 28.0));
+    final barHeight = isMinimal ? 62.0 : (isCapsule ? 66.0 : 64.0);
+    final outerPadding = isMinimal
+        ? EdgeInsets.zero
+        : EdgeInsets.fromLTRB(isCapsule ? 20 : 14, 4, isCapsule ? 20 : 14, 12);
+
+    final animMs = (230 / animationSpeed.clamp(0.5, 1.6)).round().clamp(110, 460);
+    final indicatorDuration = Duration(milliseconds: animMs);
+
+    final barBody = Container(
+      height: barHeight,
+      decoration: BoxDecoration(
+        color: barBg,
+        borderRadius: isMinimal
+            ? const BorderRadius.vertical(top: Radius.circular(18))
+            : BorderRadius.circular(radius),
+        border: isMinimal
+            ? Border(
+                top: BorderSide(
+                  color: design.cardBorder,
+                  width: 1,
+                ),
+              )
+            : Border.all(
+                color: design.highContrastCards
+                    ? design.cardBorder
+                    : scheme.onSurface.withValues(alpha: isLight ? 0.10 : 0.14),
+                width: 1,
+              ),
+        boxShadow: isMinimal
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isLight ? 0.08 : 0.28),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const inset = 6.0;
+          final width = (constraints.maxWidth - inset * 2) / items.length;
+
+          // Compute active indicator geometry based on indicatorStyle.
+          double indTop = 6.0;
+          double indHeight = barHeight - 12.0;
+          double indWidth = width;
+          double indStartOffset = 0.0;
+          BorderRadius indRadius = BorderRadius.circular(
+            isCapsule ? 26 : (radius - 6).clamp(12.0, 24.0),
+          );
+          BoxDecoration indDeco;
+
+          switch (indicatorStyle) {
+            case MiliDockIndicator.pill:
+              indDeco = BoxDecoration(
+                color: accent.withValues(alpha: isLight ? 0.15 : 0.18),
+                borderRadius: BorderRadius.circular(26),
+                border: Border.all(
+                  color: accent.withValues(alpha: isLight ? 0.26 : 0.30),
+                  width: 1,
+                ),
+              );
+            case MiliDockIndicator.squircle:
+              indRadius = BorderRadius.circular(14);
+              indDeco = BoxDecoration(
+                color: accent.withValues(alpha: isLight ? 0.15 : 0.18),
+                borderRadius: indRadius,
+                border: Border.all(
+                  color: accent.withValues(alpha: isLight ? 0.26 : 0.30),
+                  width: 1,
+                ),
+              );
+            case MiliDockIndicator.dot:
+              indWidth = 6.0;
+              indHeight = 6.0;
+              indTop = barHeight - 10.0;
+              indStartOffset = (width - indWidth) / 2;
+              indDeco = BoxDecoration(
+                color: accent,
+                shape: BoxShape.circle,
+              );
+            case MiliDockIndicator.underline:
+              indWidth = math.min(34.0, width * 0.45);
+              indHeight = 3.2;
+              indTop = barHeight - 7.0;
+              indStartOffset = (width - indWidth) / 2;
+              indDeco = BoxDecoration(
+                color: accent,
+                borderRadius: BorderRadius.circular(4),
+              );
+          }
+
+          return Stack(
+            children: [
+              AnimatedPositionedDirectional(
+                duration: indicatorDuration,
+                curve: Curves.easeOutQuart,
+                start: inset + width * selectedIndex + indStartOffset,
+                top: indTop,
+                width: indWidth,
+                height: indHeight,
+                child: DecoratedBox(decoration: indDeco),
+              ),
+              Row(
+                children: [
+                  for (int i = 0; i < items.length; i++)
+                    Expanded(
+                      child: _NavPillItem(
+                        icon: items[i].icon,
+                        label: items[i].label,
+                        compact: items.length > 4 || !showLabels,
+                        showLabel: showLabels,
+                        flclashLayout: dockStyle == MiliDockStyle.flclash ||
+                            indicatorStyle == MiliDockIndicator.dot ||
+                            indicatorStyle == MiliDockIndicator.underline,
+                        accentOverride: accentOverride,
+                        duration: indicatorDuration,
+                        selected: i == selectedIndex,
+                        onTap: () {
+                          if (i != selectedIndex) {
+                            if (haptics) HapticFeedback.selectionClick();
+                            onChanged(i);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    final clipped = isMinimal
+        ? barBody
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: blurEnabled
+                ? BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: blurSigma,
+                      sigmaY: blurSigma,
+                    ),
+                    child: barBody,
+                  )
+                : barBody,
+          );
+
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
-        child: RepaintBoundary(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(radius),
-            child: BackdropFilter(
-              filter: blurEnabled
-                  ? ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma)
-                  : ui.ImageFilter.blur(sigmaX: 0.001, sigmaY: 0.001),
-              child: Container(
-                height: 68,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      barBg,
-                      Color.alphaBlend(
-                        accent.withValues(alpha: isLight ? 0.035 : 0.09),
-                        barBg,
-                      ),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(radius),
-                  border: Border.all(
-                    color: scheme.onSurface.withValues(
-                      alpha: isLight ? 0.10 : 0.16,
-                    ),
-                    width: 1,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: isLight ? 0.08 : 0.32,
-                      ),
-                      blurRadius: 22,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    const inset = 7.0;
-                    final width = (constraints.maxWidth - inset * 2) /
-                        items.length;
-                    return Stack(
-                      children: [
-                        // PositionedDirectional follows the Row's text direction:
-                        // index 0 starts at the right in Persian/Arabic and at the
-                        // left in English. Flipping the index manually on top of
-                        // the Row's own RTL layout was the source of the moving
-                        // capsule landing on the wrong tab.
-                        AnimatedPositionedDirectional(
-                          duration: const Duration(milliseconds: 420),
-                          curve: Curves.easeOutCubic,
-                          start: inset + width * selectedIndex,
-                          top: 7,
-                          width: width,
-                          height: 54,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  scheme.primaryContainer.withValues(alpha: 0.98),
-                                  Color.alphaBlend(
-                                    scheme.primary.withValues(alpha: 0.16),
-                                    scheme.primaryContainer,
-                                  ).withValues(alpha: 0.92),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(27),
-                              border: Border.all(
-                                color: scheme.primary.withValues(alpha: 0.28),
-                                width: 1.1,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: scheme.primary.withValues(alpha: 0.16),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            for (int i = 0; i < items.length; i++)
-                              Expanded(
-                                child: _NavPillItem(
-                                  icon: items[i].icon,
-                                  label: items[i].label,
-                                  compact: items.length > 4 || !showLabels,
-                                  showLabel: showLabels,
-                                  accentOverride: accentOverride,
-                                  selected: i == selectedIndex,
-                                  onTap: () {
-                                    if (i != selectedIndex) {
-                                      if (haptics) HapticFeedback.selectionClick();
-                                      onChanged(i);
-                                    }
-                                  },
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
+        padding: outerPadding,
+        child: RepaintBoundary(child: clipped),
       ),
     );
   }
@@ -657,7 +842,9 @@ class _NavPillItem extends StatelessWidget {
   final bool selected;
   final bool compact;
   final bool showLabel;
+  final bool flclashLayout;
   final Color? accentOverride;
+  final Duration duration;
   final VoidCallback onTap;
 
   const _NavPillItem({
@@ -667,12 +854,17 @@ class _NavPillItem extends StatelessWidget {
     required this.onTap,
     this.compact = false,
     this.showLabel = true,
+    this.flclashLayout = true,
     this.accentOverride,
+    this.duration = const Duration(milliseconds: 220),
   });
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final fg = selected
+        ? (accentOverride ?? scheme.primary)
+        : scheme.onSurfaceVariant;
     return Semantics(
       button: true,
       selected: selected,
@@ -681,76 +873,70 @@ class _NavPillItem extends StatelessWidget {
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
         child: Center(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-            padding: EdgeInsets.symmetric(
-              horizontal: selected ? 12 : 9,
-              vertical: 7,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                AnimatedScale(
-                  scale: selected ? 1.10 : 1,
-                  duration: const Duration(milliseconds: 380),
-                  curve: Curves.easeOutBack,
-                  child: Icon(
-                    icon,
-                    size: selected ? 21 : 19,
-                    fill: selected ? 1 : 0,
-                    color: selected
-                        ? (accentOverride ?? scheme.primary)
-                        : scheme.onSurfaceVariant,
-                  ),
-                ),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
-                  reverseDuration: const Duration(milliseconds: 160),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) => FadeTransition(
-                    opacity: animation,
-                    // SizeTransition's horizontal mode still pins the child
-                    // to the top of the row. This clip grows the label width
-                    // while keeping the text vertically centered beside the
-                    // icon, so it can never sit in the capsule's top corner.
-                    // AnimatedBuilder is essential here: transitionBuilder runs
-                    // once, so reading animation.value directly would capture
-                    // its initial zero and clip the label away forever.
-                    child: AnimatedBuilder(
-                      animation: animation,
-                      child: child,
-                      builder: (context, child) => ClipRect(
-                        child: Align(
-                          alignment: Alignment.center,
-                          widthFactor: animation.value,
-                          child: child,
-                        ),
+          child: flclashLayout
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedScale(
+                      scale: selected ? 1.08 : 0.96,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        icon,
+                        size: 21,
+                        fill: selected ? 1 : 0,
+                        color: fg,
                       ),
                     ),
-                  ),
-                  child: (selected && showLabel)
-                      ? Padding(
-                          key: ValueKey('nav-label-$label'),
-                          padding: const EdgeInsetsDirectional.only(start: 6),
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: compact ? 10.5 : 11.5,
-                              fontWeight: FontWeight.w800,
-                              color: scheme.primary,
-                            ),
+                    if (showLabel) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ],
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedScale(
+                      scale: selected ? 1.08 : 1.0,
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        icon,
+                        size: selected ? 21 : 19,
+                        fill: selected ? 1 : 0,
+                        color: fg,
+                      ),
+                    ),
+                    if (selected && showLabel) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: compact ? 10.5 : 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: fg,
                           ),
-                        )
-                      : const SizedBox(key: ValueKey('nav-label-empty')),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
-            ),
-          ),
         ),
       ),
     );

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -9,6 +12,7 @@ import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'concord_page.dart';
 import 'country_flag.dart';
+import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'm3e_shapes.dart';
 import 'mihomo_page.dart';
@@ -291,6 +295,69 @@ class _NodesHubTabState extends State<NodesHubTab> {
   String? _selectedGroup;
   bool _loadingGroups = false;
   bool _testingAll = false;
+  final Map<String, int> _xrayPings = {};
+  final Set<String> _pingingXray = {};
+
+  Future<int?> _tcpPingHost(String host, int port) async {
+    if (host.trim().isEmpty) return null;
+    final sw = Stopwatch()..start();
+    try {
+      final sock = await Socket.connect(
+        host.trim(),
+        port,
+        timeout: const Duration(seconds: 3),
+      );
+      sw.stop();
+      sock.destroy();
+      return sw.elapsedMilliseconds.clamp(1, 9999);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _pingXrayKey(String id, String host, int port) async {
+    if (_pingingXray.contains(id)) return;
+    setState(() => _pingingXray.add(id));
+    final ms = await _tcpPingHost(host, port);
+    if (!mounted) return;
+    setState(() {
+      _pingingXray.remove(id);
+      if (ms != null) _xrayPings[id] = ms;
+    });
+  }
+
+  Future<void> _pingAllXrayNodes(AppState state) async {
+    if (_testingAll) return;
+    setState(() => _testingAll = true);
+    try {
+      if (state.isConnected) {
+        unawaited(state.testPing());
+      }
+      final targets = <({String id, String host, int port})>[
+        for (final d in state.deployments)
+          (
+            id: AppState.deploymentKey(d.account, d.deployment),
+            host: d.deployment.customDomain ?? d.deployment.host,
+            port: 443,
+          ),
+        for (final c in state.profile.chains)
+          if (c.host.trim().isNotEmpty)
+            (id: c.id, host: c.host, port: c.port > 0 ? c.port : 443),
+      ];
+      // Batch in groups of 6 for fast, non-blocking parallel probing.
+      for (int i = 0; i < targets.length; i += 6) {
+        final slice = targets.sublist(
+          i,
+          (i + 6) > targets.length ? targets.length : (i + 6),
+        );
+        await Future.wait([
+          for (final t in slice) _pingXrayKey(t.id, t.host, t.port),
+        ]);
+      }
+    } finally {
+      if (mounted) setState(() => _testingAll = false);
+    }
+  }
   String? _lastLoadedEngine;
   bool _lastConnected = false;
 
@@ -535,7 +602,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
             heroTag: 'nodes-hub-ping-fab',
             onPressed: state.isClashLike
                 ? (_testingAll ? null : _testActiveGroup)
-                : (state.pinging ? null : state.testPing),
+                : (_testingAll ? null : () => _pingAllXrayNodes(state)),
             backgroundColor: design.cardBg,
             foregroundColor: scheme.primary,
             shape: RoundedRectangleBorder(
@@ -596,6 +663,96 @@ class _NodesHubTabState extends State<NodesHubTab> {
     }).toList();
 
     return [
+      // Xray Mode & Exit quick selector (Worker / WARP / MASQUE / Psiphon / Tor / Proton / Chain)
+      BentoSurface(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    MiliLocale.t('حالت:', 'Mode:'),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  for (final (id, label) in const [
+                    ('worker', 'Worker'),
+                    ('warp', 'WARP'),
+                    ('masque', 'MASQUE'),
+                    ('serverless', 'Serverless'),
+                    ('tor', 'Tor'),
+                  ]) ...[
+                    _FilterPill(
+                      label: label,
+                      selected: state.device.connectionType == id,
+                      onTap: () => state.write('device.connection.type', id),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    MiliLocale.t('خروجی:', 'Exit:'),
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: MiliLocale.t('مستقیم', 'Direct'),
+                    selected: state.exitNode == ExitNode.worker,
+                    onTap: () => state.setExitNode(ExitNode.worker),
+                  ),
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: MiliLocale.t('زنجیره', 'Chain'),
+                    selected: state.exitNode == ExitNode.chain,
+                    onTap: () => state.setExitNode(ExitNode.chain),
+                  ),
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: 'Psiphon',
+                    selected: state.exitNode == ExitNode.psiphon,
+                    onTap: () => state.setExitNode(ExitNode.psiphon),
+                  ),
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: 'Tor',
+                    selected: state.exitNode == ExitNode.tor,
+                    onTap: () => state.setExitNode(ExitNode.tor),
+                  ),
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: MiliLocale.t('پروتون و مکان‌ها', 'Proton & Exits'),
+                    selected: false,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ExitLocationsPage(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
       // Filter chips + Quick actions
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -649,25 +806,28 @@ class _NodesHubTabState extends State<NodesHubTab> {
           cols: cols,
           children: [
             for (final item in filteredDeployments)
-              CompactNodeCard(
-                title: item.deployment.host,
-                protocol: state.device.workerProtocol.toUpperCase(),
-                selected:
-                    AppState.deploymentKey(item.account, item.deployment) ==
-                        selectedKey &&
-                    state.exitNode != ExitNode.chain,
-                pingMs: AppState.deploymentKey(item.account, item.deployment) ==
-                        selectedKey
-                    ? state.pingMs
-                    : null,
-                dense: dense,
-                onTap: () {
-                  state.selectDeployment(item.account, item.deployment);
-                  if (state.exitNode == ExitNode.chain) {
-                    state.setExitNode(ExitNode.worker);
-                  }
+              Builder(
+                builder: (_) {
+                  final key = AppState.deploymentKey(item.account, item.deployment);
+                  final host = item.deployment.customDomain ?? item.deployment.host;
+                  final ms = _xrayPings[key] ??
+                      (key == selectedKey ? state.pingMs : null);
+                  return CompactNodeCard(
+                    title: item.deployment.host,
+                    protocol: state.device.workerProtocol.toUpperCase(),
+                    selected: key == selectedKey && state.exitNode != ExitNode.chain,
+                    pingMs: ms,
+                    testing: _pingingXray.contains(key),
+                    dense: dense,
+                    onTap: () {
+                      state.selectDeployment(item.account, item.deployment);
+                      if (state.exitNode == ExitNode.chain) {
+                        state.setExitNode(ExitNode.worker);
+                      }
+                    },
+                    onPingTap: () => _pingXrayKey(key, host, 443),
+                  );
                 },
-                onPingTap: state.isConnected ? state.testPing : null,
               ),
           ],
         ),
@@ -687,13 +847,19 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 title: chain.name,
                 protocol: _chainProtocol(chain.link),
                 selected: chain.id == activeChainId,
-                pingMs: chain.id == activeChainId ? state.pingMs : null,
+                pingMs: _xrayPings[chain.id] ??
+                    (chain.id == activeChainId ? state.pingMs : null),
+                testing: _pingingXray.contains(chain.id),
                 dense: dense,
                 onTap: () {
                   state.setExitChain(chain);
                   state.setExitNode(ExitNode.chain);
                 },
-                onPingTap: state.isConnected ? state.testPing : null,
+                onPingTap: () => _pingXrayKey(
+                  chain.id,
+                  chain.host,
+                  chain.port > 0 ? chain.port : 443,
+                ),
               ),
           ],
         ),

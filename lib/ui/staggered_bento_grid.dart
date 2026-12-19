@@ -48,8 +48,9 @@ class MiliStaggeredBentoGrid extends StatelessWidget {
     if (items.isEmpty) return const SizedBox.shrink();
     final isRtl = Directionality.of(context) == TextDirection.rtl;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final design = MiliDesignTheme.of(context);
     final duration = (animate && !reduceMotion)
-        ? const Duration(milliseconds: 320)
+        ? design.scaledDuration(260)
         : Duration.zero;
 
     return LayoutBuilder(
@@ -144,7 +145,8 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     );
-    if (widget.connected || widget.busy) {
+    // Only animate continuously while connecting/busy — zero idle GPU load!
+    if (widget.busy) {
       _waveCtrl.repeat();
     }
   }
@@ -152,10 +154,10 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
   @override
   void didUpdateWidget(covariant MiliSlideToConnectBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.connected || widget.busy) {
+    if (widget.busy) {
       if (!_waveCtrl.isAnimating) _waveCtrl.repeat();
     } else {
-      _waveCtrl.stop();
+      if (_waveCtrl.isAnimating) _waveCtrl.stop();
     }
   }
 

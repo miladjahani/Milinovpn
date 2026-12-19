@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -24,6 +25,7 @@ import 'dashboard_tools.dart';
 import 'engine_capabilities.dart';
 import 'dns_page.dart';
 import 'engine_page.dart';
+import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'format.dart';
 import 'fragments_page.dart';
@@ -484,20 +486,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                 height: cardHeight,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(design.cardRadius),
-                  child: LayoutBuilder(
-                    builder: (context, cardBox) => FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.center,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minWidth: cardBox.maxWidth,
-                          maxWidth: cardBox.maxWidth,
-                          minHeight: cardBox.maxHeight,
-                        ),
-                        child: cardWidget,
-                      ),
-                    ),
-                  ),
+                  child: cardWidget,
                 ),
               );
               staggeredItems.add(
@@ -1380,13 +1369,16 @@ class _DashboardCardFrame extends StatelessWidget {
         children: [
           if (design.isExpressive && !disabled)
             PositionedDirectional(
-              end: -14,
-              bottom: -16,
+              end: -10,
+              bottom: -12,
               child: IgnorePointer(
-                child: M3eWatermarkShape(
-                  shape: design.iconShape,
-                  size: 66,
-                  color: tone!.withValues(alpha: 0.08),
+                child: Transform.rotate(
+                  angle: -0.18,
+                  child: Icon(
+                    icon,
+                    size: 64,
+                    color: tone!.withValues(alpha: 0.07),
+                  ),
                 ),
               ),
             ),
@@ -1786,17 +1778,19 @@ class _ConnectionCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              _AnimatedConnectOrb(
-                connected: connected,
-                busy: busy,
-                compact: compact,
-                motionEnabled: state.device.motionEnabled,
-                onTap: () {
-                  HapticFeedback.mediumImpact();
-                  state.toggle();
-                },
-              ),
+              if (!(MiliDesignTheme.of(context).isExpressive && !compact && !isDesktopPlatform)) ...[
+                const SizedBox(width: 10),
+                _AnimatedConnectOrb(
+                  connected: connected,
+                  busy: busy,
+                  compact: compact,
+                  motionEnabled: state.device.motionEnabled,
+                  onTap: () {
+                    HapticFeedback.mediumImpact();
+                    state.toggle();
+                  },
+                ),
+              ],
             ],
           ),
           if (MiliDesignTheme.of(context).isExpressive && !compact && !isDesktopPlatform) ...[
@@ -1891,7 +1885,11 @@ class _ConnectionCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: onManageNodes,
+              onTap: () => _showQuickRouteSheet(
+                context,
+                state,
+                onOpenNodesHub: onManageNodes,
+              ),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
                 child: Row(
@@ -2235,12 +2233,54 @@ class _NetworkCard extends StatefulWidget {
 /// it); a double tap reveals it with a haptic tick, and another hides it again.
 class _NetworkCardState extends State<_NetworkCard> {
   bool _revealed = false;
+  bool _systemVpnActive = false;
+  MyIps? _directIps;
+  bool _probingDirect = false;
 
   static const _maskedIp = '•••.•••.•••.•••';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_probeNetworkPresence());
+  }
+
+  Future<void> _probeNetworkPresence() async {
+    try {
+      final ifaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      final hasTun = ifaces.any((i) {
+        final n = i.name.toLowerCase();
+        return n.startsWith('tun') ||
+            n.startsWith('wg') ||
+            n.startsWith('utun') ||
+            n.startsWith('ppp') ||
+            n.startsWith('ipsec');
+      });
+      if (mounted && hasTun != _systemVpnActive) {
+        setState(() => _systemVpnActive = hasTun);
+      }
+    } catch (_) {}
+    if (!_probingDirect && widget.state.myIps?.primary == null) {
+      _probingDirect = true;
+      try {
+        final fetched = await fetchMyIps();
+        if (mounted) setState(() => _directIps = fetched);
+      } catch (_) {
+      } finally {
+        _probingDirect = false;
+      }
+    }
+  }
 
   void _toggleReveal() {
     HapticFeedback.mediumImpact();
     setState(() => _revealed = !_revealed);
+    if (_revealed && widget.state.myIps?.primary == null && _directIps == null) {
+      unawaited(_probeNetworkPresence());
+    }
   }
 
   @override
@@ -2248,27 +2288,53 @@ class _NetworkCardState extends State<_NetworkCard> {
     final state = widget.state;
     final compact = widget.compact;
     final scheme = Theme.of(context).colorScheme;
-    final ip = state.myIps?.primary;
+    final ip = state.myIps?.primary ?? _directIps?.primary;
     final countryCode = ip?.country ?? '';
     final place = ip?.place ?? '';
     final network = ip?.network ?? '';
+    final vpnDetected = state.isConnected || _systemVpnActive;
+
     return _DashboardCardFrame(
       title: MiliLocale.t('آی‌پی و DNS', 'IP & DNS'),
       icon: Symbols.public_rounded,
       onTap: () => openIpDnsSheet(context),
-      action: GestureDetector(
-        onTap: _toggleReveal,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Icon(
-            _revealed
-                ? Symbols.visibility_off_rounded
-                : Symbols.visibility_rounded,
-            size: 15,
-            color: scheme.onSurfaceVariant,
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (vpnDetected)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              margin: const EdgeInsetsDirectional.only(end: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF34C77B).withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                state.isConnected
+                    ? MiliLocale.t('تونل فعال', 'VPN On')
+                    : MiliLocale.t('VPN سیستم', 'Sys VPN'),
+                style: const TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF34C77B),
+                ),
+              ),
+            ),
+          GestureDetector(
+            onTap: _toggleReveal,
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                _revealed
+                    ? Symbols.visibility_off_rounded
+                    : Symbols.visibility_rounded,
+                size: 15,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
           ),
-        ),
+        ],
       ),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
@@ -2281,69 +2347,70 @@ class _NetworkCardState extends State<_NetworkCard> {
                 CountryFlagBadge.medium(
                   countryCode: _revealed ? countryCode : '',
                 ),
-                const Spacer(),
-                Icon(
-                  Symbols.network_ping_rounded,
-                  size: 15,
-                  color: state.pingMs != null
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  (state.pingMs == null || state.pingMs! <= 0) ? '—' : '${state.pingMs} ms',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: state.pingMs != null
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _revealed
+                            ? (ip?.ip ?? MiliLocale.t('در حال بررسی…', 'Checking…'))
+                            : _maskedIp,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: compact ? 13 : 15,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: _revealed ? -0.2 : 1.4,
+                          color: scheme.onSurface,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _revealed
+                            ? (place.isNotEmpty
+                                  ? (network.isEmpty ? place : '$place · $network')
+                                  : (vpnDetected
+                                        ? MiliLocale.t('خروجی تونل فعال', 'Active VPN exit')
+                                        : MiliLocale.t(
+                                            'اتصال مستقیم',
+                                            'Direct connection',
+                                          )))
+                            : MiliLocale.t(
+                                'دوبار لمس برای نمایش آی‌پی',
+                                'Double-tap to reveal IP',
+                              ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _revealed
-                  ? (ip?.ip ?? MiliLocale.t('در حال بررسی…', 'Checking…'))
-                  : _maskedIp,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 13.5 : 16,
-                fontWeight: FontWeight.w900,
-                letterSpacing: _revealed ? -0.2 : 1.6,
-                color: scheme.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-                shadows: _revealed
-                    ? [
-                        Shadow(
-                          color: scheme.primary.withValues(alpha: 0.45),
-                          blurRadius: 14,
-                        ),
-                      ]
-                    : null,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              _revealed
-                  ? (place.isNotEmpty
-                        ? (network.isEmpty ? place : '$place · $network')
-                        : (state.isConnected
-                              ? MiliLocale.t('خروجی تونل', 'Tunnel exit')
-                              : MiliLocale.t(
-                                  'اتصال مستقیم',
-                                  'Direct connection',
-                                )))
-                  : MiliLocale.t(
-                      'برای نمایش آی‌پی دوبار بزنید',
-                      'Double-tap to reveal the IP',
+                if (!compact) ...[
+                  const SizedBox(width: 6),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _showIpHealthCheckSheet(
+                      context,
+                      state,
+                      vpnDetected: vpnDetected,
+                      currentIp: ip,
                     ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 9.5, color: scheme.onSurfaceVariant),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: const Icon(Symbols.verified_user_rounded, size: 14),
+                    label: Text(
+                      MiliLocale.t('سلامت IP', 'IP Health'),
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ],
             ),
             if (state.isConnected &&
                 (state.runningEngine == 'mihomo' || state.runningEngine == 'concord') &&
@@ -2863,6 +2930,7 @@ class _DashboardCardsSheet extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             for (final id in DeviceSettings.dashboardCardIds)
+              if (id != 'config' || state.exportUnlocked.value)
               Padding(
                 padding: const EdgeInsets.only(bottom: 7),
                 child: BentoSurface(
@@ -3115,6 +3183,460 @@ class _AnimatedConnectOrbState extends State<_AnimatedConnectOrb>
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// 1-tap compact Quick Route, Mode, Protocol & Exit picker opened right from
+/// the Dashboard Connection card so switching Worker/WARP/MASQUE/Psiphon/Tor/Chain
+/// takes a single tap.
+Future<void> _showQuickRouteSheet(
+  BuildContext context,
+  AppState state, {
+  required VoidCallback onOpenNodesHub,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  useSafeArea: true,
+  builder: (sheetCtx) => StatefulBuilder(
+    builder: (ctx, setSheetState) {
+      final scheme = Theme.of(ctx).colorScheme;
+      final design = MiliDesignTheme.of(ctx);
+      final isXray = state.engine == 'xray';
+      final chains = state.profile.chains;
+
+      Widget pill({
+        required String label,
+        required IconData icon,
+        required bool selected,
+        required VoidCallback onTap,
+      }) => Material(
+        color: selected
+            ? scheme.primary.withValues(alpha: 0.16)
+            : design.insetBg,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            if (design.haptics) HapticFeedback.selectionClick();
+            onTap();
+            setSheetState(() {});
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected
+                    ? scheme.primary.withValues(alpha: 0.55)
+                    : design.cardBorder,
+                width: selected ? 1.2 : 0.9,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: selected ? scheme.primary : scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      return SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      MiliLocale.t('انتخاب سریع مسیر و خروجی', 'Quick route & exit'),
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      onOpenNodesHub();
+                    },
+                    icon: const Icon(Symbols.hub_rounded, size: 16),
+                    label: Text(MiliLocale.t('همه نودها', 'All nodes')),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                MiliLocale.t('هسته اتصال', 'Core engine'),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (id, label, icon) in const [
+                    ('xray', 'Xray', Symbols.bolt_rounded),
+                    ('concord', 'Concord', Symbols.memory_rounded),
+                    ('mihomo', 'Mihomo', Symbols.hub_rounded),
+                  ])
+                    pill(
+                      label: label,
+                      icon: icon,
+                      selected: state.engine == id,
+                      onTap: () => unawaited(state.setEngine(id)),
+                    ),
+                ],
+              ),
+              if (isXray) ...[
+                const SizedBox(height: 14),
+                Text(
+                  MiliLocale.t('حالت اتصال Xray', 'Xray connection mode'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (id, label, icon) in const [
+                      ('worker', 'Worker', Symbols.cloud_rounded),
+                      ('warp', 'WARP', Symbols.shield_rounded),
+                      ('masque', 'MASQUE', Symbols.security_rounded),
+                      ('serverless', 'Serverless', Symbols.dns_rounded),
+                      ('tor', 'Tor', Symbols.public_rounded),
+                    ])
+                      pill(
+                        label: label,
+                        icon: icon,
+                        selected: state.device.connectionType == id,
+                        onTap: () => state.write('device.connection.type', id),
+                      ),
+                  ],
+                ),
+                if (state.device.connectionType == 'worker') ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    MiliLocale.t('پروتکل ورکر', 'Worker protocol'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (id, label) in const [
+                        ('vless_ws', 'VLESS WS'),
+                        ('vless_xhttp', 'VLESS XHTTP'),
+                        ('trojan_ws', 'Trojan WS'),
+                        ('shadowsocks_ws', 'Shadowsocks'),
+                      ])
+                        pill(
+                          label: label,
+                          icon: Symbols.lan_rounded,
+                          selected: state.device.workerProtocol == id,
+                          onTap: () =>
+                              state.write('device.connection.workerProtocol', id),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Text(
+                  MiliLocale.t('خروجی و زنجیره (Exit / Chain)', 'Exit & chain'),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    pill(
+                      label: MiliLocale.t('مستقیم (ورکر)', 'Direct'),
+                      icon: Symbols.arrow_forward_rounded,
+                      selected: state.exitNode == ExitNode.worker,
+                      onTap: () => state.setExitNode(ExitNode.worker),
+                    ),
+                    pill(
+                      label: MiliLocale.t('زنجیره پروکسی', 'Chain Proxy'),
+                      icon: Symbols.link_rounded,
+                      selected: state.exitNode == ExitNode.chain,
+                      onTap: () => state.setExitNode(ExitNode.chain),
+                    ),
+                    pill(
+                      label: 'Psiphon',
+                      icon: Symbols.vpn_lock_rounded,
+                      selected: state.exitNode == ExitNode.psiphon,
+                      onTap: () => state.setExitNode(ExitNode.psiphon),
+                    ),
+                    pill(
+                      label: 'Tor',
+                      icon: Symbols.public_rounded,
+                      selected: state.exitNode == ExitNode.tor,
+                      onTap: () => state.setExitNode(ExitNode.tor),
+                    ),
+                    pill(
+                      label: MiliLocale.t('پروتون / مکان‌ها', 'Proton / Exits'),
+                      icon: Symbols.travel_explore_rounded,
+                      selected: false,
+                      onTap: () {
+                        Navigator.of(ctx).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const ExitLocationsPage(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                if (state.exitNode == ExitNode.chain && chains.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    MiliLocale.t('انتخاب نود زنجیره', 'Select chain node'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: [
+                      for (final c in chains.take(10))
+                        pill(
+                          label: c.name.isEmpty ? c.host : c.name,
+                          icon: Symbols.dns_rounded,
+                          selected: state.exitChain?.id == c.id,
+                          onTap: () => state.setExitChain(c),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      );
+    },
+  ),
+);
+
+/// Inline IP Health, Tunnel & DNS Leak Check sheet triggered from the IP & DNS card.
+Future<void> _showIpHealthCheckSheet(
+  BuildContext context,
+  AppState state, {
+  required bool vpnDetected,
+  required IpInfo? currentIp,
+}) => showModalBottomSheet<void>(
+  context: context,
+  showDragHandle: true,
+  useSafeArea: true,
+  builder: (sheetCtx) => _IpHealthCheckContent(
+    state: state,
+    initialVpnDetected: vpnDetected,
+    initialIp: currentIp,
+  ),
+);
+
+class _IpHealthCheckContent extends StatefulWidget {
+  final AppState state;
+  final bool initialVpnDetected;
+  final IpInfo? initialIp;
+
+  const _IpHealthCheckContent({
+    required this.state,
+    required this.initialVpnDetected,
+    required this.initialIp,
+  });
+
+  @override
+  State<_IpHealthCheckContent> createState() => _IpHealthCheckContentState();
+}
+
+class _IpHealthCheckContentState extends State<_IpHealthCheckContent> {
+  bool _running = true;
+  IpInfo? _ip;
+  int? _httpsMs;
+  bool _dnsOk = false;
+  bool _vpnActive = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ip = widget.initialIp;
+    _vpnActive = widget.initialVpnDetected;
+    unawaited(_runCheck());
+  }
+
+  Future<void> _runCheck() async {
+    setState(() => _running = true);
+    try {
+      final port = widget.state.isConnected ? widget.state.activeProxyPort : null;
+      final fetched = await fetchMyIps(proxyPort: port);
+      if (fetched.primary != null) _ip = fetched.primary;
+    } catch (_) {}
+
+    try {
+      final sw = Stopwatch()..start();
+      final res = await InternetAddress.lookup('cloudflare.com')
+          .timeout(const Duration(seconds: 4));
+      sw.stop();
+      _dnsOk = res.isNotEmpty;
+      _httpsMs = sw.elapsedMilliseconds;
+    } catch (_) {
+      _dnsOk = false;
+    }
+
+    if (mounted) setState(() => _running = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final isClean = _ip != null && _dnsOk;
+    final statusColor = _running
+        ? scheme.primary
+        : (isClean ? const Color(0xFF34C77B) : const Color(0xFFE8A838));
+
+    Widget row(String k, String v, Color color) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              k,
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
+          ),
+          Text(
+            v,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: color,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 0, 18, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Symbols.verified_user_rounded, color: statusColor, size: 22),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    MiliLocale.t('تست سلامت و امنیت IP', 'IP Health & Security Check'),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                if (_running)
+                  const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  IconButton(
+                    onPressed: _runCheck,
+                    icon: const Icon(Symbols.refresh_rounded, size: 19),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: design.insetBg,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: design.cardBorder),
+              ),
+              child: Column(
+                children: [
+                  row(
+                    MiliLocale.t('وضعیت تونل VPN', 'VPN Tunnel'),
+                    _vpnActive
+                        ? MiliLocale.t('محافظت‌شده (فعال)', 'Protected (Active)')
+                        : MiliLocale.t('اتصال مستقیم', 'Direct'),
+                    _vpnActive ? const Color(0xFF34C77B) : scheme.onSurface,
+                  ),
+                  row(
+                    MiliLocale.t('آی‌پی خروجی', 'Exit IP'),
+                    _ip?.ip ?? '—',
+                    scheme.onSurface,
+                  ),
+                  row(
+                    MiliLocale.t('موقعیت و شبکه', 'Location & ASN'),
+                    (_ip?.place.isNotEmpty ?? false)
+                        ? '${_ip!.place}${_ip!.network.isEmpty ? '' : ' · ${_ip!.network}'}'
+                        : '—',
+                    scheme.onSurface,
+                  ),
+                  row(
+                    MiliLocale.t('سلامت DNS', 'DNS Resolution'),
+                    _running
+                        ? MiliLocale.t('در حال تست…', 'Testing…')
+                        : (_dnsOk
+                              ? MiliLocale.t('سالم (${_httpsMs ?? 0} ms)', 'Healthy (${_httpsMs ?? 0} ms)')
+                              : MiliLocale.t('ناپایدار', 'Unreachable')),
+                    _dnsOk ? const Color(0xFF34C77B) : scheme.error,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

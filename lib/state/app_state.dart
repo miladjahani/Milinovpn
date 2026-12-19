@@ -170,15 +170,16 @@ class AppState extends ChangeNotifier {
 
   /// App theme colour, light/dark mode, font and text scale. Separate notifiers so only the
   /// theme rebuilds when appearance changes.
-  final themeColor = ValueNotifier(ThemeColor.neon);
-  final themeMode = ValueNotifier(ThemeMode.system);
+  final themeColor = ValueNotifier(ThemeColor.sky);
+  final themeMode = ValueNotifier(ThemeMode.dark);
   final fontFamily = ValueNotifier<String>('system');
-  final fontScale = ValueNotifier<double>(1.0);
+  final fontScale = ValueNotifier<double>(0.94);
   final motionEnabled = ValueNotifier<bool>(true);
   final pageTransition = ValueNotifier<String>('fade');
   final tabTransition = ValueNotifier<String>('slide');
-  final meshBackground = ValueNotifier<bool>(true);
+  final meshBackground = ValueNotifier<bool>(false);
   final uiStudio = ValueNotifier<UiStudioPrefs>(UiStudioPrefs.defaults);
+  final exportUnlocked = ValueNotifier<bool>(false);
 
   VpnStatus status = VpnStatus.disconnected;
 
@@ -727,6 +728,14 @@ class AppState extends ChangeNotifier {
   }
 
   /// Restores the visual preferences without touching profiles, accounts or routing.
+  void unlockExport() {
+    if (!exportUnlocked.value) {
+      exportUnlocked.value = true;
+      notifyListeners();
+    }
+  }
+
+  /// Restores the visual preferences without touching profiles, accounts or routing.
   void resetAppearance() {
     uiStudio.value = UiStudioPrefs.defaults;
     if (_ready) {
@@ -734,14 +743,14 @@ class AppState extends ChangeNotifier {
     }
     _setDevice(
       device
-          .updated('theme.color', ThemeColor.neon.name)
+          .updated('theme.color', ThemeColor.sky.name)
           .updated('theme.mode', ThemeMode.dark.name)
-          .updated('theme.font', 'OpenSans')
-          .updated('theme.fontScale', 1.0)
+          .updated('theme.font', 'system')
+          .updated('theme.fontScale', 0.94)
           .updated('ui.motion', true)
           .updated('ui.pageTransition', 'fade')
           .updated('ui.tabTransition', 'slide')
-          .updated('ui.mesh', true),
+          .updated('ui.mesh', false),
       reconnect: false,
     );
   }

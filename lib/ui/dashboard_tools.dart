@@ -232,6 +232,7 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
   int _loss = 0;
   String? _error;
   final List<double> _samples = [];
+  final List<double> _upSamples = [];
   int _revision = 0;
   List<_SpeedResult> _history = const [];
 
@@ -281,6 +282,7 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
       _loss = 0;
       _error = null;
       _samples.clear();
+      _upSamples.clear();
       _revision++;
     });
 
@@ -306,7 +308,12 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
             if (_samples.length > 48) _samples.removeAt(0);
             _revision++;
           }
-          if (report.upMbps > 0) _up = report.upMbps;
+          if (report.upMbps > 0) {
+            _up = report.upMbps;
+            _upSamples.add(report.upMbps);
+            if (_upSamples.length > 48) _upSamples.removeAt(0);
+            _revision++;
+          }
         });
       },
     );
@@ -513,13 +520,56 @@ class _SpeedTestSheetState extends State<_SpeedTestSheet> {
                           ),
                         ),
                       ),
-                    if (_samples.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      BettboxLineChart(
-                        values: List<double>.of(_samples),
+                    if (_samples.isNotEmpty || _upSamples.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: scheme.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            MiliLocale.t('دانلود', 'Download'),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: scheme.tertiary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            MiliLocale.t('آپلود', 'Upload'),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      BettboxDualLineChart(
+                        downloadValues: List<double>.of(_samples),
+                        uploadValues: List<double>.of(_upSamples),
                         revision: _revision,
-                        color: scheme.primary,
-                        height: 54,
+                        downloadColor: scheme.primary,
+                        uploadColor: scheme.tertiary,
+                        height: 92,
                       ),
                     ],
                     const SizedBox(height: 14),

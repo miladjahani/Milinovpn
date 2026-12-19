@@ -5,8 +5,8 @@ import 'dart:ui' show Color;
 enum ThemeColor {
   neon(
     'Sage Mint',
-    Color(0xFF34D399),
-    accent: Color(0xFF6EE7B7),
+    Color(0xFF3EB88A),
+    accent: Color(0xFF7FD4B3),
     darkBg: Color(0xFF111418),
     darkSurface: Color(0xFF171B21),
     darkCard: Color(0xFF1E232B),
@@ -77,8 +77,8 @@ enum ThemeColor {
   ),
   lime(
     'Fresh Lime',
-    Color(0xFFA3E635),
-    accent: Color(0xFFD9F99D),
+    Color(0xFF84B852),
+    accent: Color(0xFFB5D692),
     darkBg: Color(0xFF12160F),
     darkSurface: Color(0xFF191F15),
     darkCard: Color(0xFF222A1C),
