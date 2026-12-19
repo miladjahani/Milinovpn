@@ -103,6 +103,7 @@ class AppState extends ChangeNotifier {
   Map<String, MihomoProviderInfo> mihomoProviderInfo = const {};
   Map<String, List<ParsedSubNode>> cachedSubNodes = const {};
   int _connectEpoch = 0;
+  bool _disposed = false;
 
   /// Every deployment of the accounts in use: those with both Workers and Pages deployed.
   List<({SavedCfAccount account, Deployment deployment})> get deployments => [
@@ -789,7 +790,7 @@ class AppState extends ChangeNotifier {
         );
       }
     }
-    if (infoChanged || nodesChanged) {
+    if ((infoChanged || nodesChanged) && !_disposed) {
       notifyListeners();
     }
   }
@@ -1175,6 +1176,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     // The desktop tunnel is stopped by [shutdownDesktop] before the window closes; doing the
     // async work here would run long after the widget tree is gone.
     desktopTunnel.stop();
@@ -1629,24 +1631,17 @@ class AppState extends ChangeNotifier {
     final running = _activeEngine ?? engine;
     final wasClash = _isClashEngine(running);
     try {
-      await (wasClash ? MihomoChannel.stop() : VpnChannel.stop())
-          .timeout(const Duration(seconds: 3));
+      await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {}
-    try {
-      await _waitForNativeStop(mihomo: wasClash)
-          .timeout(const Duration(seconds: 4));
-    } catch (_) {}
+    await _waitForNativeStop(mihomo: wasClash);
     try {
       if (wasClash) {
-        if (await VpnChannel.state().timeout(const Duration(seconds: 2)) !=
-            VpnStatus.disconnected) {
-          await VpnChannel.stop().timeout(const Duration(seconds: 2));
+        if (await VpnChannel.state() != VpnStatus.disconnected) {
+          await VpnChannel.stop();
         }
       } else {
-        if ((await MihomoChannel.status().timeout(const Duration(seconds: 2)))
-                .state !=
-            'disconnected') {
-          await MihomoChannel.stop().timeout(const Duration(seconds: 2));
+        if ((await MihomoChannel.status()).state != 'disconnected') {
+          await MihomoChannel.stop();
         }
       }
     } catch (_) {}

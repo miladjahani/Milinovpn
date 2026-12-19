@@ -119,6 +119,7 @@ proxy-groups:
         reserved: const [1, 2, 3],
       );
       final profile = Profile(
+        general: const GeneralSettings(enableIpv6: true),
         warp: WarpSettings(
           account: account,
           endpoints: const ['162.159.192.1:2408'],
