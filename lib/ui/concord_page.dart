@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/mihomo_profile.dart';
@@ -48,6 +49,15 @@ class _ConcordPageState extends State<ConcordPage> {
               decoration: InputDecoration(
                 labelText: MiliLocale.t('لینک ساب (YAML / Base64)', 'Subscription URL'),
                 hintText: 'https://...',
+                suffixIcon: IconButton(
+                  tooltip: MiliLocale.t('چسباندن', 'Paste'),
+                  icon: const Icon(Symbols.content_paste_rounded, size: 19),
+                  onPressed: () async {
+                    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                    final text = clip?.text?.trim() ?? '';
+                    if (text.isNotEmpty) urlCtrl.text = text;
+                  },
+                ),
               ),
               keyboardType: TextInputType.url,
             ),
@@ -82,6 +92,7 @@ class _ConcordPageState extends State<ConcordPage> {
       ),
     ];
     await state.saveConcordSubscriptions(next);
+    await state.refreshMihomoProviderInfo();
   }
 
   Future<void> _deleteInstant(AppState state, MihomoSubscription sub) async {
@@ -275,12 +286,23 @@ class _ConcordPageState extends State<ConcordPage> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  MiliLocale.t('لیست اشتراک‌های Concord', 'Concord subscriptions'),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        MiliLocale.t('لیست اشتراک‌های Concord', 'Concord subscriptions'),
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => _addSubscription(state),
+                      icon: const Icon(Symbols.add_rounded, size: 18),
+                      label: Text(MiliLocale.t('افزودن ساب', 'Add Sub')),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 if (subs.isEmpty)

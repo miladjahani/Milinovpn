@@ -1,3 +1,33 @@
+## v4.3.0 — Unified 4-Protocol Backend, Handshake Fix & Latching Slide Toggle
+
+### فارسی
+- **رفع خطای `HandshakeException: Connection terminated during handshake` در همه هسته‌ها:**
+  - افزودن `alpn: ['http/1.1']` به همه نودهای WebSocket در `Concord` و `Mihomo` (و `['h2', 'http/1.1']` برای XHTTP بومی دسکتاپ) و یکسان‌سازی SNI به حروف کوچک استاندارد برای جلوگیری از قطع هندشیک TLS در `rustls` و Go TLS.
+  - مقاوم‌سازی شیت **آی‌پی و DNS** در برابر خطای هندشیک `ipinfo.io` با جابه‌جایی خودکار به سرویس‌دهنده‌های جایگزین (`ipify`، `icanhazip`، `cloudflare trace`، `ipapi`، `ipwho`).
+- **تولید نود ترکیبی Clean IP × Proxy IP و پشتیبانی کامل از ۴ پروتکل (Worker و Pages):**
+  - پشتیبانی بومی `?proxyip=` در `worker.js` / `worker.min.js` و فعال‌سازی Proxy IP Fallback در Shadowsocks WS برای باز کردن سایت‌های پشت کلادفلر.
+  - تولید خودکار نودها متناسب با ترکیب **کلین‌آی‌پی‌ها × آی‌پی‌های پروکسی** در هر سه هسته `Xray`، `Concord` و `Mihomo` و اولویت‌دهی کلین‌آی‌پی‌ها پیش از دامنه خام در Xray.
+- **نوار ترکیب یکپارچه (`حالت + خروجی + پروتکل ورکر`) برای هر سه هسته و افزودن سریع ساب:**
+  - نمایش نوار انتخاب حالت (`Worker / WARP / MASQUE / Node / Serverless / Tor`)، خروجی (`مستقیم / زنجیره / Psiphon / Tor / پروتون`) و پروتکل ورکر (`VLESS WS / VLESS XHTTP / Trojan WS / Shadowsocks`) برای `Concord` و `Mihomo` علاوه بر `Xray` (با غیرفعال‌سازی هوشمند گزینه‌های ناسازگار با هسته فعال).
+  - افزودن دکمه سریع **«افزودن ساب»** با قابلیت چسباندن یک‌لمسی از کلیپ‌بورد و دریافت فوری نودها مستقیم در تب **نودها** و صفحه **Concord**.
+- **بازطراحی دکمه کشویی اتصال (`MiliSlideToConnectBar`):**
+  - حذف کامل متن داخل نوار کشویی برای ظاهر تمیزتر و لمسی‌تر.
+  - عملکرد قفل‌شونده (Latching) هوشمند بر اساس جهت زبان: در فارسی (RTL) در حالت قطع سمت راست و پس از کشیدن به چپ و اتصال، در سمت چپ باقی می‌ماند؛ در انگلیسی (LTR) از چپ به راست قفل می‌شود.
+  - تمایز بصری کامل و هماهنگ با تم برای وضعیت‌های قطع، در حال اتصال و متصل.
+
+### English
+- **Eliminated `HandshakeException: Connection terminated during handshake` across cores:**
+  - Added `alpn: ['http/1.1']` on WebSocket proxies (`['h2', 'http/1.1']` on Desktop native XHTTP) and canonical lowercase SNI in `ConcordConnection` and `MihomoConnection`.
+  - Hardened the IP & DNS sheet so an `ipinfo.io` TLS failure gracefully falls through to multi-provider exit IP lookup (`fetchExitInfo`) instead of aborting with a raw exception.
+- **Clean IP × Proxy IP Multi-Protocol Node Generation (Workers & Pages):**
+  - Added per-request `?proxyip=` routing and Shadowsocks WS Proxy IP fallback to `worker/worker.js` and freshly minified `worker/worker.min.js`.
+  - Generated worker nodes across `Clean IPs × Proxy IPs` in `Xray`, `Mihomo`, and `Concord`, prioritizing Clean IPs ahead of raw `workers.dev`.
+- **Unified Mode + Exit + Worker Protocol Bar & 1-Tap Add Subscription:**
+  - Exposed the combination bar across `Xray`, `Concord`, and `Mihomo` in Nodes Hub with `EngineCapabilities` gating and direct 4-protocol switching.
+  - Added 1-tap **Add Sub** with clipboard paste and immediate refresh directly inside Nodes Hub and `ConcordPage`.
+- **Redesigned Latching Slide-to-Connect Toggle:**
+  - Removed all interior text, added true RTL/LTR latching thumb physics (stays on the connected side while connected), and distinct theme-coordinated ON/Connecting/OFF styling.
+
 ## MiliConfig VPN v4.2.0 — یکپارچه‌سازی کامل هسته‌ها، رفع قطع‌نشدن اتصال، نمایش نودهای اشتراک و تایید امضای APK
 
 ### تغییرات کلیدی (فارسی)

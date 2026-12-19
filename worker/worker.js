@@ -16,15 +16,16 @@ export default {
             }
 
             const url = new URL(request.url);
+            const reqSettings = withRequestProxyIp(url, settings);
             const upgrade = request.headers.get('Upgrade');
             if (upgrade && upgrade.toLowerCase() === 'websocket') {
-                return handleWebSocketProxy(request, url, settings);
+                return handleWebSocketProxy(request, url, reqSettings);
             }
 
             // VLESS over XHTTP (Xray stream-one: one streaming POST and its response, to
             // /<uuid>/xhttp or /xhttp; Xray appends a trailing slash to the configured path).
             if (request.method === 'POST' && isXhttpPath(url.pathname, settings.id)) {
-                return handleVlessXhttp(request, settings);
+                return handleVlessXhttp(request, reqSettings);
             }
 
             // Xray and mihomo may append a trailing slash to the DNS path.
@@ -60,6 +61,21 @@ function readSettings(env) {
     } catch {
         return null;
     }
+}
+
+function withRequestProxyIp(url, settings) {
+    let raw = url.searchParams.get('proxyip') || url.searchParams.get('proxyIP') || '';
+    if (!raw) {
+        const m = url.pathname.match(/\/proxyip=([^/]+)/i);
+        if (m) raw = decodeURIComponent(m[1]);
+    }
+    const extra = raw
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    if (!extra.length) return settings;
+    const merged = [...extra, ...settings.pips.filter((p) => !extra.includes(p))];
+    return { ...settings, pips: merged };
 }
 
 async function fallback(request, settings) {
@@ -215,17 +231,16 @@ async function handleShadowsocksWebSocket(readableStream, webSocket, settings) {
                 const parsed = parseSocks5AddressHeader(pending, 0, null);
                 if (parsed.needMore) return;
                 if (parsed.hasError) { close(); return; }
+                const data = pending.slice(parsed.rawDataIndex);
+                pending = new Uint8Array(0);
                 try {
-                    remote = await connectTcp(parsed.addressRemote, parsed.portRemote);
+                    remote = await openTcpWithFallback(parsed.addressRemote, parsed.portRemote, data, settings);
                 } catch {
                     close();
                     return;
                 }
                 remote.closed.catch(() => { }).finally(() => close());
                 startDownlink();
-                const data = pending.slice(parsed.rawDataIndex);
-                pending = new Uint8Array(0);
-                if (data.byteLength) await writeRemote(data);
             },
             close() { close(); },
             abort() { close(); },
@@ -556,7 +571,7 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
             ? settings.pips
             : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
         if (!pool.length) throw new Error('upstream unreachable and no proxy IP is allowed');
-        const ep = pool[Math.floor(Math.random() * pool.length)];
+        const ep = pool[0];
         const { host, port } = parseHostPort(ep);
         return connectAndSend(host, port);
     }

@@ -183,66 +183,83 @@ class MihomoConnection {
         : profile.vless.ports;
     final fingerprint = _fingerprint(profile.vless.tlsFingerprint);
 
+    final proxyIpSlots = profile.vless.proxyIps.isEmpty
+        ? const <String?>[null]
+        : [for (final pip in profile.vless.proxyIps) pip.trim()]
+              .where((pip) => pip.isNotEmpty)
+              .toList(growable: false);
+    final effectivePips = proxyIpSlots.isEmpty ? const <String?>[null] : proxyIpSlots;
+
+    const maxNodes = 24;
     final proxies = <MihomoProxy>[];
     var index = 1;
+    outer:
     for (final port in ports) {
       for (final address in addresses) {
         final isCdn = cdn.enabled && cdn.addresses.contains(address);
         final host = isCdn ? (cdn.host ?? domain) : domain;
-        final sni = isCdn ? (cdn.sni ?? domain) : _randomCase(domain, random);
-        final path = proto == 'shadowsocks_ws'
-            ? '/$uuid/ss?ed=2560'
-            : '${_wsPath(random)}?ed=2560';
-        if (proto == 'shadowsocks_ws') {
-          // Mihomo carries Shadowsocks over WebSocket through v2ray-plugin, the
-          // same wire the worker's /<uuid>/ss path speaks.
+        final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
+
+        for (var pipIdx = 0; pipIdx < effectivePips.length; pipIdx++) {
+          if (proxies.length >= maxNodes) break outer;
+          final pip = effectivePips[pipIdx];
+          final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';
+          final pipOnlyQuery = pip == null ? '' : '?proxyip=${Uri.encodeQueryComponent(pip)}';
+          final pipSuffix = pip == null ? '' : '-P${pipIdx + 1}';
+          final nodeName = 'MILI-WORKER-$index$pipSuffix';
+
+          if (proto == 'shadowsocks_ws') {
+            // Mihomo carries Shadowsocks over WebSocket through v2ray-plugin, the
+            // same wire the worker's /<uuid>/ss path speaks.
+            proxies.add({
+              'name': nodeName,
+              'type': 'ss',
+              'cipher': 'aes-256-gcm',
+              'password': uuid,
+              'server': address,
+              'port': port,
+              'udp': true,
+              'plugin': 'v2ray-plugin',
+              'plugin-opts': {
+                'mode': 'websocket',
+                'tls': true,
+                'host': host,
+                'path': '/$uuid/ss$pipOnlyQuery',
+                'skip-cert-verify': false,
+              },
+            });
+            index++;
+            continue;
+          }
+          final ws = {
+            'path': '${_wsPath(random)}?ed=2560$pipQuery',
+            'headers': {'Host': host},
+          };
           proxies.add({
-            'name': 'MILI-WORKER-$index',
-            'type': 'ss',
-            'cipher': 'aes-256-gcm',
-            'password': uuid,
+            'name': nodeName,
             'server': address,
             'port': port,
+            'network': 'ws',
             'udp': true,
-            'plugin': 'v2ray-plugin',
-            'plugin-opts': {
-              'mode': 'websocket',
+            'alpn': const ['http/1.1'],
+            'skip-cert-verify': false,
+            'client-fingerprint': ?fingerprint,
+            'ws-opts': ws,
+            // Mihomo's trojan is always TLS and reads the name from `sni`; vless
+            // needs the TLS switch and `servername`.
+            if (proto == 'trojan_ws') ...{
+              'type': 'trojan',
+              'password': uuid,
+              'sni': sni,
+            } else ...{
+              'type': 'vless',
+              'uuid': uuid,
               'tls': true,
-              'host': host,
-              'path': '/$uuid/ss',
-              'skip-cert-verify': false,
+              'servername': sni,
             },
           });
           index++;
-          continue;
         }
-        final ws = {
-          'path': path,
-          'headers': {'Host': host},
-        };
-        proxies.add({
-          'name': 'MILI-WORKER-$index',
-          'server': address,
-          'port': port,
-          'network': 'ws',
-          'udp': true,
-          'skip-cert-verify': false,
-          'client-fingerprint': ?fingerprint,
-          'ws-opts': ws,
-          // Mihomo's trojan is always TLS and reads the name from `sni`; vless
-          // needs the TLS switch and `servername`.
-          if (proto == 'trojan_ws') ...{
-            'type': 'trojan',
-            'password': uuid,
-            'sni': sni,
-          } else ...{
-            'type': 'vless',
-            'uuid': uuid,
-            'tls': true,
-            'servername': sni,
-          },
-        });
-        index++;
       }
     }
     return proxies;
@@ -547,8 +564,6 @@ class MihomoConnection {
   };
 
   /// A random-case host, as Xray's settings make one (a cheap SNI variation).
-  static String _randomCase(String input, Random random) =>
-      input.split('').map((c) => random.nextBool() ? c.toUpperCase() : c).join();
 
   /// A random WebSocket path in the same shape the Xray config uses.
   static String _wsPath(Random random) {

@@ -181,87 +181,109 @@ class ConcordConnection {
     final useEch =
         nativeConcord && (device.concordEch || profile.vless.ech.enabled);
 
+    final proxyIpSlots = profile.vless.proxyIps.isEmpty
+        ? const <String?>[null]
+        : [for (final pip in profile.vless.proxyIps) pip.trim()]
+              .where((pip) => pip.isNotEmpty)
+              .toList(growable: false);
+    final effectivePips = proxyIpSlots.isEmpty ? const <String?>[null] : proxyIpSlots;
+
+    const maxNodes = 24;
     final proxies = <ConcordProxy>[];
     var index = 1;
+    outer:
     for (final port in ports) {
       for (final address in addresses) {
         final isCdn = cdn.enabled && cdn.addresses.contains(address);
         final host = isCdn ? (cdn.host ?? domain) : domain;
-        final sni = isCdn ? (cdn.sni ?? domain) : _randomCase(domain, random);
+        // Canonical lowercase SNI avoids rustls / Go TLS SAN handshake mismatches
+        // on pages.dev and custom domains.
+        final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
 
-        if (proto == 'shadowsocks_ws') {
-          proxies.add({
-            'name': 'CONCORD-WORKER-$index',
-            'type': 'ss',
-            'cipher': 'aes-256-gcm',
-            'password': uuid,
-            'server': address,
-            'port': port,
-            'udp': true,
-            'plugin': 'v2ray-plugin',
-            'plugin-opts': {
-              'mode': 'websocket',
+        for (var pipIdx = 0; pipIdx < effectivePips.length; pipIdx++) {
+          if (proxies.length >= maxNodes) break outer;
+          final pip = effectivePips[pipIdx];
+          final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';
+          final pipOnlyQuery = pip == null ? '' : '?proxyip=${Uri.encodeQueryComponent(pip)}';
+          final pipSuffix = pip == null ? '' : '-P${pipIdx + 1}';
+          final nodeName = 'CONCORD-WORKER-$index$pipSuffix';
+
+          if (proto == 'shadowsocks_ws') {
+            proxies.add({
+              'name': nodeName,
+              'type': 'ss',
+              'cipher': 'aes-256-gcm',
+              'password': uuid,
+              'server': address,
+              'port': port,
+              'udp': true,
+              'plugin': 'v2ray-plugin',
+              'plugin-opts': {
+                'mode': 'websocket',
+                'tls': true,
+                'host': host,
+                'path': '/$uuid/ss$pipOnlyQuery',
+                'skip-cert-verify': false,
+              },
+            });
+            index++;
+            continue;
+          }
+
+          if (proto == 'vless_xhttp' && nativeConcord) {
+            final xPath = '/$uuid/xhttp/$pipOnlyQuery';
+            proxies.add({
+              'name': nodeName,
+              'type': 'vless',
+              'uuid': uuid,
+              'server': address,
+              'port': port,
+              'udp': true,
               'tls': true,
-              'host': host,
-              'path': '/$uuid/ss',
+              'servername': sni,
+              'alpn': const ['h2', 'http/1.1'],
               'skip-cert-verify': false,
-            },
-          });
-          index++;
-          continue;
-        }
+              if (useEch) 'ech': true,
+              if (fingerprint != null) 'client-fingerprint': fingerprint,
+              'network': 'xhttp',
+              'xhttp-opts': {
+                'path': xPath,
+                'host': host,
+                'mode': 'auto',
+              },
+            });
+            index++;
+            continue;
+          }
 
-        if (proto == 'vless_xhttp' && nativeConcord) {
-          final xPath = '/$uuid/xhttp/';
+          final wsPath = '${_wsPath(random)}?ed=2560$pipQuery';
           proxies.add({
-            'name': 'CONCORD-WORKER-$index',
-            'type': 'vless',
-            'uuid': uuid,
+            'name': nodeName,
             'server': address,
             'port': port,
+            'network': 'ws',
             'udp': true,
-            'tls': true,
-            'servername': sni,
+            'alpn': const ['http/1.1'],
             'skip-cert-verify': false,
             if (useEch) 'ech': true,
             if (fingerprint != null) 'client-fingerprint': fingerprint,
-            'network': 'xhttp',
-            'xhttp-opts': {
-              'path': xPath,
-              'host': host,
-              'mode': 'auto',
+            'ws-opts': {
+              'path': wsPath,
+              'headers': {'Host': host},
+            },
+            if (proto == 'trojan_ws') ...{
+              'type': 'trojan',
+              'password': uuid,
+              'sni': sni,
+            } else ...{
+              'type': 'vless',
+              'uuid': uuid,
+              'tls': true,
+              'servername': sni,
             },
           });
           index++;
-          continue;
         }
-
-        final wsPath = '${_wsPath(random)}?ed=2560';
-        proxies.add({
-          'name': 'CONCORD-WORKER-$index',
-          'server': address,
-          'port': port,
-          'network': 'ws',
-          'udp': true,
-          'skip-cert-verify': false,
-          if (useEch) 'ech': true,
-          if (fingerprint != null) 'client-fingerprint': fingerprint,
-          'ws-opts': {
-            'path': wsPath,
-            'headers': {'Host': host},
-          },
-          if (proto == 'trojan_ws') ...{
-            'type': 'trojan',
-            'password': uuid,
-            'sni': sni,
-          } else ...{
-            'type': 'vless',
-            'uuid': uuid,
-            'tls': true,
-            'servername': sni,
-          },
-        });
-        index++;
       }
     }
     return proxies;
@@ -809,8 +831,6 @@ class ConcordConnection {
     _ => null,
   };
 
-  static String _randomCase(String input, Random random) =>
-      input.split('').map((c) => random.nextBool() ? c.toUpperCase() : c).join();
 
   static String _wsPath(Random random) {
     const chars =

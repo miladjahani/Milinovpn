@@ -450,10 +450,10 @@ class XrayConfigBuilder {
     bool isFragment,
     // [List<String> resolved = const []],
   ) => {
+    if (!isFragment && _vless.customCdn.enabled) ..._vless.customCdn.addresses,
+    ..._vless.cleanIps.where(_allowedAddress),
     domain,
     // ...resolved,
-    ..._vless.cleanIps.where(_allowedAddress),
-    if (!isFragment && _vless.customCdn.enabled) ..._vless.customCdn.addresses,
   }.toList();
 
   // endregion
@@ -586,13 +586,32 @@ class XrayConfigBuilder {
       ports.add(upstream.port);
     }
 
+    final proxyIpSlots = _vless.proxyIps.isEmpty
+        ? const <String?>[null]
+        : [for (final pip in _vless.proxyIps) pip.trim()]
+              .where((pip) => pip.isNotEmpty)
+              .toList(growable: false);
+    final effectivePips = proxyIpSlots.isEmpty ? const <String?>[null] : proxyIpSlots;
+    const maxNodes = 24;
+
+    outer:
     for (final port in ports) {
       for (final address in addresses) {
         if ((port == upstream?.port) ^ (address == upstream?.host)) continue;
-        proxies.add(
-          _wsOutbound('proxy-$index', address, port, domain, isFragment),
-        );
-        index++;
+        for (final pip in effectivePips) {
+          if (proxies.length >= maxNodes) break outer;
+          proxies.add(
+            _wsOutbound(
+              'proxy-$index',
+              address,
+              port,
+              domain,
+              isFragment,
+              proxyIp: pip,
+            ),
+          );
+          index++;
+        }
       }
     }
 
@@ -1576,8 +1595,9 @@ class XrayConfigBuilder {
     String address,
     int port,
     String domain,
-    bool isFragment,
-  ) {
+    bool isFragment, {
+    String? proxyIp,
+  }) {
     final cdn = _vless.customCdn;
     final isCustomCdn = cdn.enabled && cdn.addresses.contains(address);
     final host = isCustomCdn ? (cdn.host ?? domain) : domain;
@@ -1595,6 +1615,12 @@ class XrayConfigBuilder {
       if (enableEch) 'echSockopt': {'dialerProxy': 'direct'},
     };
 
+    final pipQuery = proxyIp == null || proxyIp.isEmpty
+        ? ''
+        : '&proxyip=${Uri.encodeQueryComponent(proxyIp)}';
+    final pipOnlyQuery = proxyIp == null || proxyIp.isEmpty
+        ? ''
+        : '?proxyip=${Uri.encodeQueryComponent(proxyIp)}';
     final Map<String, dynamic> transport = proto == 'vless_xhttp'
         ? {
             'network': 'xhttp',
@@ -1602,7 +1628,7 @@ class XrayConfigBuilder {
               'host': host,
               // The worker streams one POST and its response, i.e. Xray's stream-one. Xray
               // appends a trailing slash to the request path itself.
-              'path': '/$uuid/xhttp/',
+              'path': '/$uuid/xhttp/$pipOnlyQuery',
               'mode': 'stream-one',
             },
           }
@@ -1611,8 +1637,8 @@ class XrayConfigBuilder {
             'wsSettings': {
               'host': host,
               'path': proto == 'shadowsocks_ws'
-                  ? '/$uuid/ss?ed=2560'
-                  : '${_wsPath()}?ed=2560',
+                  ? '/$uuid/ss?ed=2560$pipQuery'
+                  : '${_wsPath()}?ed=2560$pipQuery',
             },
           };
 

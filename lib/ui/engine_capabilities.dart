@@ -53,6 +53,18 @@ class EngineCapabilities {
     return MiliLocale.t('فقط Xray', 'Xray only');
   }
 
+  /// Whether [engine] supports [exit] (Direct / Chain / Psiphon / Tor).
+  static bool supportsExit(String engine, ExitNode exit) {
+    if (engine == 'xray') return true;
+    return exit == ExitNode.worker || exit == ExitNode.chain;
+  }
+
+  /// Human-readable reason badge when [exit] is unavailable on [engine].
+  static String? exitDisabledBadge(String engine, ExitNode exit) {
+    if (supportsExit(engine, exit)) return null;
+    return MiliLocale.t('فقط Xray', 'Xray only');
+  }
+
   /// Whether a settings destination [settingId] applies to [engine].
   static bool supportsSetting(String engine, String settingId) {
     return switch (settingId) {

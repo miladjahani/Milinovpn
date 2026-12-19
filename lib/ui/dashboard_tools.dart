@@ -1241,20 +1241,29 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
     final state = AppScope.read(context);
     final client = proxiedClient(state.activeProxyPort);
     try {
+      String? primaryError;
       final responses = await Future.wait([
         client
             .get(Uri.parse('https://ipinfo.io/json'))
-            .timeout(const Duration(seconds: 14)),
+            .timeout(const Duration(seconds: 10))
+            .catchError((Object e) {
+              primaryError = '$e';
+              return http.Response('', 500);
+            }),
         client
             .get(Uri.parse('https://api64.ipify.org?format=json'))
-            .timeout(const Duration(seconds: 10))
+            .timeout(const Duration(seconds: 8))
             .catchError((_) => http.Response('{}', 200)),
       ]);
-      if (responses[0].statusCode == 200) {
-        _info = jsonDecode(responses[0].body) as Map<String, dynamic>;
+      if (responses[0].statusCode == 200 && responses[0].body.isNotEmpty) {
+        try {
+          _info = jsonDecode(responses[0].body) as Map<String, dynamic>;
+        } catch (_) {
+          _info = null;
+        }
       }
-      // ipinfo.io is blocked on some networks; the multi-provider lookup keeps
-      // the real exit IP and its location visible instead of an error.
+      // ipinfo.io is blocked or resets TLS on some networks; always fall back to
+      // multi-provider lookup (ipify, icanhazip, cloudflare trace, ipapi, ipwho).
       if (_info == null || '${_info!['ip'] ?? ''}'.isEmpty) {
         final exit = await fetchExitInfo(client: client);
         if (exit != null) {
@@ -1264,7 +1273,18 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
             'city': exit.city,
             'region': exit.region,
             'org': exit.network,
+            if (exit.latitude != null && exit.longitude != null)
+              'loc': '${exit.latitude},${exit.longitude}',
           };
+        } else if (primaryError != null) {
+          if (mounted) {
+            setState(() {
+              _error = MiliLocale.t(
+                'دسترسی به سرویس بررسی آی‌پی برقرار نشد. از سالم بودن کلین‌آی‌پی یا نود فعال مطمئن شوید.',
+                'Could not reach IP check services. Verify your Clean IP or active node.',
+              );
+            });
+          }
         }
       }
       try {
@@ -1275,7 +1295,9 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
         _ipv6 = null;
       }
       await _measureDns(client);
-      if (mounted) setState(() => _error = null);
+      if (mounted && _info != null && '${_info!['ip'] ?? ''}'.isNotEmpty) {
+        setState(() => _error = null);
+      }
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {
