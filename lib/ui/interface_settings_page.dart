@@ -20,31 +20,6 @@ class InterfaceSettingsPage extends StatelessWidget {
     'slide': ('Slide', 'اسلاید', Symbols.swipe_rounded),
   };
 
-  static const _transitionNames = {
-    'fade': ('Fade', 'محو نرم', Symbols.gradient_rounded),
-    'zoom': ('Zoom', 'زوم', Symbols.zoom_in_rounded),
-    'slide': ('Slide', 'اسلاید', Symbols.swipe_rounded),
-  };
-
-  static const _colorNamesFa = {
-    'neon': 'نعنایی',
-    'ocean': 'آبی اقیانوسی',
-    'emerald': 'فیروزه‌ای',
-    'violet': 'بنفش ملایم',
-    'amber': 'کهربایی',
-    'rose': 'صورتی مرجانی',
-    'slate': 'خاکستری گرافیتی',
-    'indigo': 'نیلی',
-    'crimson': 'قرمز یاقوتی',
-    'lime': 'لیمویی',
-    'sky': 'آبی یخی',
-    'sand': 'شنی',
-    'plum': 'بنفش سلطنتی',
-  };
-
-  String _colorName(ThemeColor color) =>
-      MiliLocale.t(_colorNamesFa[color.name] ?? color.label, color.label);
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);

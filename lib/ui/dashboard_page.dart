@@ -3445,7 +3445,7 @@ Future<void> _showQuickRouteSheet(
                     children: [
                       for (final c in chains.take(10))
                         pill(
-                          label: c.name.isEmpty ? c.host : c.name,
+                          label: c.name.isEmpty ? c.id : c.name,
                           icon: Symbols.dns_rounded,
                           selected: state.exitChain?.id == c.id,
                           onTap: () => state.setExitChain(c),

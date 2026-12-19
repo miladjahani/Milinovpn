@@ -22,6 +22,22 @@ import 'theme.dart';
 
 /// Infers a 2-letter ISO country code from a node name (e.g. `DE-10`, `US-7`,
 /// `FI-1`, `Germany`, `Netherlands`) for crisp vector [CountryFlagBadge] display.
+({String host, int port})? _chainEndpoint(String link) {
+  final trimmed = link.trim();
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.host.isNotEmpty) {
+    return (host: uri.host, port: uri.hasPort && uri.port > 0 ? uri.port : 443);
+  }
+  final ep = RegExp(r'Endpoint\s*=\s*\[?([^\]:\s]+)\]?:(\d+)', caseSensitive: false)
+      .firstMatch(trimmed);
+  if (ep != null) {
+    final p = int.tryParse(ep.group(2) ?? '') ?? 51820;
+    return (host: ep.group(1)!, port: p);
+  }
+  return null;
+}
+
 String _chainProtocol(String link) {
   final trimmed = link.trim().toLowerCase();
   if (trimmed.startsWith('vless://')) return 'VLESS';
@@ -341,8 +357,8 @@ class _NodesHubTabState extends State<NodesHubTab> {
             port: 443,
           ),
         for (final c in state.profile.chains)
-          if (c.host.trim().isNotEmpty)
-            (id: c.id, host: c.host, port: c.port > 0 ? c.port : 443),
+          if (_chainEndpoint(c.link) case final ep?)
+            (id: c.id, host: ep.host, port: ep.port),
       ];
       // Batch in groups of 6 for fast, non-blocking parallel probing.
       for (int i = 0; i < targets.length; i += 6) {
@@ -855,11 +871,10 @@ class _NodesHubTabState extends State<NodesHubTab> {
                   state.setExitChain(chain);
                   state.setExitNode(ExitNode.chain);
                 },
-                onPingTap: () => _pingXrayKey(
-                  chain.id,
-                  chain.host,
-                  chain.port > 0 ? chain.port : 443,
-                ),
+                onPingTap: () {
+                  final ep = _chainEndpoint(chain.link);
+                  if (ep != null) _pingXrayKey(chain.id, ep.host, ep.port);
+                },
               ),
           ],
         ),
