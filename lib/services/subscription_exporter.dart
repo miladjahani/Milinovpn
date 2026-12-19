@@ -4,7 +4,6 @@ import '../models/settings.dart';
 import 'concord_config.dart';
 import 'mihomo_connection.dart';
 import 'proxy_uri.dart';
-import 'xray_config.dart';
 
 /// Standards-compliant subscription & client config exporter.
 ///

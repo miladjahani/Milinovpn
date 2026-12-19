@@ -8,6 +8,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../models/settings.dart';
 import '../models/ui_studio_prefs.dart';
 import '../services/vpn_channel.dart';
+import '../services/xray_config.dart';
 import '../state/app_state.dart';
 import 'config_view_page.dart';
 import 'country_flag.dart';

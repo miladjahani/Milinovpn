@@ -9,12 +9,12 @@ void main() {
   const worker = ActiveWorker(
     accountId: 'acc1',
     name: 'edge-1',
-    type: WorkerType.worker,
+    type: WorkerType.workers,
     host: 'edge-1.example.workers.dev',
   );
 
   test('exports valid VLESS, Trojan, Shadowsocks, and XHTTP share URIs & Base64', () {
-    final profile = Profile.defaults();
+    final profile = const Profile();
 
     for (final proto in const [
       'vless_ws',
@@ -43,7 +43,7 @@ void main() {
   });
 
   test('portable Clash YAML has zero local listeners or external-controller secrets', () {
-    final profile = Profile.defaults();
+    final profile = const Profile();
     final device = DeviceSettings.fromJson({
       'connection': {'workerProtocol': 'trojan_ws'},
     });
@@ -61,7 +61,7 @@ void main() {
   });
 
   test('portable Sing-Box JSON is valid JSON with selector & outbounds', () {
-    final profile = Profile.defaults();
+    final profile = const Profile();
     final device = DeviceSettings.fromJson({
       'connection': {'workerProtocol': 'shadowsocks_ws'},
     });

@@ -4,7 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/ui_studio_prefs.dart';
 import '../state/app_state.dart';
-import 'expressive.dart';
+import 'prefs.dart';
 import 'mili_i18n.dart';
 
 /// Complete localized UI Studio controls for MiliConfig's three native styles:
