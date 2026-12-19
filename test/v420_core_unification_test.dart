@@ -113,8 +113,6 @@ proxy-groups:
 
     test('Mihomo & Concord WARP use IPv4 172.16.0.2/32 in ip field', () {
       final account = WarpAccount(
-        id: 'w1',
-        token: 't',
         privateKey: 'priv',
         publicKey: 'pub',
         ipv6: '2606:4700:110::1/128',
@@ -177,8 +175,6 @@ proxy-groups:
   group('XrayConfigBuilder Protocols & EngineCapabilities', () {
     test('Xray WARP filters IPv6 address when enableIpv6 is false', () async {
       final account = WarpAccount(
-        id: 'w1',
-        token: 't',
         privateKey: 'priv',
         publicKey: 'pub',
         ipv6: '2606:4700:110::1/128',
@@ -192,8 +188,8 @@ proxy-groups:
         ),
       );
       final builder = XrayConfigBuilder(
-        profile: profile,
-        device: const DeviceSettings(connectionType: 'warp'),
+        profile,
+        const DeviceSettings(connectionType: 'warp'),
       );
       final build = await builder.build(ConnectionMode.warp);
       final outbounds = (build.config['outbounds'] as List).cast<Map>();

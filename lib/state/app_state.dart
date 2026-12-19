@@ -845,14 +845,14 @@ class AppState extends ChangeNotifier {
     ];
     if (allNames.isEmpty) return const [];
     final baseNodes = [
-      for (final name in allNames) MihomoNodeInfo(name: name),
+      for (final name in allNames) MihomoNodeInfo(name, null),
     ];
     final groups = <MihomoGroupInfo>[
       MihomoGroupInfo(
         name: MihomoConfigBuilder.groupName,
-        type: 'Selector',
         now: mihomoRoutes.group('global').selected ?? allNames.first,
         nodes: baseNodes,
+        isSelector: true,
       ),
     ];
     for (final route in mihomoRoutes.groups) {
@@ -864,9 +864,9 @@ class AppState extends ChangeNotifier {
       groups.add(
         MihomoGroupInfo(
           name: route.groupName,
-          type: route.mode == MihomoRouteMode.auto ? 'URLTest' : 'Selector',
           now: route.selected ?? allNames.first,
           nodes: baseNodes,
+          isSelector: route.mode != MihomoRouteMode.auto,
         ),
       );
     }
