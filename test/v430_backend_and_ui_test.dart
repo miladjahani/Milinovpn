@@ -11,6 +11,8 @@ import 'package:mili_vpn/ui/staggered_bento_grid.dart';
 
 void main() {
   const worker = ActiveWorker(
+    accountId: 'acc1',
+    name: 'worker1',
     host: 'MyWorker.Edge.workers.dev',
     type: WorkerType.workers,
   );
