@@ -7,6 +7,7 @@ import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../desktop/desktop_net.dart';
@@ -19,6 +20,7 @@ import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
 import '../models/mihomo_routes.dart';
 import '../services/mihomo_controller.dart';
+import '../services/subscription_parser.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
 import '../models/ui_studio_prefs.dart';
@@ -61,6 +63,7 @@ class AppState extends ChangeNotifier {
   static const _kMihomoRoutes = 'mihomoRoutes';
   static const _kUiStudio = 'ui_studio_prefs_v1';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
+  static const _kCachedSubNodes = 'cachedSubNodes';
   static const _kProtonIdentity = 'protonIdentity';
   static const _kProtonProfiles = 'protonProfiles';
   static const _kProtonCertificate = 'protonCertificateExpiry';
@@ -98,6 +101,8 @@ class AppState extends ChangeNotifier {
 
   /// The usage and expiry the subscription panels last reported, by URL.
   Map<String, MihomoProviderInfo> mihomoProviderInfo = const {};
+  Map<String, List<ParsedSubNode>> cachedSubNodes = const {};
+  int _connectEpoch = 0;
 
   /// Every deployment of the accounts in use: those with both Workers and Pages deployed.
   List<({SavedCfAccount account, Deployment deployment})> get deployments => [
@@ -546,6 +551,9 @@ class AppState extends ChangeNotifier {
           MihomoProviderInfo.encodeMap(mihomoProviderInfo),
         );
       }
+      if (items.isNotEmpty) {
+        unawaited(refreshMihomoProviderInfo());
+      }
     } catch (e) {
       error = 'Mihomo subscriptions could not be saved: $e';
       notifyListeners();
@@ -577,6 +585,9 @@ class AppState extends ChangeNotifier {
           MihomoProviderInfo.encodeMap(mihomoProviderInfo),
         );
       }
+      if (items.isNotEmpty) {
+        unawaited(refreshMihomoProviderInfo());
+      }
     } catch (e) {
       error = 'Concord subscriptions could not be saved: $e';
       notifyListeners();
@@ -589,17 +600,35 @@ class AppState extends ChangeNotifier {
   );
 
   void _pruneStaleProviderInfo() {
-    if (mihomoProviderInfo.isEmpty) return;
     final activeUrls = <String>{
       for (final s in mihomoSubscriptions) s.url,
       for (final s in concordSubscriptions) s.url,
     };
-    final pruned = <String, MihomoProviderInfo>{
-      for (final entry in mihomoProviderInfo.entries)
-        if (activeUrls.contains(entry.key)) entry.key: entry.value,
-    };
-    if (pruned.length != mihomoProviderInfo.length) {
-      mihomoProviderInfo = Map.unmodifiable(pruned);
+    if (mihomoProviderInfo.isNotEmpty) {
+      final pruned = <String, MihomoProviderInfo>{
+        for (final entry in mihomoProviderInfo.entries)
+          if (activeUrls.contains(entry.key)) entry.key: entry.value,
+      };
+      if (pruned.length != mihomoProviderInfo.length) {
+        mihomoProviderInfo = Map.unmodifiable(pruned);
+      }
+    }
+    if (cachedSubNodes.isNotEmpty) {
+      final prunedNodes = <String, List<ParsedSubNode>>{
+        for (final entry in cachedSubNodes.entries)
+          if (activeUrls.contains(entry.key)) entry.key: entry.value,
+      };
+      if (prunedNodes.length != cachedSubNodes.length) {
+        cachedSubNodes = Map.unmodifiable(prunedNodes);
+        if (_ready) {
+          unawaited(
+            _prefs.setString(
+              _kCachedSubNodes,
+              ParsedSubNode.encodeMap(cachedSubNodes),
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -659,37 +688,189 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Downloads the usage and expiry of every Mihomo subscription that can
-  /// report them. A failure keeps the last numbers and says why.
+  /// Downloads usage/expiry AND parses nodes for every Mihomo and Concord
+  /// subscription so nodes appear immediately in Nodes Hub & Multi-Node Routing
+  /// and are inlined into YAML even when direct provider fetch is blocked.
   Future<void> refreshMihomoProviderInfo() async {
-    if (mihomoSubscriptions.isEmpty) return;
-    final next = Map<String, MihomoProviderInfo>.of(mihomoProviderInfo);
-    var changed = false;
-    await Future.wait([
-      for (final item in mihomoSubscriptions)
-        MihomoController.subscriptionInfo(item.url).then((info) {
-          if (info.ok) {
-            next[item.url] = info;
-            changed = true;
-          } else {
-            next[item.url] = MihomoProviderInfo(
-              upload: next[item.url]?.upload ?? 0,
-              download: next[item.url]?.download ?? 0,
-              total: next[item.url]?.total ?? 0,
-              expire: next[item.url]?.expire ?? 0,
-              error: info.error,
-            );
-            changed = true;
-          }
-        }),
-    ]);
-    if (!changed) return;
-    mihomoProviderInfo = Map.unmodifiable(next);
-    await _prefs.setString(
-      _kMihomoProviderInfo,
-      MihomoProviderInfo.encodeMap(mihomoProviderInfo),
-    );
-    notifyListeners();
+    final allSubs = <MihomoSubscription>[
+      ...mihomoSubscriptions,
+      ...concordSubscriptions,
+    ];
+    if (allSubs.isEmpty) return;
+    final uniqueUrls = <String>{for (final s in allSubs) s.url};
+    final nextInfo = Map<String, MihomoProviderInfo>.of(mihomoProviderInfo);
+    final nextNodes = Map<String, List<ParsedSubNode>>.of(cachedSubNodes);
+    var infoChanged = false;
+    var nodesChanged = false;
+
+    final client = isConnected
+        ? proxiedClient(activeProxyPort)
+        : http.Client();
+    try {
+      await Future.wait([
+        for (final url in uniqueUrls)
+          () async {
+            try {
+              final uri = Uri.tryParse(url);
+              if (uri == null || !uri.hasScheme) return;
+              final resp = await client
+                  .get(
+                    uri,
+                    headers: const {
+                      'User-Agent': 'clash-verge/v2.2.3 mihomo/1.19',
+                      'Accept': '*/*',
+                    },
+                  )
+                  .timeout(const Duration(seconds: 15));
+              if (resp.statusCode >= 200 && resp.statusCode < 300) {
+                final header =
+                    resp.headers['subscription-userinfo'] ??
+                    resp.headers['Subscription-Userinfo'];
+                if (header != null && header.isNotEmpty) {
+                  final parsedInfo = MihomoProviderInfo.parseHeader(header);
+                  if (parsedInfo != null && parsedInfo.ok) {
+                    nextInfo[url] = parsedInfo;
+                    infoChanged = true;
+                  }
+                }
+                final parsedNodes = SubscriptionParser.parse(
+                  resp.body,
+                  nativeConcord: isDesktopPlatform,
+                );
+                if (parsedNodes.isNotEmpty) {
+                  nextNodes[url] = parsedNodes;
+                  nodesChanged = true;
+                  if (nextInfo[url] == null) {
+                    nextInfo[url] = const MihomoProviderInfo();
+                    infoChanged = true;
+                  }
+                }
+              } else {
+                nextInfo[url] = MihomoProviderInfo(
+                  upload: nextInfo[url]?.upload ?? 0,
+                  download: nextInfo[url]?.download ?? 0,
+                  total: nextInfo[url]?.total ?? 0,
+                  expire: nextInfo[url]?.expire ?? 0,
+                  error: 'HTTP ${resp.statusCode}',
+                );
+                infoChanged = true;
+              }
+            } catch (e) {
+              nextInfo[url] = MihomoProviderInfo(
+                upload: nextInfo[url]?.upload ?? 0,
+                download: nextInfo[url]?.download ?? 0,
+                total: nextInfo[url]?.total ?? 0,
+                expire: nextInfo[url]?.expire ?? 0,
+                error: '$e',
+              );
+              infoChanged = true;
+            }
+          }(),
+      ]);
+    } finally {
+      client.close();
+    }
+
+    if (infoChanged) {
+      mihomoProviderInfo = Map.unmodifiable(nextInfo);
+      if (_ready) {
+        await _prefs.setString(
+          _kMihomoProviderInfo,
+          MihomoProviderInfo.encodeMap(mihomoProviderInfo),
+        );
+      }
+    }
+    if (nodesChanged) {
+      cachedSubNodes = Map.unmodifiable(nextNodes);
+      if (_ready) {
+        await _prefs.setString(
+          _kCachedSubNodes,
+          ParsedSubNode.encodeMap(cachedSubNodes),
+        );
+      }
+    }
+    if (infoChanged || nodesChanged) {
+      notifyListeners();
+    }
+  }
+
+  /// All locally cached subscription nodes for the currently active Clash-like engine.
+  List<ParsedSubNode> get activeClashCachedNodes {
+    final subs = isConcord ? concordSubscriptions : mihomoSubscriptions;
+    final out = <ParsedSubNode>[];
+    final seen = <String>{};
+    for (final s in subs) {
+      for (final node in cachedSubNodes[s.url] ?? const <ParsedSubNode>[]) {
+        if (seen.add(node.name)) out.add(node);
+      }
+    }
+    return out;
+  }
+
+  /// Endpoint lookup (`server:port`) for offline/fallback TCP ping of any
+  /// Mihomo/Concord node (from cached subscriptions or local worker/WARP/chain proxies).
+  ({String host, int port})? clashNodeEndpoint(String nodeName) {
+    for (final node in activeClashCachedNodes) {
+      if (node.name == nodeName && node.server.isNotEmpty) {
+        return (host: node.server, port: node.port);
+      }
+    }
+    final proxies = isConcord
+        ? (concordConnection(nativeConcord: isDesktopPlatform)?.active ??
+            const <Map<String, Object?>>[])
+        : (mihomoConnection()?.active ?? const <Map<String, Object?>>[]);
+    for (final p in proxies) {
+      if ('${p['name']}' == nodeName) {
+        final server = '${p['server'] ?? ''}'.trim();
+        final port = (p['port'] as num?)?.toInt() ?? 443;
+        if (server.isNotEmpty) return (host: server, port: port);
+      }
+    }
+    return null;
+  }
+
+  /// Builds local fallback groups (Worker/WARP/Chain + cached subscription nodes)
+  /// so Nodes Hub and Multi-Node Routing ALWAYS display nodes even before connecting
+  /// or when remote provider fetch is blocked.
+  List<MihomoGroupInfo> fallbackClashGroups() {
+    final ownNames = isConcord
+        ? (concordConnection(nativeConcord: isDesktopPlatform)?.activeNames ??
+            const <String>[])
+        : (mihomoConnection()?.activeNames ?? const <String>[]);
+    final subNames = [for (final n in activeClashCachedNodes) n.name];
+    final allNames = <String>[
+      ...ownNames,
+      for (final name in subNames)
+        if (!ownNames.contains(name)) name,
+    ];
+    if (allNames.isEmpty) return const [];
+    final baseNodes = [
+      for (final name in allNames) MihomoNodeInfo(name: name),
+    ];
+    final groups = <MihomoGroupInfo>[
+      MihomoGroupInfo(
+        name: MihomoConfigBuilder.groupName,
+        type: 'Selector',
+        now: mihomoRoutes.group('global').selected ?? allNames.first,
+        nodes: baseNodes,
+      ),
+    ];
+    for (final route in mihomoRoutes.groups) {
+      if (route.isGlobal || !route.enabled) continue;
+      if (route.mode == MihomoRouteMode.direct ||
+          route.mode == MihomoRouteMode.reject) {
+        continue;
+      }
+      groups.add(
+        MihomoGroupInfo(
+          name: route.groupName,
+          type: route.mode == MihomoRouteMode.auto ? 'URLTest' : 'Selector',
+          now: route.selected ?? allNames.first,
+          nodes: baseNodes,
+        ),
+      );
+    }
+    return groups;
   }
 
   void setThemeColor(ThemeColor value) =>
@@ -815,6 +996,7 @@ class AppState extends ChangeNotifier {
     healthInterval: device.mihomoHealthInterval,
     healthTimeout: device.mihomoHealthTimeout,
     providerInterval: device.mihomoProviderInterval,
+    cachedSubNodes: cachedSubNodes,
   );
 
   /// Why the app's own connection cannot run on Concord; null when it can.
@@ -871,6 +1053,7 @@ class AppState extends ChangeNotifier {
     healthInterval: device.concordHealthInterval,
     healthTimeout: device.concordHealthTimeout,
     providerInterval: device.concordProviderInterval,
+    cachedSubNodes: cachedSubNodes,
   );
 
   // endregion
@@ -887,6 +1070,9 @@ class AppState extends ChangeNotifier {
     uiStudio.value = UiStudioPrefs.decode(_prefs.getString(_kUiStudio));
     mihomoProviderInfo = MihomoProviderInfo.decodeMap(
       _prefs.getString(_kMihomoProviderInfo),
+    );
+    cachedSubNodes = ParsedSubNode.decodeMap(
+      _prefs.getString(_kCachedSubNodes),
     );
     if (_prefs.containsKey('configOverrides')) {
       await _prefs.remove('configOverrides');
@@ -1278,6 +1464,7 @@ class AppState extends ChangeNotifier {
     if (isBusy) return;
     // Desktop builds run the tunnel themselves (see [_connectDesktop]).
     if (!VpnChannel.isSupported) return _connectDesktop();
+    final epoch = ++_connectEpoch;
     error = null;
     status = VpnStatus.connecting;
     notifyListeners();
@@ -1313,7 +1500,15 @@ class AppState extends ChangeNotifier {
         }
         _activeEngine = concord ? 'concord' : 'mihomo';
         await MihomoChannel.setup(yaml);
+        if (epoch != _connectEpoch) {
+          await MihomoChannel.stop();
+          return;
+        }
         await MihomoChannel.start();
+        if (epoch != _connectEpoch) {
+          await MihomoChannel.stop();
+          return;
+        }
         if (!await _waitForMihomoNodes()) {
           await MihomoChannel.stop();
           throw StateError(
@@ -1427,23 +1622,31 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    _connectEpoch++;
     if (!VpnChannel.isSupported) return _disconnectDesktop();
     // Stop the engine that is running AND defensively stop the alternate service
     // if it lingered in the background, so neither Mihomo/Concord nor Xray can stay stuck.
     final running = _activeEngine ?? engine;
     final wasClash = _isClashEngine(running);
     try {
-      await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
+      await (wasClash ? MihomoChannel.stop() : VpnChannel.stop())
+          .timeout(const Duration(seconds: 3));
     } catch (_) {}
-    await _waitForNativeStop(mihomo: wasClash);
+    try {
+      await _waitForNativeStop(mihomo: wasClash)
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
     try {
       if (wasClash) {
-        if (await VpnChannel.state() != VpnStatus.disconnected) {
-          await VpnChannel.stop();
+        if (await VpnChannel.state().timeout(const Duration(seconds: 2)) !=
+            VpnStatus.disconnected) {
+          await VpnChannel.stop().timeout(const Duration(seconds: 2));
         }
       } else {
-        if ((await MihomoChannel.status()).state != 'disconnected') {
-          await MihomoChannel.stop();
+        if ((await MihomoChannel.status().timeout(const Duration(seconds: 2)))
+                .state !=
+            'disconnected') {
+          await MihomoChannel.stop().timeout(const Duration(seconds: 2));
         }
       }
     } catch (_) {}

@@ -190,6 +190,16 @@ jobs:
           fi
           cp "$apk" "dist/miliconfig-$VERSION-universal.apk"
 
+      - name: Verify APK signatures and manifests (apksigner + aapt2)
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for apk in dist/miliconfig-*.apk; do
+            echo "Verifying $apk ..."
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk"
+            "$BUILD_TOOLS/aapt2" dump badging "$apk" | head -n 5
+          done
+
       - name: Generate APK SHA-256 checksums
         run: sha256sum dist/miliconfig-*.apk > dist/SHA256SUMS
 

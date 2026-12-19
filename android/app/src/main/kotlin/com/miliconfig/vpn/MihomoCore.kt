@@ -9,6 +9,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** State for the independent Mihomo client. It never shares CoreManager with Xray. */
 object MihomoStatus {
@@ -73,6 +74,11 @@ object MihomoCore {
     @Volatile
     private var tunRunning = false
 
+    @Volatile
+    private var cancelled = false
+
+    private val activeLatch = AtomicReference<CountDownLatch?>(null)
+
     fun isTunRunning(): Boolean = tunRunning
 
     fun profileDir(context: Context): File =
@@ -93,6 +99,7 @@ object MihomoCore {
 
     /** Saves the YAML and applies it. Returns "" on success, or a user-facing error. */
     fun setup(context: Context, config: String? = null): String = synchronized(lock) {
+        cancelled = false
         ensureLoaded(context)
         // Reloading the profile under a live TUN is not safe: stop it first.
         if (tunRunning) {
@@ -171,9 +178,12 @@ object MihomoCore {
         }
     }
 
-    /** Immediately tears down the Mihomo TUN without waiting on a slow setup() lock. */
+    /** Immediately cancels any in-flight setup/action and tears down the Mihomo TUN. */
     fun forceStop() {
+        cancelled = true
+        activeLatch.getAndSet(null)?.countDown()
         stopTun()
+        configured = false
     }
 
     /** Runs one mihomo action and returns its `data` field as text. */
@@ -239,14 +249,22 @@ object MihomoCore {
 
     private fun await(block: ((String?) -> Unit) -> Unit): String {
         val latch = CountDownLatch(1)
+        activeLatch.set(latch)
         var value: String? = null
-        block {
-            value = it
-            latch.countDown()
+        try {
+            block {
+                value = it
+                latch.countDown()
+            }
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                throw IllegalStateException("Mihomo did not answer in time")
+            }
+            if (cancelled) {
+                throw IllegalStateException("Cancelled")
+            }
+            return value ?: ""
+        } finally {
+            activeLatch.compareAndSet(latch, null)
         }
-        if (!latch.await(60, TimeUnit.SECONDS)) {
-            throw IllegalStateException("Mihomo did not answer in time")
-        }
-        return value ?: ""
     }
 }

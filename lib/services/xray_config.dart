@@ -1691,7 +1691,7 @@ class XrayConfigBuilder {
     return {
       'protocol': 'wireguard',
       'settings': {
-        'address': ['172.16.0.2/32', account.ipv6],
+        'address': ['172.16.0.2/32', if (profile.general.enableIpv6 && account.ipv6.isNotEmpty) account.ipv6],
         'mtu': 1280,
         'peers': [
           {
@@ -1745,7 +1745,7 @@ class XrayConfigBuilder {
           'warp': {
             'privateKey': account.privateKey,
             'publicKey': account.publicKey,
-            'address': [account.ipv4, account.ipv6],
+            'address': [account.ipv4, if (profile.general.enableIpv6 && account.ipv6.isNotEmpty) account.ipv6],
           },
         },
         if (isDomainAddr)
@@ -1826,23 +1826,29 @@ class XrayConfigBuilder {
     final dns = list(p['dns'])
         .where((ip) => InternetAddress.tryParse(ip) != null)
         .toList();
+    final wgAddresses = list(p['address'])
+        .where((addr) => profile.general.enableIpv6 || !addr.contains(':'))
+        .toList();
     return {
       'protocol': 'wireguard',
       'settings': {
         'secretKey': p['privateKey'],
-        'address': list(p['address']),
+        'address': wgAddresses.isNotEmpty ? wgAddresses : list(p['address']),
         'peers': [
           {
             'publicKey': p['publickey'],
-            'preSharedKey': ?p['presharedkey'],
+            if ((p['presharedkey'] ?? '').isNotEmpty)
+              'preSharedKey': p['presharedkey'],
             'endpoint':
                 '${p.server.contains(':') ? '[${p.server}]' : p.server}:${p.port}',
-            'keepAlive': ?int.tryParse(p['keepalive'] ?? ''),
+            if (int.tryParse(p['keepalive'] ?? '') != null)
+              'keepAlive': int.parse(p['keepalive']!),
             if (allowedIPs.isNotEmpty) 'allowedIPs': allowedIPs,
           },
         ],
         // Only the config's own: without one, Xray's default.
-        'mtu': ?int.tryParse(p['mtu'] ?? ''),
+        if (int.tryParse(p['mtu'] ?? '') != null)
+          'mtu': int.parse(p['mtu']!),
         if (reserved.length == 3) 'reserved': reserved,
         if (dns.isNotEmpty) 'remoteDNS': dns,
       },
@@ -1935,21 +1941,21 @@ class XrayConfigBuilder {
     final streamSettings = <String, dynamic>{
       'network': type,
       ..._transport(type, p),
-      'security': security,
+      if (security != null && security.isNotEmpty) 'security': security,
       if (security == 'tls')
         'tlsSettings': {
           'serverName': p['sni'] ?? p.server,
-          'fingerprint': p['fp'],
-          'alpn': p['alpn']?.split(','),
+          if ((p['fp'] ?? '').isNotEmpty) 'fingerprint': p['fp'],
+          if ((p['alpn'] ?? '').isNotEmpty) 'alpn': p['alpn']!.split(','),
           ..._pinning(p),
         },
       if (security == 'reality')
         'realitySettings': {
-          'serverName': p['sni'],
-          'fingerprint': p['fp'],
-          'publicKey': p['pbk'],
-          'shortId': p['sid'],
-          'spiderX': p['spx'],
+          if ((p['sni'] ?? '').isNotEmpty) 'serverName': p['sni'],
+          if ((p['fp'] ?? '').isNotEmpty) 'fingerprint': p['fp'],
+          if ((p['pbk'] ?? '').isNotEmpty) 'publicKey': p['pbk'],
+          if ((p['sid'] ?? '').isNotEmpty) 'shortId': p['sid'],
+          if ((p['spx'] ?? '').isNotEmpty) 'spiderX': p['spx'],
           'show': false,
         },
       'sockopt': _sockopt(
@@ -1965,8 +1971,8 @@ class XrayConfigBuilder {
       'socks' || 'http' => {
         'address': p.server,
         'port': p.port,
-        'user': p['user'],
-        'pass': p['pass'],
+        if ((p['user'] ?? '').isNotEmpty) 'user': p['user'],
+        if ((p['pass'] ?? '').isNotEmpty) 'pass': p['pass'],
       },
       'shadowsocks' => {
         'address': p.server,
@@ -1979,7 +1985,7 @@ class XrayConfigBuilder {
         'port': p.port,
         'id': p['uuid'],
         'encryption': p['encryption'] ?? 'none',
-        'flow': p['flow'],
+        if ((p['flow'] ?? '').isNotEmpty) 'flow': p['flow'],
       },
       'vmess' => {
         'address': p.server,

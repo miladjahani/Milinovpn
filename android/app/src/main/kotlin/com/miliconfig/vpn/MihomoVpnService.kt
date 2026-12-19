@@ -146,6 +146,10 @@ class MihomoVpnService : VpnService() {
             }
 
             val error = if (MihomoCore.isConfigured()) "" else MihomoCore.setup(this)
+            if (stopRequested) {
+                stopVpn()
+                return
+            }
             if (error.isNotEmpty()) {
                 fail(error)
                 return

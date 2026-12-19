@@ -1,0 +1,433 @@
+import 'dart:convert';
+
+import '../models/settings.dart';
+import 'concord_config.dart';
+
+/// A single node parsed from a remote Mihomo/Concord subscription (Clash YAML,
+/// Base64 URI bundle, or plain-text URI list).
+///
+/// Storing parsed nodes locally in the app solves two critical issues:
+/// 1. Nodes appear immediately in Nodes Hub and Multi-Node Routing even before
+///    connecting or while offline.
+/// 2. When Iran ISPs block or throttle direct `proxy-providers` downloads inside
+///    the core, the cached nodes are inlined directly into the generated YAML so
+///    the core starts immediately with every node available.
+class ParsedSubNode {
+  final String name;
+  final String protocol;
+  final String server;
+  final int port;
+  final Map<String, Object?> proxy;
+
+  const ParsedSubNode({
+    required this.name,
+    required this.protocol,
+    required this.server,
+    required this.port,
+    required this.proxy,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'protocol': protocol,
+    'server': server,
+    'port': port,
+    'proxy': proxy,
+  };
+
+  factory ParsedSubNode.fromJson(Map<String, dynamic> json) {
+    final rawProxy = json['proxy'];
+    final map = rawProxy is Map
+        ? rawProxy.map((k, v) => MapEntry('$k', v))
+        : <String, Object?>{};
+    return ParsedSubNode(
+      name: '${json['name'] ?? ''}'.trim(),
+      protocol: '${json['protocol'] ?? 'proxy'}'.trim(),
+      server: '${json['server'] ?? ''}'.trim(),
+      port: (json['port'] as num?)?.toInt() ?? 443,
+      proxy: map,
+    );
+  }
+
+  static Map<String, List<ParsedSubNode>> decodeMap(String? raw) {
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final out = <String, List<ParsedSubNode>>{};
+      for (final entry in decoded.entries) {
+        final key = '${entry.key}';
+        final val = entry.value;
+        if (val is! List) continue;
+        final nodes = <ParsedSubNode>[];
+        for (final item in val) {
+          if (item is Map) {
+            final parsed = ParsedSubNode.fromJson(
+              item.map((k, v) => MapEntry('$k', v)),
+            );
+            if (parsed.name.isNotEmpty && parsed.proxy.isNotEmpty) {
+              nodes.add(parsed);
+            }
+          }
+        }
+        if (nodes.isNotEmpty) out[key] = nodes;
+      }
+      return out;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static String encodeMap(Map<String, List<ParsedSubNode>> map) => jsonEncode({
+    for (final entry in map.entries)
+      entry.key: [for (final node in entry.value) node.toJson()],
+  });
+}
+
+/// Parses Clash/Mihomo YAML, Base64 URI lists, and plain-text URI lists into
+/// normalized [ParsedSubNode] objects usable by both Mihomo and Concord.
+class SubscriptionParser {
+  static const int maxNodesPerSub = 250;
+
+  static final _uriSchemeRe = RegExp(
+    r'^(vless|vmess|trojan|ss|shadowsocks|hy2|hysteria2|tuic|wireguard|wg|anytls|naive|naive\+https|naive\+quic|ssh|snell|socks|socks5|http|https)://',
+    caseSensitive: false,
+  );
+
+  /// Parses [rawBody] into a deduplicated list of [ParsedSubNode] entries.
+  static List<ParsedSubNode> parse(
+    String rawBody, {
+    bool nativeConcord = false,
+  }) {
+    final trimmed = rawBody.trim();
+    if (trimmed.isEmpty) return const [];
+
+    // 1. Clash/Mihomo YAML detection (`proxies:` top-level key).
+    if (_looksLikeClashYaml(trimmed)) {
+      final yamlNodes = _parseClashYaml(trimmed);
+      if (yamlNodes.isNotEmpty) return _dedupe(yamlNodes);
+    }
+
+    // 2. Try Base64 decoding if it doesn't already start with a known URI scheme.
+    var text = trimmed;
+    if (!_hasUriLines(text)) {
+      final decoded = _tryDecodeBase64(text);
+      if (decoded != null && decoded.trim().isNotEmpty) {
+        if (_looksLikeClashYaml(decoded)) {
+          final yamlNodes = _parseClashYaml(decoded);
+          if (yamlNodes.isNotEmpty) return _dedupe(yamlNodes);
+        }
+        text = decoded;
+      }
+    }
+
+    // 3. Parse line-by-line URI list.
+    final out = <ParsedSubNode>[];
+    var idx = 1;
+    for (final rawLine in text.split(RegExp(r'[\r\n]+'))) {
+      if (out.length >= maxNodesPerSub) break;
+      final line = rawLine.trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      if (!_uriSchemeRe.hasMatch(line)) continue;
+      final label = _extractLabel(line) ?? 'Node $idx';
+      final chain = ChainProxy(id: 'sub_$idx', name: label, link: line);
+      final proxy = ConcordConnection.parseChainProxy(
+        chain,
+        'SUB',
+        idx,
+        nativeConcord: nativeConcord,
+      );
+      if (proxy == null) continue;
+      // Preserve the human-readable node label from the subscription URI.
+      proxy['name'] = label;
+      final server = '${proxy['server'] ?? ''}'.trim();
+      final port = (proxy['port'] as num?)?.toInt() ?? 443;
+      final proto = '${proxy['type'] ?? 'proxy'}'.toUpperCase();
+      if (server.isEmpty) continue;
+      out.add(
+        ParsedSubNode(
+          name: label,
+          protocol: proto,
+          server: server,
+          port: port,
+          proxy: proxy,
+        ),
+      );
+      idx++;
+    }
+    return _dedupe(out);
+  }
+
+  /// Renders a list of [ParsedSubNode] items as YAML entries for a `proxies:` block.
+  static String renderYaml(List<ParsedSubNode> nodes) {
+    final buf = StringBuffer();
+    for (final node in nodes) {
+      buf.write(ConcordConnection.renderProxyMap(node.proxy));
+    }
+    return buf.toString();
+  }
+
+  static bool _looksLikeClashYaml(String text) {
+    return RegExp(r'(^|\n)proxies\s*:', multiLine: true).hasMatch(text);
+  }
+
+  static bool _hasUriLines(String text) {
+    for (final line in text.split(RegExp(r'[\r\n]+')).take(12)) {
+      if (_uriSchemeRe.hasMatch(line.trim())) return true;
+    }
+    return false;
+  }
+
+  static String? _tryDecodeBase64(String input) {
+    final cleaned = input.replaceAll(RegExp(r'\s+'), '');
+    if (cleaned.length < 12) return null;
+    try {
+      final normalized = base64Url.normalize(
+        cleaned.replaceAll('+', '-').replaceAll('/', '_'),
+      );
+      return utf8.decode(base64Url.decode(normalized), allowMalformed: true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _extractLabel(String uri) {
+    final hash = uri.indexOf('#');
+    if (hash >= 0 && hash + 1 < uri.length) {
+      try {
+        final decoded = Uri.decodeComponent(uri.substring(hash + 1)).trim();
+        if (decoded.isNotEmpty) return decoded;
+      } catch (_) {
+        final raw = uri.substring(hash + 1).trim();
+        if (raw.isNotEmpty) return raw;
+      }
+    }
+    // VMess base64 JSON carries `ps`.
+    if (uri.toLowerCase().startsWith('vmess://')) {
+      final decoded = _tryDecodeBase64(uri.substring(8));
+      if (decoded != null) {
+        try {
+          final obj = jsonDecode(decoded);
+          if (obj is Map && obj['ps'] != null) {
+            final ps = '${obj['ps']}'.trim();
+            if (ps.isNotEmpty) return ps;
+          }
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+
+  /// Lightweight parser for Clash/Mihomo YAML `proxies:` blocks supporting both
+  /// inline JSON-style flow maps (`- {name: ..., type: ..., server: ..., port: ...}`)
+  /// and standard indented YAML mapping blocks (`- name: ...`).
+  static List<ParsedSubNode> _parseClashYaml(String yaml) {
+    final lines = yaml.split(RegExp(r'\r?\n'));
+    var inProxies = false;
+    final out = <ParsedSubNode>[];
+    Map<String, Object?>? current;
+    Map<String, Object?>? currentNested;
+    String? currentNestedKey;
+
+    void flushCurrent() {
+      if (current == null) return;
+      final name = '${current!['name'] ?? ''}'.trim();
+      final type = '${current!['type'] ?? ''}'.trim();
+      final server = '${current!['server'] ?? ''}'.trim();
+      final port = int.tryParse('${current!['port'] ?? ''}') ?? 443;
+      if (name.isNotEmpty && type.isNotEmpty && server.isNotEmpty) {
+        current!['port'] = port;
+        out.add(
+          ParsedSubNode(
+            name: name,
+            protocol: type.toUpperCase(),
+            server: server,
+            port: port,
+            proxy: Map<String, Object?>.from(current!),
+          ),
+        );
+      }
+      current = null;
+      currentNested = null;
+      currentNestedKey = null;
+    }
+
+    for (final raw in lines) {
+      if (out.length >= maxNodesPerSub) break;
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+
+      final indent = raw.length - raw.trimLeft().length;
+      if (indent == 0 && !trimmed.startsWith('-')) {
+        if (trimmed == 'proxies:' || trimmed.startsWith('proxies:')) {
+          inProxies = true;
+          continue;
+        }
+        if (inProxies) {
+          flushCurrent();
+          break;
+        }
+        continue;
+      }
+      if (!inProxies) continue;
+
+      if (trimmed.startsWith('- ')) {
+        flushCurrent();
+        final rest = trimmed.substring(2).trim();
+        if (rest.startsWith('{') && rest.endsWith('}')) {
+          final parsedFlow = _parseFlowMap(rest);
+          if (parsedFlow != null) {
+            current = parsedFlow;
+            flushCurrent();
+          }
+          continue;
+        }
+        current = <String, Object?>{};
+        _assignKv(current!, rest);
+        continue;
+      }
+
+      if (current == null) continue;
+      if (indent >= 6 && currentNested != null && currentNestedKey != null) {
+        if (trimmed.startsWith('- ')) {
+          final listVal = current![currentNestedKey];
+          final item = _parseScalar(trimmed.substring(2).trim());
+          if (listVal is List) {
+            listVal.add(item);
+          } else {
+            current![currentNestedKey!] = [item];
+          }
+        } else {
+          _assignKv(currentNested!, trimmed);
+        }
+        continue;
+      }
+
+      currentNested = null;
+      currentNestedKey = null;
+      final colon = trimmed.indexOf(':');
+      if (colon <= 0) continue;
+      final key = trimmed.substring(0, colon).trim();
+      final val = trimmed.substring(colon + 1).trim();
+      if (val.isEmpty) {
+        final nested = <String, Object?>{};
+        current![key] = nested;
+        currentNested = nested;
+        currentNestedKey = key;
+      } else if (val.startsWith('{') && val.endsWith('}')) {
+        current![key] = _parseFlowMap(val) ?? val;
+      } else if (val.startsWith('[') && val.endsWith(']')) {
+        current![key] = _parseFlowList(val);
+      } else {
+        current![key] = _parseScalar(val);
+      }
+    }
+    flushCurrent();
+    return out;
+  }
+
+  static void _assignKv(Map<String, Object?> target, String line) {
+    final colon = line.indexOf(':');
+    if (colon <= 0) return;
+    final key = line.substring(0, colon).trim();
+    final val = line.substring(colon + 1).trim();
+    if (val.startsWith('{') && val.endsWith('}')) {
+      target[key] = _parseFlowMap(val) ?? val;
+    } else if (val.startsWith('[') && val.endsWith(']')) {
+      target[key] = _parseFlowList(val);
+    } else {
+      target[key] = _parseScalar(val);
+    }
+  }
+
+  static Map<String, Object?>? _parseFlowMap(String raw) {
+    // Try direct JSON first (works for JSON-style Clash flow maps).
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry('$k', v));
+      }
+    } catch (_) {}
+    // Fallback: simple YAML flow map `{name: foo, type: vless, port: 443}`.
+    final inner = raw.substring(1, raw.length - 1).trim();
+    if (inner.isEmpty) return null;
+    final map = <String, Object?>{};
+    final parts = _splitFlowTopLevel(inner);
+    for (final part in parts) {
+      _assignKv(map, part.trim());
+    }
+    return map.isEmpty ? null : map;
+  }
+
+  static List<Object?> _parseFlowList(String raw) {
+    final inner = raw.substring(1, raw.length - 1).trim();
+    if (inner.isEmpty) return const [];
+    return [for (final p in _splitFlowTopLevel(inner)) _parseScalar(p.trim())];
+  }
+
+  static List<String> _splitFlowTopLevel(String input) {
+    final out = <String>[];
+    final buf = StringBuffer();
+    var depth = 0;
+    var inSingle = false;
+    var inDouble = false;
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      if (ch == "'" && !inDouble) {
+        inSingle = !inSingle;
+      } else if (ch == '"' && !inSingle) {
+        inDouble = !inDouble;
+      } else if (!inSingle && !inDouble) {
+        if (ch == '{' || ch == '[') depth++;
+        if (ch == '}' || ch == ']') depth--;
+        if (ch == ',' && depth == 0) {
+          out.add(buf.toString());
+          buf.clear();
+          continue;
+        }
+      }
+      buf.write(ch);
+    }
+    if (buf.isNotEmpty) out.add(buf.toString());
+    return out;
+  }
+
+  static Object? _parseScalar(String raw) {
+    if (raw.isEmpty) return '';
+    if ((raw.startsWith('"') && raw.endsWith('"')) ||
+        (raw.startsWith("'") && raw.endsWith("'"))) {
+      if (raw.length >= 2) {
+        return raw.substring(1, raw.length - 1);
+      }
+    }
+    if (raw == 'true') return true;
+    if (raw == 'false') return false;
+    final asInt = int.tryParse(raw);
+    if (asInt != null) return asInt;
+    return raw;
+  }
+
+  static List<ParsedSubNode> _dedupe(List<ParsedSubNode> nodes) {
+    final seen = <String, int>{};
+    final out = <ParsedSubNode>[];
+    for (final node in nodes) {
+      final base = node.name.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+      if (base.isEmpty) continue;
+      final count = (seen[base] ?? 0) + 1;
+      seen[base] = count;
+      final finalName = count == 1 ? base : '$base #$count';
+      final proxy = Map<String, Object?>.from(node.proxy);
+      proxy['name'] = finalName;
+      out.add(
+        ParsedSubNode(
+          name: finalName,
+          protocol: node.protocol,
+          server: node.server,
+          port: node.port,
+          proxy: proxy,
+        ),
+      );
+    }
+    return out;
+  }
+}

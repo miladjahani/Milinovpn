@@ -171,10 +171,12 @@ class MihomoConnection {
     // any path, so the same worker and UUID still connect, over VLESS WS.
     final domain = worker.customDomain ?? worker.host;
     final cdn = profile.vless.customCdn;
+    // Prioritize Custom CDN & scanned Clean IPs BEFORE the raw workers.dev domain
+    // so Mihomo connects immediately on filtered networks without hitting blocked edges first.
     final addresses = <String>[
-      domain,
-      ...profile.vless.cleanIps,
       if (cdn.enabled) ...cdn.addresses,
+      ...profile.vless.cleanIps,
+      domain,
     ];
     final ports = profile.vless.ports.isEmpty
         ? const [443]
@@ -268,7 +270,8 @@ class MihomoConnection {
         'type': 'wireguard',
         'server': host,
         'port': Uri.http(endpoint).port,
-        'ip': account.ipv6,
+        'ip': '172.16.0.2/32',
+        if (ipv6 && account.ipv6.isNotEmpty) 'ipv6': account.ipv6,
         'private-key': account.privateKey,
         'public-key': account.publicKey,
         if (profile.warp.enableReservedBytes) 'reserved': account.reserved,

@@ -313,6 +313,8 @@ class _NodesHubTabState extends State<NodesHubTab> {
   bool _testingAll = false;
   final Map<String, int> _xrayPings = {};
   final Set<String> _pingingXray = {};
+  final Map<String, int> _clashPings = {};
+  final Set<String> _pingingClash = {};
 
   Future<int?> _tcpPingHost(String host, int port) async {
     if (host.trim().isEmpty) return null;
@@ -349,11 +351,16 @@ class _NodesHubTabState extends State<NodesHubTab> {
       if (state.isConnected) {
         unawaited(state.testPing());
       }
+      final cleanIp = state.profile.vless.cleanIps.isNotEmpty
+          ? state.profile.vless.cleanIps.first.trim()
+          : '';
       final targets = <({String id, String host, int port})>[
         for (final d in state.deployments)
           (
             id: AppState.deploymentKey(d.account, d.deployment),
-            host: d.deployment.customDomain ?? d.deployment.host,
+            host: cleanIp.isNotEmpty
+                ? cleanIp
+                : (d.deployment.customDomain ?? d.deployment.host),
             port: 443,
           ),
         for (final c in state.profile.chains)
@@ -384,9 +391,16 @@ class _NodesHubTabState extends State<NodesHubTab> {
   }
 
   Future<void> _loadClashGroups({bool silent = false}) async {
-    if (!MihomoController.isSupported) return;
-    if (!silent && mounted) setState(() => _loadingGroups = true);
-    final groups = await MihomoController.groups();
+    if (!mounted) return;
+    final state = AppScope.read(context);
+    if (!silent) setState(() => _loadingGroups = true);
+    List<MihomoGroupInfo> groups = const [];
+    if (MihomoController.isSupported && state.isConnected && state.isClashLike) {
+      groups = await MihomoController.groups();
+    }
+    if (groups.isEmpty || groups.every((g) => g.nodes.isEmpty)) {
+      groups = state.fallbackClashGroups();
+    }
     if (!mounted) return;
     setState(() {
       _groups = groups;
@@ -398,15 +412,58 @@ class _NodesHubTabState extends State<NodesHubTab> {
     });
   }
 
-  Future<void> _testActiveGroup() async {
-    if (_testingAll || _selectedGroup == null) return;
-    setState(() => _testingAll = true);
-    final fresh = await MihomoController.testGroup(_selectedGroup!);
+  Future<void> _pingClashNode(AppState state, String nodeName) async {
+    if (_pingingClash.contains(nodeName)) return;
+    setState(() => _pingingClash.add(nodeName));
+    int? ms;
+    final ep = state.clashNodeEndpoint(nodeName);
+    if (ep != null) {
+      ms = await _tcpPingHost(ep.host, ep.port);
+    }
     if (!mounted) return;
     setState(() {
-      _groups = fresh;
-      _testingAll = false;
+      _pingingClash.remove(nodeName);
+      if (ms != null) _clashPings[nodeName] = ms;
     });
+  }
+
+  Future<void> _testActiveGroup() async {
+    if (_testingAll || _selectedGroup == null || !mounted) return;
+    final state = AppScope.read(context);
+    setState(() => _testingAll = true);
+    try {
+      if (state.isConnected && state.isClashLike && MihomoController.isSupported) {
+        final fresh = await MihomoController.testGroup(_selectedGroup!);
+        if (mounted && fresh.isNotEmpty) {
+          setState(() => _groups = fresh);
+        }
+      }
+      // Also run TCP latency fallback for any node without a live core delay
+      // (works both when disconnected and when core url-test returned 0).
+      final activeGroup = _groups
+          .where((g) => g.name == _selectedGroup)
+          .firstOrNull;
+      final nodes = activeGroup?.nodes ?? const <MihomoNodeInfo>[];
+      final toProbe = [
+        for (final n in nodes)
+          if ((n.delay == null || n.delay! <= 0) &&
+              n.name != 'DIRECT' &&
+              n.name != 'REJECT' &&
+              !n.name.startsWith('MILI-'))
+            n.name,
+      ];
+      for (var i = 0; i < toProbe.length; i += 6) {
+        final slice = toProbe.sublist(
+          i,
+          (i + 6) > toProbe.length ? toProbe.length : (i + 6),
+        );
+        await Future.wait([
+          for (final name in slice) _pingClashNode(state, name),
+        ]);
+      }
+    } finally {
+      if (mounted) setState(() => _testingAll = false);
+    }
   }
 
   void _cycleColumns(AppState state) {
@@ -841,7 +898,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                         state.setExitNode(ExitNode.worker);
                       }
                     },
-                    onPingTap: () => _pingXrayKey(key, host, 443),
+                    onPingTap: () {
+                      final target = state.profile.vless.cleanIps.isNotEmpty
+                          ? state.profile.vless.cleanIps.first.trim()
+                          : host;
+                      _pingXrayKey(key, target, 443);
+                    },
                   );
                 },
               ),
@@ -970,7 +1032,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 MiliLocale.t('بروزرسانی', 'Refresh'),
                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
               ),
-              onPressed: _loadingGroups ? null : () => _loadClashGroups(),
+              onPressed: _loadingGroups
+                  ? null
+                  : () async {
+                      await state.refreshMihomoProviderInfo();
+                      await _loadClashGroups();
+                    },
             ),
           ],
         ),
@@ -1046,20 +1113,41 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     : node.name == 'REJECT'
                     ? 'BLOCK'
                     : engineName,
-                pingMs: node.delay,
+                pingMs: (node.delay != null && node.delay! > 0)
+                    ? node.delay
+                    : _clashPings[node.name],
+                testing: _pingingClash.contains(node.name),
                 selected: activeGroup?.now == node.name,
                 dense: dense,
                 onTap: () async {
                   if (_selectedGroup == null) return;
-                  final ok = await MihomoController.select(
-                    _selectedGroup!,
-                    node.name,
-                  );
-                  if (ok && mounted) {
-                    await _loadClashGroups(silent: true);
+                  if (state.isConnected && state.isClashLike) {
+                    final ok = await MihomoController.select(
+                      _selectedGroup!,
+                      node.name,
+                    );
+                    if (ok && mounted) {
+                      await _loadClashGroups(silent: true);
+                    }
+                  } else {
+                    final matchingRoute = state.mihomoRoutes.groups
+                        .where((r) => r.groupName == _selectedGroup)
+                        .firstOrNull;
+                    if (matchingRoute != null) {
+                      final updated = state.mihomoRoutes.update(
+                        matchingRoute.id,
+                        (item) => item.copyWith(selected: node.name),
+                      );
+                      await state.saveMihomoRoutes(updated);
+                      await _loadClashGroups(silent: true);
+                    }
                   }
                 },
-                onPingTap: _testingAll ? null : _testActiveGroup,
+                onPingTap: _testingAll
+                    ? null
+                    : () => state.isConnected
+                        ? _testActiveGroup()
+                        : _pingClashNode(state, node.name),
               ),
           ],
         ),

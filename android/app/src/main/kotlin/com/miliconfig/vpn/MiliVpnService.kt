@@ -59,17 +59,26 @@ class MiliVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            if (CoreManager.state == CoreManager.State.DISCONNECTED) return
+            if (CoreManager.state == CoreManager.State.DISCONNECTED && !CoreManager.controller.isRunning) return
+            // Immediately interrupt any blocking exit process (Psiphon / Tor) before the service runs stopVpn().
+            ExitProcess.stop()
             try {
                 context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_STOP))
             } catch (e: RuntimeException) {
-                Log.w(TAG, "VPN stop service failed", e)
+                Log.w(TAG, "VPN stop service failed; forcing direct core stop", e)
+                try {
+                    if (CoreManager.controller.isRunning) CoreManager.controller.stop()
+                } catch (_: Exception) {
+                }
+                CoreManager.setState(CoreManager.State.DISCONNECTED)
             }
         }
     }
 
+    @Volatile
     private var tun: ParcelFileDescriptor? = null
     private val worker = Executors.newSingleThreadExecutor()
+    private val stopExecutor = Executors.newSingleThreadExecutor()
 
     /** Samples traffic and refreshes the notification once a second while connected. */
     private val ticker = Executors.newSingleThreadScheduledExecutor()
@@ -109,9 +118,14 @@ class MiliVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
-            // Don't wait behind a start that is waiting for the exit (Psiphon / Tor).
+            // Don't wait behind a blocked startVpn() on worker; tear down immediately on stopExecutor.
             ExitProcess.stop()
-            dispatchToWorker { stopVpn() }
+            BrowserDialer.stop()
+            try {
+                stopExecutor.execute { stopVpn() }
+            } catch (_: RejectedExecutionException) {
+                stopVpn()
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
@@ -129,7 +143,13 @@ class MiliVpnService : VpnService() {
 
     override fun onRevoke() {
         stopRequested = true
-        dispatchToWorker { stopVpn() }
+        ExitProcess.stop()
+        BrowserDialer.stop()
+        try {
+            stopExecutor.execute { stopVpn() }
+        } catch (_: RejectedExecutionException) {
+            stopVpn()
+        }
     }
 
     override fun onDestroy() {

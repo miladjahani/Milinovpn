@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../services/mihomo_connection.dart';
+import '../services/subscription_parser.dart';
 import 'mihomo_routes.dart';
 
 /// A remote subscription for the independent Mihomo client. It is kept in its own
@@ -141,6 +142,7 @@ class MihomoConfigBuilder {
     int healthTimeout = 5000,
     int providerInterval = 86400,
     MihomoConnection? connection,
+    Map<String, List<ParsedSubNode>> cachedSubNodes = const {},
   }) {
     final healthUrl = testUrlOverride.trim().isEmpty
         ? testUrl
@@ -149,13 +151,25 @@ class MihomoConfigBuilder {
     final providers = StringBuffer();
     final uses = StringBuffer();
 
+    final inlinedNodes = <ParsedSubNode>[];
+    final usedNames = <String>{...?connection?.activeNames};
     for (var i = 0; i < subscriptions.length; i++) {
+      final sub = subscriptions[i];
+      final cached = cachedSubNodes[sub.url];
+      if (cached != null && cached.isNotEmpty) {
+        for (final node in cached) {
+          if (usedNames.add(node.name)) {
+            inlinedNodes.add(node);
+          }
+        }
+        continue;
+      }
       final provider = 'mili_$i';
       uses.writeln('      - $provider');
       providers
         ..writeln('  $provider:')
         ..writeln('    type: http')
-        ..writeln('    url: ${_yaml(subscriptions[i].url)}')
+        ..writeln('    url: ${_yaml(sub.url)}')
         ..writeln('    path: ./providers/$provider.yaml')
         ..writeln('    interval: $providerInterval')
         ..writeln('    health-check:')
@@ -168,11 +182,14 @@ class MihomoConfigBuilder {
     final providersSection = providers.isEmpty
         ? ''
         : 'proxy-providers:\n$providers';
-    final ownNames = connection?.activeNames ?? const <String>[];
+    final ownNames = <String>[
+      ...?connection?.activeNames,
+      for (final node in inlinedNodes) node.name,
+    ];
     // A group with no member stops mihomo from loading the whole config
     // ("'use' or 'proxies' missing"), so an empty connection writes no groups.
     final hasNodes = ownNames.isNotEmpty || useList.isNotEmpty;
-    final ownYaml = connection?.toYaml() ?? '';
+    final ownYaml = '${connection?.toYaml() ?? ''}${SubscriptionParser.renderYaml(inlinedNodes)}';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
     final dns = desktopTun
@@ -236,15 +253,15 @@ tun:
       ..writeln('  - name: $groupName')
       ..writeln('    type: select');
     // The catch-all may fall back to direct; the exit lock removes that.
-    if (!globalLocked || ownNames.isNotEmpty) {
+    if (!globalLocked || ownNames.isNotEmpty || hasNodes) {
       groups.writeln('    proxies:');
-      // The app's own connection first: it is the one the user picked, and a
-      // select group starts on its first member. DIRECT last keeps a click on
-      // the tunnel from landing on a direct route by default.
+      if (hasNodes) {
+        groups.writeln('      - ${_yaml('$groupName-AUTO')}');
+      }
       for (final name in ownNames) {
         groups.writeln('      - ${_yaml(name)}');
       }
-      if (!globalLocked || ownNames.isEmpty) groups.writeln('      - DIRECT');
+      if (!globalLocked || !hasNodes) groups.writeln('      - DIRECT');
     } else if (useList.isEmpty) {
       // Exit lock with nothing to lock onto: keep the config loadable.
       groups
@@ -255,6 +272,26 @@ tun:
       groups
         ..writeln('    use:')
         ..writeln(useList);
+    }
+    if (hasNodes) {
+      groups
+        ..writeln('  - name: $groupName-AUTO')
+        ..writeln('    type: url-test')
+        ..writeln('    lazy: false')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: $healthInterval')
+        ..writeln('    tolerance: 50');
+      if (ownNames.isNotEmpty) {
+        groups.writeln('    proxies:');
+        for (final name in ownNames) {
+          groups.writeln('      - ${_yaml(name)}');
+        }
+      }
+      if (useList.isNotEmpty) {
+        groups
+          ..writeln('    use:')
+          ..writeln(useList);
+      }
     }
 
     // A chain proxy dials through the entry group, which is the connection\n    // itself and moves to a living proxy by itself.

@@ -38,15 +38,21 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
   }
 
   Future<void> _load() async {
-    if (!MihomoController.isSupported) return;
+    if (!mounted) return;
+    final state = AppScope.read(context);
     setState(() => _loading = true);
-    final groups = await MihomoController.groups();
+    List<MihomoGroupInfo> groups = const [];
+    if (MihomoController.isSupported && state.isConnected && state.isClashLike) {
+      groups = await MihomoController.groups();
+    }
+    if (groups.isEmpty || groups.every((g) => g.nodes.isEmpty)) {
+      groups = state.fallbackClashGroups();
+    }
     if (!mounted) return;
     setState(() {
       _groups = groups;
       _loading = false;
     });
-    final state = AppScope.read(context);
     if (state.isConnected && state.isClashLike) {
       state.refreshMihomoRouteIps();
     }
@@ -67,8 +73,11 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       var groups = _groups;
-      if (groups.isEmpty) {
+      if (groups.isEmpty && state.isConnected && state.isClashLike) {
         groups = await MihomoController.testGroup(MihomoConfigBuilder.groupName);
+      }
+      if (groups.isEmpty) {
+        groups = state.fallbackClashGroups();
       }
       final globalInfo = groups
           .where((g) => g.name == MihomoConfigBuilder.groupName)

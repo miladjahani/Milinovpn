@@ -1,3 +1,30 @@
+## MiliConfig VPN v4.2.0 — یکپارچه‌سازی کامل هسته‌ها، رفع قطع‌نشدن اتصال، نمایش نودهای اشتراک و تایید امضای APK
+
+### تغییرات کلیدی (فارسی)
+- **توقف آنی و بدون هنگ در هر ۳ هسته (Xray، Mihomo و Concord):**
+  - انتقال دستور توقف سرویس‌های `MiliVpnService` و `MihomoVpnService` به صف مجزا (`stopExecutor`) و لغو آنی عملیات `setup()` در `MihomoCore` تا قطع اتصال دیگر هیچ‌گاه پشت سر اتصال معلق نماند و نیازی به بستن اجباری برنامه نباشد.
+  - افزودن توکن لغو (`_connectEpoch`) و تایم‌اوت سخت در `AppState.connect` و `disconnect` برای جابه‌جایی تمیز بین هسته‌ها.
+- **یکپارچه‌سازی واقعی اشتراک‌ها با تب نودها و مسیریابی چندنوده همزمان (Bowel-Style):**
+  - افزودن موتور بومی `SubscriptionParser` برای پارس مستقیم اشتراک‌های Clash YAML، لیست‌های Base64 و لینک‌های مستقیم (VLESS / VMess / Trojan / SS / Hysteria2 / TUIC / WireGuard / AnyTLS) و کش محلی نودها.
+  - نمایش فوری تمامی نودهای اشتراک، ورکر، WARP و زنجیره در **تب نودها** و **مسیریابی چندنوده** حتی پیش از برقراری اتصال و تزریق مستقیم آن‌ها در کانفیگ YAML برای جلوگیری از فیلترشدن دانلود `proxy-providers`.
+- **رفع اتصال با آی‌پی ایران در Mihomo و Concord + اصلاح کلین‌آی‌پی، XHTTP و WARP:**
+  - اولویت‌دهی خودکار **کلین‌آی‌پی‌های اسکن‌شده و CDN سفارشی** پیش از دامنه فیلترشده `workers.dev` در هر دو هسته Mihomo و Concord.
+  - افزودن گروه خودکار `MILI-AUTO` (`url-test`) به‌عنوان عضو اول گروه `MILI` در Mihomo برای انتخاب خودکار سریع‌ترین نود سالم.
+  - اصلاح مسیر XHTTP در Concord به `/<uuid>/xhttp/` مطابق با ورکر اصلی، و اصلاح آی‌پی IPv4 در WARP (`172.16.0.2/32`) برای Mihomo و Concord.
+- **تست پینگ واقعی در تب نودها و اصلاح پروتکل‌های Xray (Proton / WARP / MASQUE):**
+  - فعال‌سازی تست پینگ واقعی در تب نودها برای هر ۳ هسته (در حالت متصل و غیرمتصل، با اولویت کلین‌آی‌پی برای ورکرها).
+  - فیلتر خودکار آدرس IPv6 در WARP، MASQUE و WireGuard (Proton) هنگام غیرفعال بودن IPv6 و حذف مقادیر `null` از خروجی JSON زنجیره پروکسی Xray.
+- **تایید سلامت و امضای کامل تمام بسته‌های APK (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`):**
+  - فعال‌سازی صریح امضای سه‌گانه `v1 + v2 + v3` در Gradle و افزودن گام اجباری `apksigner verify` و `aapt2 dump badging` در گردش‌کار انتشار گیت‌هاب.
+
+### Key Highlights (English)
+- **Zero-Hang Disconnect & Core Switching:** Dedicated `stopExecutor` in `MiliVpnService` and `MihomoVpnService`, instant `setup()` latch cancellation in `MihomoCore`, and `_connectEpoch` cancellation tokens in `AppState`.
+- **Local Subscription Parsing & Caching (`SubscriptionParser`):** Parses Clash YAML, Base64 URI bundles, and plain URI lists locally so all nodes appear immediately in Nodes Hub and Bowel-style Multi-Node Routing (online or offline) and are inlined into YAML to bypass blocked direct provider fetches.
+- **Cross-Core Unification (Xray + Mihomo + Concord):** Scanned Clean IPs & Custom CDN prioritized ahead of `workers.dev`, `MILI-AUTO` auto-select added for Mihomo, Concord XHTTP path fixed to `/<uuid>/xhttp/`, WARP IPv4 `172.16.0.2/32` fixed, and Xray WireGuard/WARP/MASQUE IPv6 & null-field handling hardened.
+- **APK Integrity Verification:** Explicit `v1+v2+v3` release signing + automated `apksigner verify` & `aapt2` manifest checks in `.github/workflows/release.yml` for all ABIs.
+
+---
+
 ## MiliConfig VPN v2.17.1 — ادغام هسته بومی MiLi-Core با SNI-Spoofing (mili.* و Decoy222.*)
 
 - هستهٔ Xray در اندروید (`xray.aar`)، ویندوز (`xray.exe`) و لینوکس (`xray`) به **MiLi-Core v26.12.15-mili.4** ارتقا یافت.

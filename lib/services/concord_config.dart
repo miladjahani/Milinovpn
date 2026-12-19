@@ -5,6 +5,7 @@ import '../models/mihomo_profile.dart';
 import '../models/mihomo_routes.dart';
 import '../models/settings.dart';
 import 'proxy_uri.dart';
+import 'subscription_parser.dart';
 import 'xray_config.dart';
 
 /// One outbound proxy in a generated Concord YAML configuration.
@@ -166,10 +167,12 @@ class ConcordConnection {
     final proto = device.workerProtocol;
     final domain = worker.customDomain ?? worker.host;
     final cdn = profile.vless.customCdn;
+    // Prioritize Custom CDN & scanned Clean IPs BEFORE the raw workers.dev domain
+    // so Concord connects immediately on filtered networks without hitting blocked edges first.
     final addresses = <String>[
-      domain,
-      ...profile.vless.cleanIps,
       if (cdn.enabled) ...cdn.addresses,
+      ...profile.vless.cleanIps,
+      domain,
     ];
     final ports = profile.vless.ports.isEmpty
         ? const [443]
@@ -209,7 +212,7 @@ class ConcordConnection {
         }
 
         if (proto == 'vless_xhttp' && nativeConcord) {
-          final xPath = '${_wsPath(random)}/xhttp';
+          final xPath = '/$uuid/xhttp/';
           proxies.add({
             'name': 'CONCORD-WORKER-$index',
             'type': 'vless',
@@ -290,7 +293,8 @@ class ConcordConnection {
         'type': 'wireguard',
         'server': host,
         'port': parsed.port,
-        'ip': account.ipv6,
+        'ip': '172.16.0.2/32',
+        if (ipv6 && account.ipv6.isNotEmpty) 'ipv6': account.ipv6,
         'private-key': account.privateKey,
         'public-key': account.publicKey,
         if (profile.warp.enableReservedBytes) 'reserved': account.reserved,
@@ -749,6 +753,8 @@ class ConcordConnection {
     return buffer.toString();
   }
 
+  static String renderProxyMap(ConcordProxy proxy) => _renderProxy(proxy);
+
   static String _renderProxy(ConcordProxy proxy) {
     final buffer = StringBuffer('  - name: ${_value(proxy['name'])}\n');
     for (final entry in proxy.entries) {
@@ -845,6 +851,7 @@ class ConcordConfigBuilder {
     int healthInterval = 300,
     int healthTimeout = 5000,
     int providerInterval = 86400,
+    Map<String, List<ParsedSubNode>> cachedSubNodes = const {},
   }) {
     final healthUrl = testUrlOverride.trim().isEmpty
         ? defaultTestUrl
@@ -853,13 +860,25 @@ class ConcordConfigBuilder {
     final providers = StringBuffer();
     final uses = StringBuffer();
 
+    final inlinedNodes = <ParsedSubNode>[];
+    final usedNames = <String>{...?connection?.activeNames};
     for (var i = 0; i < subscriptions.length; i++) {
+      final sub = subscriptions[i];
+      final cached = cachedSubNodes[sub.url];
+      if (cached != null && cached.isNotEmpty) {
+        for (final node in cached) {
+          if (usedNames.add(node.name)) {
+            inlinedNodes.add(node);
+          }
+        }
+        continue;
+      }
       final provider = 'concord_$i';
       uses.writeln('      - $provider');
       providers
         ..writeln('  $provider:')
         ..writeln('    type: http')
-        ..writeln('    url: ${_yaml(subscriptions[i].url)}')
+        ..writeln('    url: ${_yaml(sub.url)}')
         ..writeln('    path: ./providers/$provider.yaml')
         ..writeln('    interval: $providerInterval')
         ..writeln('    health-check:')
@@ -873,9 +892,12 @@ class ConcordConfigBuilder {
     final providersSection = providers.isEmpty
         ? ''
         : 'proxy-providers:\n$providers';
-    final ownNames = connection?.activeNames ?? const <String>[];
+    final ownNames = <String>[
+      ...?connection?.activeNames,
+      for (final node in inlinedNodes) node.name,
+    ];
     final hasNodes = ownNames.isNotEmpty || useList.isNotEmpty;
-    final ownYaml = connection?.toYaml() ?? '';
+    final ownYaml = '${connection?.toYaml() ?? ''}${SubscriptionParser.renderYaml(inlinedNodes)}';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
     // Inherit Xray DNS servers (local + anti-sanction + DoH) when enabled.
