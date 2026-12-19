@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
-import '../models/settings.dart';
 import '../models/ui_studio_prefs.dart';
 import '../services/vpn_channel.dart';
 import '../services/xray_config.dart';
