@@ -77,13 +77,13 @@ proxies:
   });
 
   group('v4.4.0 FlClash-Standard Android TUN DNS & Worker DoH Protection', () {
-    test('Concord Android TUN enables fake-ip and excludes workers.dev/pages.dev DoH', () {
+    test('Concord Android TUN enables fake-ip, geodata-mode, and excludes workers.dev/pages.dev DoH', () {
       const xrayProfile = Profile(
         general: GeneralSettings(enableFakeDns: false),
         serverless: ServerlessSettings(
-          dnsSettings: DnsSettings(
+          dnsSettings: ServerlessDnsSettings(
             servers: [
-              DnsServer(
+              SelectedDnsServer(
                 addresses: [
                   'https://50a81gdmi.petal-tribute-used.workers.dev/dns-query',
                   'https://sxidmaznoqghogg5ck.pages.dev/dns-query',
@@ -94,10 +94,11 @@ proxies:
           ),
         ),
       );
-      const profile = ConcordProfile(inheritXray: true);
-      final yaml = profile.toYaml(
+      final yaml = ConcordConfigBuilder.build(
+        const [],
         desktopTun: false,
         nativeConcord: false,
+        inheritXray: true,
         xrayProfile: xrayProfile,
       );
       expect(yaml, contains('enhanced-mode: fake-ip'));
@@ -109,9 +110,8 @@ proxies:
       expect(yaml, isNot(contains('pages.dev')));
     });
 
-    test('Mihomo Android TUN always enables fake-ip and proxy-server-nameserver', () {
-      const profile = MihomoProfile();
-      final yaml = profile.toYaml(desktopTun: false);
+    test('Mihomo Android TUN always enables fake-ip, geodata-mode, and proxy-server-nameserver', () {
+      final yaml = MihomoConfigBuilder.build(const [], desktopTun: false);
       expect(yaml, contains('enhanced-mode: fake-ip'));
       expect(yaml, contains('proxy-server-nameserver:'));
       expect(yaml, contains('default-nameserver:'));
@@ -172,8 +172,9 @@ proxies:
         uuid: uuid,
         random: Random(1),
       );
-      final config = await builder.build();
-      final outbounds = (config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final built = await builder.build(ConnectionMode.worker);
+      final outbounds = (built.config['outbounds'] as List)
+          .cast<Map<String, dynamic>>();
       final proxies = outbounds
           .where((o) => '${o['tag']}'.startsWith('proxy-'))
           .toList();
@@ -191,7 +192,7 @@ proxies:
   });
 
   group('v4.4.0 BPB-VPN v1.3.4 Chain Proxy MUX Parity (#20)', () {
-    test('disables MUX on Trojan/Shadowsocks chain proxies and enables on VLESS WS', () async {
+    test('disables MUX on Trojan chain proxy and enables on VLESS WS without flow', () async {
       final trojanProfile = Profile(
         chains: const [
           ChainProxy(
@@ -201,11 +202,12 @@ proxies:
           ),
         ],
       );
-      final trojanCfg = await XrayConfigBuilder(
+      final trojanBuilt = await XrayConfigBuilder(
         trojanProfile,
         const DeviceSettings(engine: 'xray', connectionType: 'node'),
-      ).build();
-      final trojanOut = ((trojanCfg['outbounds'] as List).first) as Map<String, dynamic>;
+      ).build(ConnectionMode.node);
+      final trojanOut =
+          ((trojanBuilt.config['outbounds'] as List).first) as Map<String, dynamic>;
       expect(trojanOut.containsKey('mux'), isFalse);
 
       final vlessProfile = Profile(
@@ -217,11 +219,12 @@ proxies:
           ),
         ],
       );
-      final vlessCfg = await XrayConfigBuilder(
+      final vlessBuilt = await XrayConfigBuilder(
         vlessProfile,
         const DeviceSettings(engine: 'xray', connectionType: 'node'),
-      ).build();
-      final vlessOut = ((vlessCfg['outbounds'] as List).first) as Map<String, dynamic>;
+      ).build(ConnectionMode.node);
+      final vlessOut =
+          ((vlessBuilt.config['outbounds'] as List).first) as Map<String, dynamic>;
       expect(vlessOut.containsKey('mux'), isTrue);
     });
   });
