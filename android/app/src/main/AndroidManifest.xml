@@ -67,6 +67,7 @@
 
         <service
             android:name=".MihomoVpnService"
+            android:process=":mihomo"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">

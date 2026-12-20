@@ -54,6 +54,7 @@ class ConcordConnection {
     Profile profile,
     DeviceSettings device, {
     ActiveWorker? worker,
+    List<ActiveWorker> extraWorkers = const [],
     String? uuid,
     bool nativeConcord = true,
     Random? random,
@@ -73,6 +74,7 @@ class ConcordConnection {
           device,
           worker,
           uuid,
+          extraWorkers: extraWorkers,
           nativeConcord: nativeConcord,
           random: rnd,
         );
@@ -137,7 +139,27 @@ class ConcordConnection {
           ech: device.concordEch,
         );
         if (proxy != null) {
-          proxy['dialer-proxy'] = entryGroup;
+          final isWg = proxy['type'] == 'wireguard';
+          if (isWg && mode == ConnectionMode.warp && entries.isNotEmpty) {
+            proxy['dialer-proxy'] = entries.first['name'];
+          } else if (isWg && mode == ConnectionMode.worker) {
+            if (profile.warp.account != null && profile.warp.endpoints.isNotEmpty) {
+              final warpEntries = _warp(profile, device, nativeConcord: nativeConcord);
+              if (warpEntries.isNotEmpty) {
+                entries.addAll(warpEntries);
+                proxy['dialer-proxy'] = warpEntries.first['name'];
+                notes.add(
+                  'Proton/WireGuard uses UDP: routed automatically via WARP instead of TCP-only Worker.',
+                );
+              }
+            } else {
+              notes.add(
+                'Cloudflare Workers are TCP-only and cannot tunnel WireGuard UDP; Proton connects directly.',
+              );
+            }
+          } else {
+            proxy['dialer-proxy'] = entryGroup;
+          }
           exits.add(proxy);
         }
         if (_hasDialMode(chain)) {
@@ -171,6 +193,7 @@ class ConcordConnection {
     DeviceSettings device,
     ActiveWorker? worker,
     String? uuid, {
+    List<ActiveWorker> extraWorkers = const [],
     required bool nativeConcord,
     required Random random,
   }) {
@@ -178,14 +201,19 @@ class ConcordConnection {
       throw StateError('Deploy or select a worker first.');
     }
     final proto = device.workerProtocol;
+    final allWorkers = <ActiveWorker>[
+      worker,
+      for (final extra in extraWorkers)
+        if (extra.host != worker.host) extra,
+    ];
     final domain = worker.customDomain ?? worker.host;
     final cdn = profile.vless.customCdn;
-    // Prioritize Custom CDN & scanned Clean IPs BEFORE the raw workers.dev domain
-    // so Concord connects immediately on filtered networks without hitting blocked edges first.
+    // Prioritize Custom CDN & scanned Clean IPs BEFORE raw workers.dev/pages.dev domains
+    // and include all active Worker + Pages deployments for concurrent Bowel multi-egress.
     final addresses = <String>[
       if (cdn.enabled) ...cdn.addresses,
       ...profile.vless.cleanIps,
-      domain,
+      for (final w in allWorkers) w.customDomain ?? w.host,
     ];
     final ports = profile.vless.ports.isEmpty
         ? const [443]
@@ -668,6 +696,7 @@ class ConcordConnection {
           if (wgIpv6 != null) 'ipv6': wgIpv6,
           if (int.tryParse(uri['mtu'] ?? '') != null)
             'mtu': int.parse(uri['mtu']!),
+          'remote-dns-resolve': true,
           'udp': true,
           if (nativeConcord && jc != null && jmin != null && jmax != null)
             'amnezia-wg-option': {
@@ -1038,16 +1067,23 @@ class ConcordConfigBuilder {
     final listeners = StringBuffer();
     final globalLocked = plan.group('global').locked;
 
+    final hasProcessExit = connection != null && connection.exitType != null;
     // Primary global selector group.
     groups
       ..writeln('  - name: $groupName')
       ..writeln('    type: select');
     if (!globalLocked || ownNames.isNotEmpty || hasNodes) {
       groups.writeln('    proxies:');
+      if (hasProcessExit) {
+        for (final name in connection.activeNames) {
+          groups.writeln('      - ${_yaml(name)}');
+        }
+      }
       if (hasNodes) {
         groups.writeln('      - ${_yaml('$groupName-SMART')}');
       }
       for (final name in ownNames) {
+        if (hasProcessExit && connection.activeNames.contains(name)) continue;
         groups.writeln('      - ${_yaml(name)}');
       }
       if (!globalLocked || !hasNodes) {
@@ -1089,6 +1125,7 @@ class ConcordConfigBuilder {
       groups
         ..writeln('  - name: ${ConcordConnection.entryGroup}')
         ..writeln('    type: url-test')
+        ..writeln('    lazy: false')
         ..writeln('    url: ${_yaml(healthUrl)}')
         ..writeln('    interval: $healthInterval')
         ..writeln('    tolerance: 50')
@@ -1215,55 +1252,43 @@ class ConcordConfigBuilder {
           ..writeln(useList);
       }
 
-      final String ruleTarget;
-      if (route.mode == MihomoRouteMode.auto) {
-        groups
-          ..writeln('  - name: $label')
-          ..writeln('    type: $autoGroupType')
-          ..writeln('    url: ${_yaml(healthUrl)}')
-          ..writeln('    interval: $healthInterval');
-        if (autoGroupType == 'url-test') {
-          groups
-            ..writeln('    lazy: false')
-            ..writeln('    tolerance: 50');
-        }
-        if (ownNames.isNotEmpty) {
-          groups.writeln('    proxies:');
-          for (final name in ownNames) {
-            groups.writeln('      - ${_yaml(name)}');
-          }
-        }
-        if (useList.isNotEmpty) {
-          groups
-            ..writeln('    use:')
-            ..writeln(useList);
-        }
-        ruleTarget = label;
-      } else {
-        groups
-          ..writeln('  - name: $label')
-          ..writeln('    type: select')
-          ..writeln('    proxies:')
-          ..writeln('      - ${_yaml(autoLabel)}');
+      // True Bowel architecture: EVERY category has Auto (smart/url-test),
+      // Failover (fallback, interval 60s, max-failed-times 2), and a top-level
+      // Select group (`label`) so switching nodes/strategies is 100% live (zero reload).
+      groups
+        ..writeln('  - name: $failoverLabel')
+        ..writeln('    type: fallback')
+        ..writeln('    lazy: true')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: 60')
+        ..writeln('    max-failed-times: 2');
+      if (ownNames.isNotEmpty) {
+        groups.writeln('    proxies:');
         for (final name in ownNames) {
           groups.writeln('      - ${_yaml(name)}');
         }
-        if (useList.isNotEmpty) {
-          groups
-            ..writeln('    use:')
-            ..writeln(useList);
-        }
-        groups
-          ..writeln('  - name: $failoverLabel')
-          ..writeln('    type: fallback')
-          ..writeln('    lazy: false')
-          ..writeln('    url: ${_yaml(healthUrl)}')
-          ..writeln('    interval: 30')
-          ..writeln('    proxies:')
-          ..writeln('      - ${_yaml(label)}')
-          ..writeln('      - ${_yaml(autoLabel)}');
-        ruleTarget = failoverLabel;
       }
+      if (useList.isNotEmpty) {
+        groups
+          ..writeln('    use:')
+          ..writeln(useList);
+      }
+
+      groups
+        ..writeln('  - name: $label')
+        ..writeln('    type: select')
+        ..writeln('    proxies:')
+        ..writeln('      - ${_yaml(autoLabel)}')
+        ..writeln('      - ${_yaml(failoverLabel)}');
+      for (final name in ownNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
+      if (useList.isNotEmpty) {
+        groups
+          ..writeln('    use:')
+          ..writeln(useList);
+      }
+      final ruleTarget = label;
 
       final port = portMap[route.id];
       if (port != null) {

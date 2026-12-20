@@ -63,6 +63,7 @@ class MihomoConnection {
     Profile profile,
     DeviceSettings device, {
     ActiveWorker? worker,
+    List<ActiveWorker> extraWorkers = const [],
     String? uuid,
     Random? random,
   }) {
@@ -74,7 +75,7 @@ class MihomoConnection {
     final List<MihomoProxy> entries;
     switch (mode) {
       case ConnectionMode.worker:
-        entries = _worker(profile, device, worker, uuid, rnd);
+        entries = _worker(profile, device, worker, uuid, rnd, extraWorkers: extraWorkers);
       case ConnectionMode.warp:
         entries = _warp(profile, device);
       case ConnectionMode.node:
@@ -116,6 +117,7 @@ class MihomoConnection {
     final exit = XrayConfigBuilder.exitFor(mode, device, profile.chains);
     final exits = <MihomoProxy>[];
     ExitNode? processExit;
+    final chainNotes = <String>[];
     if (exit == ExitNode.chain) {
       final chain = XrayConfigBuilder.chainFor(
         mode,
@@ -125,7 +127,32 @@ class MihomoConnection {
       if (chain != null) {
         final proxy = _chainProxy(chain, 'CHAIN', 1);
         if (proxy != null) {
-          proxy['dialer-proxy'] = entryGroup;
+          final isWg = proxy['type'] == 'wireguard';
+          if (isWg && mode == ConnectionMode.warp && entries.isNotEmpty) {
+            // Point WireGuard dialer-proxy directly to a concrete UDP-capable WARP proxy
+            // (avoids Mihomo's url-test group UDP packet-conn limitation).
+            proxy['dialer-proxy'] = entries.first['name'];
+          } else if (isWg && mode == ConnectionMode.worker) {
+            // Cloudflare Workers/Pages are TCP-only and cannot carry raw WireGuard UDP:51820.
+            // If a WARP account is registered, route Proton/WireGuard over WARP UDP automatically;
+            // otherwise connect directly so the tunnel does not hang.
+            if (profile.warp.account != null && profile.warp.endpoints.isNotEmpty) {
+              final warpEntries = _warp(profile, device);
+              if (warpEntries.isNotEmpty) {
+                entries.addAll(warpEntries);
+                proxy['dialer-proxy'] = warpEntries.first['name'];
+                chainNotes.add(
+                  'Proton/WireGuard uses UDP: routed automatically via WARP instead of TCP-only Worker.',
+                );
+              }
+            } else {
+              chainNotes.add(
+                'Cloudflare Workers are TCP-only and cannot tunnel WireGuard UDP; Proton connects directly.',
+              );
+            }
+          } else {
+            proxy['dialer-proxy'] = entryGroup;
+          }
           exits.add(proxy);
         }
       }
@@ -144,6 +171,7 @@ class MihomoConnection {
         ? XrayConfigBuilder.chainFor(mode, device, profile.chains)
         : null;
     final notes = <String>[
+      ...chainNotes,
       if (selectedChain != null && _hasDialMode(selectedChain))
         'Mihomo does not support kernel SNI-Spoofing (dialMode): '
             'switch to the Xray (MiLi-Core) engine for mili.* / Decoy222.*.',
@@ -176,12 +204,18 @@ class MihomoConnection {
     DeviceSettings device,
     ActiveWorker? worker,
     String? uuid,
-    Random random,
-  ) {
+    Random random, {
+    List<ActiveWorker> extraWorkers = const [],
+  }) {
     if (worker == null || uuid == null) {
       throw StateError('Deploy or select a worker first.');
     }
     final proto = device.workerProtocol;
+    final allWorkers = <ActiveWorker>[
+      worker,
+      for (final extra in extraWorkers)
+        if (extra.host != worker.host) extra,
+    ];
     // Mihomo has no XHTTP transport. The worker answers VLESS over WebSocket on
     // any path, so the same worker and UUID still connect, over VLESS WS.
     final domain = worker.customDomain ?? worker.host;
@@ -191,7 +225,7 @@ class MihomoConnection {
     final addresses = <String>[
       if (cdn.enabled) ...cdn.addresses,
       ...profile.vless.cleanIps,
-      domain,
+      for (final w in allWorkers) w.customDomain ?? w.host,
     ];
     final ports = profile.vless.ports.isEmpty
         ? const [443]
@@ -499,6 +533,7 @@ class MihomoConnection {
           if (wgIpv6 != null) 'ipv6': wgIpv6,
           if (int.tryParse(uri['mtu'] ?? '') != null)
             'mtu': int.parse(uri['mtu']!),
+          'remote-dns-resolve': true,
           'udp': true,
         };
       default:

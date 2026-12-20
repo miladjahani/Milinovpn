@@ -88,12 +88,29 @@ object MihomoCore {
 
     fun profileFile(context: Context): File = File(profileDir(context), PROFILE)
 
-    /** Ensures bundled geoip.dat / geosite.dat exist in home-dir so libmihomo never
-     *  stalls trying to download GeoIP/MMDB from GitHub on filtered networks. */
+    /** Ensures bundled geoip.dat / geosite.dat / tor_geoip exist in filesDir and home-dir
+     *  using pure Kotlin I/O (NEVER calling CoreManager.initEnv / Xray.initEnv so libgojni.so
+     *  is never loaded into the :mihomo process). */
     private fun ensureGeoFiles(context: Context) {
         try {
-            CoreManager.initEnv(context)
             val targetDir = profileDir(context)
+            // Copy Tor GeoIP + Xray/Mihomo geo assets directly from APK assets if missing.
+            for (name in listOf("geoip.dat", "geosite.dat", "tor_geoip", "tor_geoip6")) {
+                val baseFile = File(context.filesDir, name)
+                if (!baseFile.isFile || baseFile.length() == 0L) {
+                    try {
+                        val tmp = File(context.filesDir, "$name.mihomo.tmp")
+                        context.assets.open(name).use { input ->
+                            tmp.outputStream().use { input.copyTo(it) }
+                        }
+                        if (!tmp.renameTo(baseFile)) {
+                            baseFile.delete()
+                            tmp.renameTo(baseFile)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
             for (name in listOf("geoip.dat", "geosite.dat")) {
                 val srcFile = File(context.filesDir, name)
                 val dstFile = File(targetDir, name)

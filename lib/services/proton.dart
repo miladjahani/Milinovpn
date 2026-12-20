@@ -23,7 +23,7 @@ import 'ed25519.dart';
 /// Only public server facts are bundled (entry IP, peer key, name, country);
 /// every install derives and registers its own key. That is the same rule
 /// Nova follows, and it keeps one account from being shared by every APK.
-const protonApiHosts = ['https://vpn-api.proton.me', 'https://api.protonvpn.ch'];
+const protonApiHosts = ['https://vpn-api.proton.me', 'https://api.protonvpn.ch', 'https://account.proton.me/api'];
 const protonAppVersion = 'android-vpn@5.20.21.0';
 const protonChallengeFrameKey = 'vpn-android-v4-challenge-0';
 const protonChallengeVersion = '2.0.7';
@@ -213,7 +213,7 @@ class ProtonApi {
   final Duration timeout;
   final bool _ownsClient;
 
-  ProtonApi({http.Client? client, this.hosts = protonApiHosts, this.timeout = const Duration(seconds: 10)})
+  ProtonApi({http.Client? client, this.hosts = protonApiHosts, this.timeout = const Duration(seconds: 18)})
     : _client = client ?? http.Client(),
       _ownsClient = client == null;
 

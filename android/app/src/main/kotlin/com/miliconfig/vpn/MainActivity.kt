@@ -69,6 +69,7 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
         MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler(::onMethodCall)
+        MihomoBridge.ensureRegistered(this)
         MethodChannel(messenger, MIHOMO_METHOD_CHANNEL).setMethodCallHandler(::onMihomoMethodCall)
 
         EventChannel(messenger, MIHOMO_EVENT_CHANNEL).setStreamHandler(object : EventChannel.StreamHandler {
@@ -415,7 +416,7 @@ class MainActivity : FlutterActivity() {
                     result.error("ARG", "Mihomo config is required", null)
                     return
                 }
-                runInBackground(result) { MihomoCore.setup(this, config) }
+                runInBackground(result) { MihomoBridge.setup(this, config) }
             }
             "start" -> {
                 // The service builds its TUN itself, so the consent must already be
@@ -424,7 +425,7 @@ class MainActivity : FlutterActivity() {
                     result.error("PERMISSION", "VPN permission is not granted", null)
                     return
                 }
-                if (MihomoCore.profileFile(this).let { !it.isFile || it.length() == 0L }) {
+                if (MihomoBridge.profileFile(this).let { !it.isFile || it.length() == 0L }) {
                     result.error("NO_PROFILE", "Add a subscription first", null)
                     return
                 }
@@ -435,23 +436,35 @@ class MainActivity : FlutterActivity() {
                 val exit = call.argument<String>("exit")?.trim()?.takeIf { it.isNotEmpty() }
                 val exitRegion = call.argument<String>("exitRegion")?.trim() ?: ""
                 val psiphonConfig = call.argument<String>("psiphonConfig")
-                MihomoVpnService.start(
-                    this,
-                    engineLabel = engineLabel,
-                    exit = exit,
-                    exitRegion = exitRegion,
-                    psiphonConfig = psiphonConfig,
-                )
-                result.success(null)
+                runInBackground(result) {
+                    // Android allows a single active TUN: cleanly stop Xray in the main process first.
+                    if (CoreManager.state != CoreManager.State.DISCONNECTED) {
+                        MiliVpnService.stop(this)
+                        val deadline = System.currentTimeMillis() + 4_000
+                        while (CoreManager.state != CoreManager.State.DISCONNECTED &&
+                            System.currentTimeMillis() < deadline
+                        ) {
+                            Thread.sleep(80)
+                        }
+                    }
+                    MihomoBridge.start(
+                        this,
+                        engineLabel = engineLabel,
+                        exit = exit,
+                        exitRegion = exitRegion,
+                        psiphonConfig = psiphonConfig,
+                    )
+                    null
+                }
             }
             "stop" -> {
-                MihomoVpnService.stop(this)
+                MihomoBridge.stop(this)
                 result.success(null)
             }
             "status" -> result.success(
                 mihomoStateEvent(MihomoStatus.state, MihomoStatus.lastError),
             )
-            "proxies" -> runInBackground(result) { MihomoCore.proxies() }
+            "proxies" -> runInBackground(result) { MihomoBridge.proxies(this) }
             "testGroups" -> {
                 val groups = call.argument<List<String>>("groups") ?: emptyList()
                 val url = call.argument<String>("url")
@@ -461,7 +474,7 @@ class MainActivity : FlutterActivity() {
                     result.error("ARG", "At least one group is required", null)
                     return
                 }
-                runInBackground(result) { MihomoCore.testGroups(groups, url, timeout) }
+                runInBackground(result) { MihomoBridge.testGroups(this, groups, url, timeout) }
             }
             "testDelay" -> {
                 val name = call.argument<String>("name")
@@ -472,7 +485,7 @@ class MainActivity : FlutterActivity() {
                 val url = call.argument<String>("url")
                     ?: "https://www.gstatic.com/generate_204"
                 val timeout = call.argument<Int>("timeout") ?: 5000
-                runInBackground(result) { MihomoCore.testDelay(name, url, timeout) }
+                runInBackground(result) { MihomoBridge.testDelay(this, name, url, timeout) }
             }
             "select" -> {
                 val group = call.argument<String>("group") ?: "MILI"
@@ -482,7 +495,7 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 runInBackground(result) {
-                    MihomoCore.select(group, name)
+                    MihomoBridge.select(this, group, name)
                     null
                 }
             }
@@ -493,12 +506,12 @@ class MainActivity : FlutterActivity() {
                     return
                 }
                 runInBackground(result) {
-                    MihomoCore.refreshProvider(name)
+                    MihomoBridge.refreshProvider(this, name)
                     null
                 }
             }
-            "traffic" -> runInBackground(result) { MihomoCore.traffic() }
-            "totalTraffic" -> runInBackground(result) { MihomoCore.totalTraffic() }
+            "traffic" -> runInBackground(result) { MihomoBridge.traffic(this) }
+            "totalTraffic" -> runInBackground(result) { MihomoBridge.totalTraffic(this) }
             else -> result.notImplemented()
         }
     }

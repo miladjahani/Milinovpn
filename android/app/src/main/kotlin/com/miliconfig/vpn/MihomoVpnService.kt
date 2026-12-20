@@ -8,17 +8,23 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.os.Binder
 import android.os.Build
+import android.os.IBinder
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.github.oviron.libmihomo.TunInterface
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * The fifth tab's own VPN tunnel. It is deliberately separate from MiliVpnService and Xray:
- * its state, profile and lifecycle do not touch CoreManager. Android allows only one active
- * VPN, so starting this one asks the main tunnel to stop first.
+ * Isolated `:mihomo` process VPN service for both Mihomo and Concord (Android compatibility).
+ *
+ * Runs in `android:process=":mihomo"` so `libmihomo.so` NEVER shares an Android process with
+ * `libgojni.so` (Xray). Communicates with the main process exclusively through [MihomoBridge].
  */
 class MihomoVpnService : VpnService() {
     companion object {
@@ -33,6 +39,8 @@ class MihomoVpnService : VpnService() {
         private const val NOTIFICATION_ID = 42
         private const val TUN_IPV4 = "172.19.0.1"
         private const val TUN_IPV6 = "fdfe:dcba:9876::1"
+        private const val EXIT_UPSTREAM_PORT = 10828
+        private const val EXIT_SOCKS_PORT = 10829
 
         private val stopBgExecutor = Executors.newSingleThreadExecutor()
 
@@ -71,39 +79,146 @@ class MihomoVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
-            if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED && !MihomoCore.isTunRunning()) return
-            // Never block the Main UI thread with native Go/TUN teardown; release asynchronously.
-            stopBgExecutor.execute {
-                try {
-                    ExitProcess.stop()
-                } catch (_: Exception) {
-                }
-                try {
-                    MihomoCore.forceStop()
-                } catch (_: Exception) {
-                }
-            }
             try {
                 context.startService(
                     Intent(context, MihomoVpnService::class.java).setAction(ACTION_STOP),
                 )
             } catch (e: RuntimeException) {
-                Log.w(TAG, "Mihomo stop service failed; stopping the core asynchronously", e)
-                stopBgExecutor.execute {
-                    try {
-                        MihomoCore.forceStop()
-                    } catch (_: Exception) {
-                    }
-                    MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
-                }
+                Log.w(TAG, "Mihomo stop service intent failed", e)
             }
         }
     }
 
     private val worker = Executors.newSingleThreadExecutor()
     private val stopExecutor = Executors.newSingleThreadExecutor()
+
     @Volatile
     private var tun: ParcelFileDescriptor? = null
+
+    @Volatile
+    private var stopRequested = false
+
+    private val stateBroadcaster = MihomoStatus.Listener { state, error ->
+        broadcastState(state, error, MihomoStatus.remark)
+    }
+
+    private fun broadcastState(state: MihomoStatus.State, error: String?, remark: String) {
+        try {
+            val intent = Intent(MihomoBridge.ACTION_STATE_BROADCAST)
+                .setPackage(packageName)
+                .putExtra("state", state.name)
+                .putExtra("error", error ?: "")
+                .putExtra("remark", remark)
+            sendBroadcast(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to broadcast Mihomo state", e)
+        }
+    }
+
+    private val controlBinder = object : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == INTERFACE_TRANSACTION) {
+                reply?.writeString(MihomoBridge.DESCRIPTOR)
+                return true
+            }
+            return try {
+                data.enforceInterface(MihomoBridge.DESCRIPTOR)
+                when (code) {
+                    MihomoBridge.TX_SETUP -> {
+                        val config = data.readString()
+                        val err = MihomoCore.setup(this@MihomoVpnService, config)
+                        reply?.writeInt(1)
+                        reply?.writeString(err)
+                        true
+                    }
+                    MihomoBridge.TX_PROXIES -> {
+                        val res = MihomoCore.proxies()
+                        reply?.writeInt(1)
+                        reply?.writeString(res)
+                        true
+                    }
+                    MihomoBridge.TX_TEST_GROUPS -> {
+                        val groups = data.createStringArrayList() ?: emptyList()
+                        val url = data.readString() ?: "https://www.gstatic.com/generate_204"
+                        val timeout = data.readInt()
+                        val res = MihomoCore.testGroups(groups, url, timeout)
+                        reply?.writeInt(1)
+                        reply?.writeString(res)
+                        true
+                    }
+                    MihomoBridge.TX_TEST_DELAY -> {
+                        val name = data.readString() ?: ""
+                        val url = data.readString() ?: "https://www.gstatic.com/generate_204"
+                        val timeout = data.readInt()
+                        val delay = MihomoCore.testDelay(name, url, timeout)
+                        reply?.writeInt(1)
+                        reply?.writeInt(delay)
+                        true
+                    }
+                    MihomoBridge.TX_SELECT -> {
+                        val group = data.readString() ?: "MILI"
+                        val name = data.readString() ?: ""
+                        MihomoCore.select(group, name)
+                        reply?.writeInt(1)
+                        true
+                    }
+                    MihomoBridge.TX_REFRESH_PROVIDER -> {
+                        val name = data.readString() ?: ""
+                        MihomoCore.refreshProvider(name)
+                        reply?.writeInt(1)
+                        true
+                    }
+                    MihomoBridge.TX_TRAFFIC -> {
+                        val res = MihomoCore.traffic()
+                        reply?.writeInt(1)
+                        reply?.writeString(res)
+                        true
+                    }
+                    MihomoBridge.TX_TOTAL_TRAFFIC -> {
+                        val res = MihomoCore.totalTraffic()
+                        reply?.writeInt(1)
+                        reply?.writeString(res)
+                        true
+                    }
+                    MihomoBridge.TX_STATUS -> {
+                        reply?.writeInt(1)
+                        reply?.writeString(MihomoStatus.state.name)
+                        reply?.writeString(MihomoStatus.lastError ?: "")
+                        reply?.writeLong(MihomoStatus.connectedAt)
+                        reply?.writeString(MihomoStatus.remark)
+                        true
+                    }
+                    MihomoBridge.TX_FORCE_STOP -> {
+                        stopRequested = true
+                        try {
+                            stopExecutor.execute { stopVpn() }
+                        } catch (_: RejectedExecutionException) {
+                            stopBgExecutor.execute { stopVpn() }
+                        }
+                        reply?.writeInt(1)
+                        true
+                    }
+                    else -> super.onTransact(code, data, reply, flags)
+                }
+            } catch (e: Exception) {
+                reply?.writeInt(0)
+                reply?.writeString(e.message ?: e.toString())
+                true
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        MihomoStatus.addListener(stateBroadcaster)
+    }
+
+    override fun onBind(intent: Intent?): IBinder? {
+        if (intent?.action == MihomoBridge.ACTION_BIND_CONTROL) {
+            return controlBinder
+        }
+        return super.onBind(intent)
+    }
 
     /** The core's TUN callbacks must not implement TunInterface on the service itself:
      * VpnService.protect(int) returns a boolean while TunInterface.protect(int) is void,
@@ -121,9 +236,6 @@ class MihomoVpnService : VpnService() {
         ): String = ""
     }
 
-    @Volatile
-    private var stopRequested = false
-
     private fun fail(message: String) {
         Log.e(TAG, message)
         ExitProcess.stop()
@@ -138,7 +250,6 @@ class MihomoVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
-            // Run stop on its own executor so it never queues behind a slow startVpn()/setup().
             try {
                 stopExecutor.execute { stopVpn() }
             } catch (_: RejectedExecutionException) {
@@ -167,35 +278,35 @@ class MihomoVpnService : VpnService() {
         }
     }
 
+    private fun waitForLocalPort(port: Int, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!stopRequested && System.currentTimeMillis() < deadline) {
+            try {
+                Socket().use { sock ->
+                    sock.connect(InetSocketAddress("127.0.0.1", port), 350)
+                    return true
+                }
+            } catch (_: Exception) {
+                try {
+                    Thread.sleep(200)
+                } catch (_: InterruptedException) {
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
     private fun startVpn() {
-        MihomoStatus.setState(MihomoStatus.State.CONNECTING)
+        MihomoStatus.setState(MihomoStatus.State.CONNECTING, nextRemark = currentEngineLabel)
         try {
-            // A leftover TUN from the previous session must be gone before a new one starts.
+            ExitProcess.stop()
             MihomoCore.stopTun()
             tun?.close()
             tun = null
             if (stopRequested) {
                 stopVpn()
                 return
-            }
-            // Android has a single TUN slot. Stop the Xray tunnel before asking for this one.
-            if (CoreManager.state != CoreManager.State.DISCONNECTED) {
-                MiliVpnService.stop(this)
-                val deadline = System.currentTimeMillis() + 5_000
-                while (CoreManager.state != CoreManager.State.DISCONNECTED &&
-                    System.currentTimeMillis() < deadline
-                ) {
-                    Thread.sleep(100)
-                }
-                if (CoreManager.state != CoreManager.State.DISCONNECTED) {
-                    Log.w(TAG, "Main VPN did not stop in time; forcing clean core teardown")
-                    try {
-                        if (CoreManager.controller.isRunning) CoreManager.controller.stop()
-                    } catch (_: Exception) {
-                    }
-                    CoreManager.setState(CoreManager.State.DISCONNECTED)
-                    Thread.sleep(200)
-                }
             }
 
             val error = if (MihomoCore.isConfigured()) "" else MihomoCore.setup(this)
@@ -229,8 +340,6 @@ class MihomoVpnService : VpnService() {
                 ?: throw IllegalStateException("VPN permission was not granted")
             tun = descriptor
             val rawFd = descriptor.detachFd()
-            // The native core owns the detached fd from here; clearing this prevents a
-            // second close when the service stops.
             tun = null
             val tunError = MihomoCore.startTun(this, rawFd, tunCallback)
             if (tunError.isNotEmpty()) {
@@ -241,15 +350,32 @@ class MihomoVpnService : VpnService() {
                 stopVpn()
                 return
             }
-            when (currentExit) {
-                "psiphon" -> PsiphonExit.start(this, currentExitRegion, false, currentPsiphonConfig)
-                "tor" -> TorExit.start(this, currentExitRegion, false, null, emptyList())
+
+            val exit = currentExit
+            if (exit == "psiphon" || exit == "tor") {
+                // Ensure the upstream listener (127.0.0.1:10828) is bound before starting the exit.
+                waitForLocalPort(EXIT_UPSTREAM_PORT, 3_500)
+                if (stopRequested) {
+                    stopVpn()
+                    return
+                }
+                when (exit) {
+                    "psiphon" -> PsiphonExit.start(this, currentExitRegion, false, currentPsiphonConfig)
+                    "tor" -> TorExit.start(this, currentExitRegion, false, null, emptyList())
+                }
+                // Wait for the exit SOCKS5 listener (127.0.0.1:10829) so Mihomo never probes a dead port.
+                val ready = waitForLocalPort(EXIT_SOCKS_PORT, 22_000)
+                if (stopRequested) {
+                    stopVpn()
+                    return
+                }
+                if (!ready) {
+                    fail("${exit.replaceFirstChar { it.uppercase() }} exit did not become ready in time")
+                    return
+                }
             }
-            if (stopRequested) {
-                stopVpn()
-                return
-            }
-            val remark = when (currentExit) {
+
+            val remark = when (exit) {
                 "psiphon" -> "$currentEngineLabel · Psiphon"
                 "tor" -> "$currentEngineLabel · Tor"
                 else -> currentEngineLabel
@@ -283,6 +409,7 @@ class MihomoVpnService : VpnService() {
 
     override fun onDestroy() {
         stopRequested = true
+        MihomoStatus.removeListener(stateBroadcaster)
         stopBgExecutor.execute {
             try {
                 ExitProcess.stop()

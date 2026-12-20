@@ -141,6 +141,48 @@ class AppState extends ChangeNotifier {
   VlessSettings get vless =>
       selected?.deployment.vless ?? const VlessSettings();
 
+  /// Switches to a deployment of [type] (Workers or Pages), preferring the
+  /// currently selected Cloudflare account and falling back to any account
+  /// that has one. Returns true if found and selected.
+  bool selectDeploymentType(WorkerType type) {
+    final currentAccount = selected?.account;
+    if (currentAccount != null) {
+      final match = currentAccount.deployment(type);
+      if (match != null) {
+        selectDeployment(currentAccount, match);
+        return true;
+      }
+    }
+    for (final entry in deployments) {
+      if (entry.deployment.type == type) {
+        selectDeployment(entry.account, entry.deployment);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// True when any saved Cloudflare account has a deployment of [type].
+  bool hasDeploymentType(WorkerType type) =>
+      deployments.any((entry) => entry.deployment.type == type);
+
+  /// All Workers and Pages deployments for the active account, used to populate
+  /// Concord & Mihomo's concurrent Bowel multi-egress node pool.
+  List<ActiveWorker> get accountWorkers {
+    final s = selected;
+    if (s == null) return const [];
+    return [
+      for (final d in s.account.deployments)
+        ActiveWorker(
+          accountId: s.account.id,
+          name: d.name,
+          type: d.type,
+          host: d.host,
+          customDomain: d.customDomain,
+        ),
+    ];
+  }
+
   /// The selected deployment, as configs use it.
   ActiveWorker? get worker {
     final s = selected;
@@ -654,10 +696,17 @@ class AppState extends ChangeNotifier {
     if (a.groups.length != b.groups.length) return true;
     for (final before in a.groups) {
       final after = b.group(before.id);
+      final beforeDirectOrReject =
+          before.mode == MihomoRouteMode.direct || before.mode == MihomoRouteMode.reject;
+      final afterDirectOrReject =
+          after.mode == MihomoRouteMode.direct || after.mode == MihomoRouteMode.reject;
+      // Bowel zero-reload rule: switching between auto & manual only moves the
+      // category's live selector; only direct/reject or rule/enabled changes reload.
       if (before.enabled != after.enabled ||
           before.preset != after.preset ||
           before.locked != after.locked ||
-          before.mode != after.mode) {
+          beforeDirectOrReject != afterDirectOrReject ||
+          (beforeDirectOrReject && before.mode != after.mode)) {
         return true;
       }
       final x = before.domains, y = after.domains;
@@ -669,22 +718,32 @@ class AppState extends ChangeNotifier {
     return false;
   }
 
-  /// Pushes the saved manual node picks to the running Mihomo core, so a node
-  /// change applies at once and the tunnel is not dropped.
+  /// Bowel followPolicies equivalent: pushes every category's strategy/node
+  /// choice to its live `select` group with ZERO core reload and ZERO disconnect.
   Future<void> _applyMihomoRouteSelections() async {
     if (!isConnected || !_isClashEngine(runningEngine)) return;
     if (!MihomoController.isSupported) return;
+    final isConcord = runningEngine == 'concord';
     for (final route in mihomoRoutes.groups) {
       if (!route.isGlobal && !route.enabled) continue;
-      if (route.mode != MihomoRouteMode.manual) continue;
-      final selected = route.selected;
-      if (selected == null || selected.isEmpty) continue;
-      await MihomoController.select(route.groupName, selected);
-      if (!route.isGlobal) {
-        await MihomoController.select(
-          MihomoConfigBuilder.failoverName(route.id),
-          selected,
-        );
+      if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
+        continue;
+      }
+      if (route.mode == MihomoRouteMode.auto) {
+        final autoTarget = route.isGlobal
+            ? (isConcord
+                  ? '${MihomoRoutes.globalGroup}-SMART'
+                  : '${MihomoRoutes.globalGroup}-AUTO')
+            : MihomoConfigBuilder.autoName(route.safeKey);
+        try {
+          await MihomoController.select(route.groupName, autoTarget);
+        } catch (_) {}
+      } else if (route.mode == MihomoRouteMode.manual) {
+        final selected = route.selected;
+        if (selected == null || selected.isEmpty) continue;
+        try {
+          await MihomoController.select(route.groupName, selected);
+        } catch (_) {}
       }
     }
   }
@@ -962,6 +1021,7 @@ class AppState extends ChangeNotifier {
         profile,
         device,
         worker: worker,
+        extraWorkers: accountWorkers,
         uuid: workerUuid,
       );
     } on StateError catch (e) {
@@ -1013,6 +1073,7 @@ class AppState extends ChangeNotifier {
         profile,
         device,
         worker: worker,
+        extraWorkers: accountWorkers,
         uuid: workerUuid,
         nativeConcord: nativeConcord ?? isDesktopPlatform,
       );
@@ -2530,21 +2591,41 @@ class AppState extends ChangeNotifier {
     } catch (_) {
       // A locked keystore is reported by the save at the end of a run.
     }
-    final client = proxiedClient(activeProxyPort);
+    final port = activeProxyPort;
+    final client = proxiedClient(port);
     try {
-      final generation = await generateProtonProfiles(
-        identity: protonIdentity!,
-        client: client,
-        onStage: (stage) {
-          protonStage = stage;
-          notifyListeners();
-        },
-      );
+      ProtonGeneration generation;
+      try {
+        generation = await generateProtonProfiles(
+          identity: protonIdentity!,
+          client: client,
+          onStage: (stage) {
+            protonStage = stage;
+            notifyListeners();
+          },
+        );
+      } on ProtonException {
+        if (port == null) rethrow;
+        // If the local proxy failed (e.g. another system VPN or proxy restarting),
+        // retry once directly before falling back to bundled servers.
+        final directClient = proxiedClient(null);
+        try {
+          generation = await generateProtonProfiles(
+            identity: protonIdentity!,
+            client: directClient,
+            onStage: (stage) {
+              protonStage = stage;
+              notifyListeners();
+            },
+          );
+        } finally {
+          directClient.close();
+        }
+      }
       protonProfiles = generation.profiles;
       protonCertificateExpiry = generation.certificateExpiry;
       await _saveProton();
     } on ProtonException catch (e) {
-      protonError = e.message;
       // The certificate only covers Proton's own API bookkeeping: a WireGuard
       // handshake needs this install's key and the server's public key, so the
       // bundled endpoints stay usable even when registration failed.
@@ -2552,6 +2633,11 @@ class AppState extends ChangeNotifier {
       if (bundled.isNotEmpty) {
         protonProfiles = bundled;
         protonUsingBundled = true;
+        protonError = isConnected
+            ? 'لیست زنده پروتون پاسخ نداد (${e.message})؛ ${bundled.length} سرور آماده بارگذاری شد.'
+            : 'برای دریافت لیست زنده پروتون ابتدا به VPN متصل شوید؛ ${bundled.length} سرور آماده بارگذاری شد.';
+      } else {
+        protonError = e.message;
       }
     } catch (e) {
       protonError = '$e';

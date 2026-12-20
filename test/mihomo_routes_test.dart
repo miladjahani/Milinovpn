@@ -38,9 +38,9 @@ void main() {
   test('the config writes a group and its rules per enabled route', () {
     final yaml = MihomoConfigBuilder.build(_sub);
     expect(_groupBlock(yaml, 'MILI-AI'), contains('type: select'));
-    // Manual routes go through their fallback wrapper, so a dead node never cuts them.
-    expect(yaml, contains('DOMAIN-SUFFIX,openai.com,MILI-FAILOVER-AI'));
-    expect(yaml, contains('DOMAIN-SUFFIX,netflix.com,MILI-FAILOVER-STREAMING'));
+    // Bowel select-first architecture: every category routes through its live selector.
+    expect(yaml, contains('DOMAIN-SUFFIX,openai.com,MILI-AI'));
+    expect(yaml, contains('DOMAIN-SUFFIX,netflix.com,MILI-STREAMING'));
     expect(yaml.trimRight().endsWith('MATCH,MILI'), isTrue, reason: 'the catch-all comes last');
   });
 
@@ -51,18 +51,20 @@ void main() {
     expect(yaml, contains('port: 7894'));
     expect(yaml, contains('port: 7895'));
     expect(yaml, contains('port: 7896'));
-    expect(yaml, contains('proxy: MILI-FAILOVER-AI'));
+    expect(yaml, contains('proxy: MILI-AI'));
     expect(yaml, isNot(contains('    port: 7892')), reason: '7892 stays the global mixed port');
   });
 
-  test('manual routes wrap selector and auto in a fallback group', () {
+  test('every route exposes Bowel auto and fallback helpers inside its live selector', () {
     final yaml = MihomoConfigBuilder.build(_sub);
     final failover = _groupBlock(yaml, 'MILI-FAILOVER-AI');
     expect(failover, contains('type: fallback'));
-    expect(failover, contains('lazy: false'));
-    expect(failover, contains('interval: 30'));
-    expect(failover, contains('- "MILI-AI"'));
-    expect(failover, contains('- "MILI-AUTO-AI"'));
+    expect(failover, contains('interval: 60'));
+    expect(failover, contains('max-failed-times: 2'));
+    final selector = _groupBlock(yaml, 'MILI-AI');
+    expect(selector, contains('type: select'));
+    expect(selector, contains('- "MILI-AUTO-AI"'));
+    expect(selector, contains('- "MILI-FAILOVER-AI"'));
   });
 
   test('url-test groups check every 45 seconds and never stay lazy', () {
@@ -92,8 +94,12 @@ void main() {
       expect(block, isNot(contains('DIRECT')), reason: name);
       expect(block, contains('use:'), reason: name);
     }
-    final auto = _groupBlock(yaml, 'MILI-SOCIAL');
-    expect(auto, contains('type: url-test'));
+    // Bowel zero-reload rule: even in auto mode, MILI-SOCIAL stays a select group
+    // backed by MILI-AUTO-SOCIAL (url-test) so switching strategies never reloads the core.
+    final social = _groupBlock(yaml, 'MILI-SOCIAL');
+    expect(social, contains('type: select'));
+    expect(social, contains('- "MILI-AUTO-SOCIAL"'));
+    expect(_groupBlock(yaml, 'MILI-AUTO-SOCIAL'), contains('type: url-test'));
   });
 
   test('the exit lock takes DIRECT out of the global group', () {

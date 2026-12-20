@@ -3348,8 +3348,51 @@ Future<void> _showQuickRouteSheet(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (EngineCapabilities.supportsMode(
+                    state.engine,
+                    ConnectionMode.worker,
+                    isAndroid: !isDesktopPlatform,
+                  )) ...[
+                    pill(
+                      label: state.engine == 'xray'
+                          ? 'Worker'
+                          : MiliLocale.t('Bowel · Worker', 'Bowel · Worker'),
+                      icon: Symbols.cloud_rounded,
+                      selected: state.device.connectionType == 'worker' &&
+                          state.selected?.deployment.type != WorkerType.pages,
+                      onTap: () {
+                        state.selectDeploymentType(WorkerType.workers);
+                        state.write('device.connection.type', 'worker');
+                        setSheetState(() {});
+                      },
+                    ),
+                    pill(
+                      label: state.engine == 'xray'
+                          ? 'Pages'
+                          : MiliLocale.t('Bowel · Pages', 'Bowel · Pages'),
+                      icon: Symbols.web_rounded,
+                      selected: state.device.connectionType == 'worker' &&
+                          state.selected?.deployment.type == WorkerType.pages,
+                      onTap: () {
+                        final ok = state.selectDeploymentType(WorkerType.pages);
+                        state.write('device.connection.type', 'worker');
+                        if (!ok && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                MiliLocale.t(
+                                  'هنوز دپلویمنت Pages نساخته‌اید؛ از ویزارد Cloudflare یک Pages مستقر کنید.',
+                                  'No Pages deployment found yet; deploy one in Cloudflare Wizard.',
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        setSheetState(() {});
+                      },
+                    ),
+                  ],
                   for (final (mode, id, label, icon) in const [
-                    (ConnectionMode.worker, 'worker', 'Worker', Symbols.cloud_rounded),
                     (ConnectionMode.warp, 'warp', 'WARP', Symbols.shield_rounded),
                     (ConnectionMode.masque, 'masque', 'MASQUE', Symbols.security_rounded),
                     (ConnectionMode.node, 'node', 'Node', Symbols.dns_rounded),
@@ -3365,10 +3408,43 @@ Future<void> _showQuickRouteSheet(
                         label: label,
                         icon: icon,
                         selected: state.device.connectionType == id,
-                        onTap: () => state.write('device.connection.type', id),
+                        onTap: () {
+                          state.write('device.connection.type', id);
+                          setSheetState(() {});
+                        },
                       ),
                 ],
               ),
+              if (state.engine == 'concord' || state.engine == 'mihomo') ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: scheme.primary.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Symbols.alt_route_rounded, size: 16, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          MiliLocale.t(
+                            'اتصال هوشمند چندخروجی Bowel فعال است — هر دسته (AI، مدیا، Dev) نود مستقل و تعویض زنده بدون قطعی دارد.',
+                            'Bowel multi-egress active — each category (AI, Media, Dev) routes concurrently with zero-reload live switching.',
+                          ),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurface.withValues(alpha: 0.85),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
                 if (state.device.connectionType == 'worker') ...[
                   const SizedBox(height: 14),
                   Text(
