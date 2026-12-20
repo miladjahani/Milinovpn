@@ -193,15 +193,16 @@ class ConcordConnection {
     var index = 1;
     outer:
     for (final port in ports) {
-      for (final address in addresses) {
-        final isCdn = cdn.enabled && cdn.addresses.contains(address);
-        final host = isCdn ? (cdn.host ?? domain) : domain;
-        // Canonical lowercase SNI avoids rustls / Go TLS SAN handshake mismatches
-        // on pages.dev and custom domains.
-        final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
-
-        for (var pipIdx = 0; pipIdx < effectivePips.length; pipIdx++) {
+      for (var pass = 0; pass < effectivePips.length; pass++) {
+        for (var addrIdx = 0; addrIdx < addresses.length; addrIdx++) {
           if (proxies.length >= maxNodes) break outer;
+          final address = addresses[addrIdx];
+          final isCdn = cdn.enabled && cdn.addresses.contains(address);
+          final host = isCdn ? (cdn.host ?? domain) : domain;
+          // Canonical lowercase SNI avoids rustls / Go TLS SAN handshake mismatches
+          // on pages.dev and custom domains.
+          final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
+          final pipIdx = (addrIdx + pass) % effectivePips.length;
           final pip = effectivePips[pipIdx];
           final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';
           final pipOnlyQuery = pip == null ? '' : '?proxyip=${Uri.encodeQueryComponent(pip)}';
@@ -920,51 +921,71 @@ class ConcordConfigBuilder {
     final ownYaml = '${connection?.toYaml() ?? ''}${SubscriptionParser.renderYaml(inlinedNodes)}';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
-    // Inherit Xray DNS servers (local + anti-sanction + DoH) when enabled.
+    // Inherit safe Xray DNS servers, strictly excluding blocked workers.dev /
+    // pages.dev DoH URLs that cause a bootstrap DNS deadlock in TUN mode.
+    bool isUnsafeWorkerDns(String s) {
+      final lower = s.toLowerCase();
+      return lower.contains('.workers.dev') || lower.contains('.pages.dev');
+    }
+    bool isPlainIp(String s) =>
+        RegExp(r'^\d{1,3}(\.\d{1,3}){3}(:\d+)?$').hasMatch(s);
+
     final nameservers = <String>[];
     final defaultNs = <String>[];
     if (inheritXray && xrayProfile != null) {
       final localDns = xrayProfile.general.localDns.trim();
-      if (localDns.isNotEmpty && localDns != 'localhost') {
+      if (localDns.isNotEmpty &&
+          localDns != 'localhost' &&
+          isPlainIp(localDns)) {
         defaultNs.add(localDns);
       }
       final antiSanction = xrayProfile.general.antiSanctionDns.trim();
-      if (antiSanction.isNotEmpty) {
+      if (antiSanction.isNotEmpty && !isUnsafeWorkerDns(antiSanction)) {
         nameservers.add(antiSanction);
       }
       for (final srv in xrayProfile.serverless.dnsSettings.servers) {
         for (final addr in srv.addresses) {
           final clean = addr.trim();
-          if (clean.isNotEmpty && !nameservers.contains(clean)) {
+          if (clean.isNotEmpty &&
+              !isUnsafeWorkerDns(clean) &&
+              !nameservers.contains(clean)) {
             nameservers.add(clean);
           }
         }
       }
     }
-    if (defaultNs.isEmpty) {
-      defaultNs.addAll(const ['1.1.1.1', '8.8.8.8']);
+    for (final fallbackDefault in const ['1.1.1.1', '8.8.8.8', '223.5.5.5']) {
+      if (!defaultNs.contains(fallbackDefault)) defaultNs.add(fallbackDefault);
     }
-    if (nameservers.isEmpty) {
-      nameservers.addAll(const [
-        'https://1.1.1.1/dns-query',
-        'https://8.8.8.8/dns-query',
-      ]);
+    for (final fallbackNs in const [
+      'https://1.1.1.1/dns-query',
+      'https://8.8.8.8/dns-query',
+      '1.1.1.1',
+      '8.8.8.8',
+    ]) {
+      if (!nameservers.contains(fallbackNs)) nameservers.add(fallbackNs);
     }
 
+    // FlClash-standard TUN DNS: always enable fake-ip so Android/Windows TUN
+    // intercepts domain lookups cleanly without leaking or deadlocking.
     final dnsBuf = StringBuffer()
       ..writeln('dns:')
       ..writeln('  enable: true')
-      ..writeln('  ipv6: $ipv6');
-    if (desktopTun || (inheritXray && (xrayProfile?.general.enableFakeDns ?? false))) {
-      dnsBuf
-        ..writeln('  enhanced-mode: fake-ip')
-        ..writeln('  fake-ip-range: 198.18.0.1/16')
-        ..writeln('  fake-ip-filter:')
-        ..writeln('    - "*.lan"')
-        ..writeln('    - "*.local"')
-        ..writeln('    - localhost.ptlogin2.qq.com');
-    }
+      ..writeln('  ipv6: $ipv6')
+      ..writeln('  respect-rules: false')
+      ..writeln('  enhanced-mode: fake-ip')
+      ..writeln('  fake-ip-range: 198.18.0.1/16')
+      ..writeln('  fake-ip-filter:')
+      ..writeln('    - "*.lan"')
+      ..writeln('    - "*.local"')
+      ..writeln('    - "time.*.com"')
+      ..writeln('    - "ntp.*.com"')
+      ..writeln('    - localhost.ptlogin2.qq.com');
     dnsBuf.writeln('  default-nameserver:');
+    for (final ns in defaultNs.take(4)) {
+      dnsBuf.writeln('    - ${_yaml(ns)}');
+    }
+    dnsBuf.writeln('  proxy-server-nameserver:');
     for (final ns in defaultNs.take(4)) {
       dnsBuf.writeln('    - ${_yaml(ns)}');
     }
@@ -1248,6 +1269,8 @@ log-level: $logLevel
 ipv6: $ipv6
 unified-delay: $unifiedDelay
 tcp-concurrent: $tcpConcurrent
+geodata-mode: true
+geo-auto-update: false
 profile:
   store-selected: true
 $dnsBuf$proxiesSection

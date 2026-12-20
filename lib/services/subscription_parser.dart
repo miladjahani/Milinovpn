@@ -162,7 +162,9 @@ class SubscriptionParser {
   static String renderYaml(List<ParsedSubNode> nodes) {
     final buf = StringBuffer();
     for (final node in nodes) {
-      buf.write(ConcordConnection.renderProxyMap(node.proxy));
+      final clean = Map<String, Object?>.from(node.proxy);
+      _sanitizeProxyFields(clean);
+      buf.write(ConcordConnection.renderProxyMap(clean));
     }
     return buf.toString();
   }
@@ -226,11 +228,13 @@ class SubscriptionParser {
     var inProxies = false;
     final out = <ParsedSubNode>[];
     Map<String, Object?>? current;
-    Map<String, Object?>? currentNested;
-    String? currentNestedKey;
+    int itemIndent = -1;
+    // Arbitrary-depth indentation stack: each frame holds (indent, map, keyInParent).
+    final stack = <(int, Map<String, Object?>, String?)>[];
 
     void flushCurrent() {
       if (current == null) return;
+      _sanitizeProxyFields(current!);
       final name = '${current!['name'] ?? ''}'.trim();
       final type = '${current!['type'] ?? ''}'.trim();
       final server = '${current!['server'] ?? ''}'.trim();
@@ -248,12 +252,13 @@ class SubscriptionParser {
         );
       }
       current = null;
-      currentNested = null;
-      currentNestedKey = null;
+      itemIndent = -1;
+      stack.clear();
     }
 
-    for (final raw in lines) {
+    for (final rawLine in lines) {
       if (out.length >= maxNodesPerSub) break;
+      final raw = rawLine.replaceAll('\t', '  ');
       final trimmed = raw.trim();
       if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
 
@@ -271,7 +276,8 @@ class SubscriptionParser {
       }
       if (!inProxies) continue;
 
-      if (trimmed.startsWith('- ')) {
+      if (trimmed.startsWith('- ') &&
+          (itemIndent == -1 ? indent <= 4 : indent <= itemIndent)) {
         flushCurrent();
         final rest = trimmed.substring(2).trim();
         if (rest.startsWith('{') && rest.endsWith('}')) {
@@ -283,47 +289,94 @@ class SubscriptionParser {
           continue;
         }
         current = <String, Object?>{};
+        itemIndent = indent;
+        stack.add((indent, current!, null));
         _assignKv(current!, rest);
         continue;
       }
 
-      if (current == null) continue;
-      if (indent >= 6 && currentNested != null && currentNestedKey != null) {
-        if (trimmed.startsWith('- ')) {
-          final listVal = current![currentNestedKey];
-          final item = _parseScalar(trimmed.substring(2).trim());
-          if (listVal is List) {
-            listVal.add(item);
-          } else {
-            current![currentNestedKey!] = [item];
+      if (current == null || stack.isEmpty) continue;
+
+      if (trimmed.startsWith('- ')) {
+        // Nested sequence item (e.g. alpn: [h2, http/1.1]).
+        while (stack.length > 2 && indent < stack.last.$1) {
+          stack.removeLast();
+        }
+        final item = _parseScalar(trimmed.substring(2).trim());
+        if (stack.length >= 2) {
+          final parentMap = stack[stack.length - 2].$2;
+          final keyInParent = stack.last.$3;
+          if (keyInParent != null) {
+            final existing = parentMap[keyInParent];
+            if (existing is List) {
+              existing.add(item);
+            } else {
+              parentMap[keyInParent] = <Object?>[item];
+            }
           }
-        } else {
-          _assignKv(currentNested!, trimmed);
         }
         continue;
       }
 
-      currentNested = null;
-      currentNestedKey = null;
+      while (stack.length > 1 && indent <= stack.last.$1) {
+        stack.removeLast();
+      }
+      final target = stack.last.$2;
       final colon = trimmed.indexOf(':');
       if (colon <= 0) continue;
       final key = trimmed.substring(0, colon).trim();
       final val = trimmed.substring(colon + 1).trim();
       if (val.isEmpty) {
         final nested = <String, Object?>{};
-        current![key] = nested;
-        currentNested = nested;
-        currentNestedKey = key;
+        target[key] = nested;
+        stack.add((indent, nested, key));
       } else if (val.startsWith('{') && val.endsWith('}')) {
-        current![key] = _parseFlowMap(val) ?? val;
+        target[key] = _parseFlowMap(val) ?? val;
       } else if (val.startsWith('[') && val.endsWith(']')) {
-        current![key] = _parseFlowList(val);
+        target[key] = _parseFlowList(val);
       } else {
-        current![key] = _parseScalar(val);
+        target[key] = _parseScalar(val);
       }
     }
     flushCurrent();
     return out;
+  }
+
+  static const _mapOnlyOptionKeys = {
+    'ws-opts',
+    'http-opts',
+    'h2-opts',
+    'grpc-opts',
+    'plugin-opts',
+    'reality-opts',
+    'smux',
+  };
+
+  /// Drops malformed scalar placeholders (e.g. `headers: ""`) that would cause
+  /// libmihomo to reject the whole YAML profile.
+  static void _sanitizeProxyFields(Map<String, Object?> map) {
+    for (final optKey in _mapOnlyOptionKeys) {
+      final raw = map[optKey];
+      if (raw == null) continue;
+      if (raw is! Map) {
+        map.remove(optKey);
+        continue;
+      }
+      final optMap = raw is Map<String, Object?>
+          ? Map<String, Object?>.from(raw)
+          : raw.map((k, v) => MapEntry('$k', v));
+      if (optMap.containsKey('headers')) {
+        final hdrs = optMap['headers'];
+        if (hdrs is! Map || hdrs.isEmpty) {
+          optMap.remove('headers');
+        }
+      }
+      if (optMap.isEmpty) {
+        map.remove(optKey);
+      } else {
+        map[optKey] = optMap;
+      }
+    }
   }
 
   static void _assignKv(Map<String, Object?> target, String line) {

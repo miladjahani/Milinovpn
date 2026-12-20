@@ -1,3 +1,27 @@
+## v4.4.0 — Zero-ANR Android/TUN Stability, Multi-Level Clash YAML Parser & FlClash-Grade DNS
+
+### فارسی
+- **رفع کامل خطای `'ws-opts.headers' expected a map, got 'string'` در Concord و Mihomo:** بازنویسی پارسر YAML اشتراک Clash (`SubscriptionParser._parseClashYaml`) با پشتیبانی از عمق تو در توی نامحدود (پشته indentation) و پاک‌سازی خودکار کلیدهای `headers` نامعتبر حتی در نودهای کش‌شده قبلی.
+- **رفع کامل فریز و هنگ شدن رابط کاربری اندروید (Zero-ANR):** انتقال عملیات `MihomoCore.forceStop()` و `stopTun()` از ترد اصلی UI به ترد پس‌زمینه اختصاصی در `MihomoVpnService.kt`، ارتقای استخر تردهای `MainActivity.kt` به `CachedThreadPool` و اجرای امن تمام رویدادهای `EventChannel` روی `mainHandler`.
+- **اصلاح نام هسته در اعلان اندروید (Notification):** ارسال برچسب دقیق هسته (`Concord` یا `Mihomo`) از فلاتر به `MihomoVpnService` تا هنگام اتصال با Concord عنوان اعلان و نشست VPN به‌درستی `MiliConfig · Concord` نمایش داده شود.
+- **رفع بن‌بست DNS و ترافیک صفر (`0 B/s`) با استاندارد FlClash:** فعال‌سازی دائمی `enhanced-mode: fake-ip`، `proxy-server-nameserver` و `default-nameserver` روی TUN اندروید در هر دو هسته Concord و Mihomo، و مسدود کردن تزریق خودکار آدرس‌های DoH فیلترشده (`*.workers.dev` و `*.pages.dev`) به `nameserver` خام.
+- **توزیع هوشمند Round-Robin برای `CleanIP × ProxyIP` در هر سه هسته (Xray، Mihomo، Concord):** جلوگیری از حذف دامنه اصلی ورکر یا تکرار متوالی یک IP در `proxy-1` و `proxy-2` هنگام داشتن تعداد زیاد Clean IP و Proxy IP.
+- **تکمیل هم‌ترازی با BPB-VPN v1.3.4 (Issue #20 + رله DoH کلودفلر):** محدود کردن `mux` در زنجیره پروکسی Xray v26 به پروتکل‌های مجاز (`VLESS` بدون `flow` و `VMess` روی `TCP/WS/HTTPUpgrade`) و افزودن رله DNS-over-TCP به DoH برای پورت ۵۳ کلودفلر (`1.1.1.1:53`) در `worker.js`.
+- **کپی خودکار `geoip.dat` و `geosite.dat` برای Concord/Mihomo:** فعال‌سازی `geodata-mode: true` و `geo-auto-update: false` و کپی فایل‌های ژئودیتای داخلی به پوشه Mihomo تا هسته در شبکه‌های فیلترشده هرگز برای دانلود از گیت‌هاب قفل نشود.
+- **تایید اتصال چندمسیره Xray و رفع قفل تغییر هسته:** افزودن آدرس‌های پشتیبان `cp.cloudflare.com` و `connectivitycheck.gstatic.com` در `MiliVpnService.kt` و اصلاح شنونده‌های وضعیت هسته در `app_state.dart`.
+- **اصلاح جهت فلش‌های اسلایدر اتصال در زبان فارسی (RTL):** رفع آینه‌شدن خودکار آیکون‌های `< < <` در دکمه کشیدنی اتصال.
+
+### English
+- **Fixed `proxy N: 'ws-opts.headers' expected a map, got 'string'`:** Rewrote `SubscriptionParser._parseClashYaml` with an arbitrary-depth indentation stack and added automatic field sanitization for malformed scalar `headers` (including previously cached nodes).
+- **Eliminated Android UI freezes / ANRs on connect & disconnect:** Moved native `MihomoCore.forceStop()` / `stopTun()` off the Android Main UI thread in `MihomoVpnService.kt`, upgraded `MainActivity.background` to `Executors.newCachedThreadPool()`, and marshaled all `EventChannel` callbacks onto `mainHandler`.
+- **Dynamic Concord / Mihomo Android VPN Notification:** Propagated `engineLabel` through `MihomoChannel.start()` → `MainActivity.kt` → `MihomoVpnService.kt` so Concord sessions display `MiliConfig · Concord` instead of `Mihomo`.
+- **FlClash-Grade Android TUN DNS (Fixes `0 B/s` & DNS Deadlock):** Always enables `enhanced-mode: fake-ip` + `proxy-server-nameserver` on Android TUN in both `concord_config.dart` and `mihomo_profile.dart`, and prevents blocked `*.workers.dev` / `*.pages.dev` DoH URLs from being injected into raw `nameserver:`.
+- **Round-Robin `CleanIP × ProxyIP` Node Pairing:** Interleaves all Clean IPs and the worker domain across Proxy IPs in Xray, Mihomo, and Concord so `domain` is never truncated and `proxy-1` / `proxy-2` never repeat the same address.
+- **BPB-VPN v1.3.4 Parity (Issue #20 MUX + Cloudflare `1.1.1.1:53` DoH Relay):** Restricts Xray v26 chain proxy `mux` to `VLESS` (no `flow`) and `VMess` on `TCP/WS/HTTPUpgrade`, and relays TCP port 53 queries to `1.1.1.1`/`1.0.0.1` via DoH inside `worker.js`.
+- **Bundled GeoData for Concord & Mihomo:** Copies bundled `geoip.dat` / `geosite.dat` into `/files/mihomo/` and sets `geodata-mode: true` + `geo-auto-update: false` so `libmihomo` never stalls downloading GeoIP from GitHub.
+- **Multi-URL Xray Verification & Engine-Switch State Fix:** Adds Cloudflare & Android connectivity check fallbacks in `MiliVpnService.kt`, multi-latch cancellation + safe traffic guards in `MihomoCore.kt`, and `_activeEngine`-aware state listeners in `app_state.dart`.
+- **RTL Slider Chevron Direction Fix:** Wrapped the 3-chevron row in `Directionality(textDirection: TextDirection.ltr)` so Persian RTL chevrons correctly point leftward (`< < <`).
+
 ## v4.3.0 — Unified 4-Protocol Backend, Handshake Fix & Latching Slide Toggle
 
 ### فارسی

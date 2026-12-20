@@ -155,10 +155,15 @@ class MiliVpnService : VpnService() {
     override fun onDestroy() {
         stopRequested = true
         if (CoreManager.state != CoreManager.State.DISCONNECTED) {
-            shutdownCore()
             CoreManager.setState(CoreManager.State.DISCONNECTED)
+            try {
+                stopExecutor.execute { shutdownCore() }
+            } catch (_: RejectedExecutionException) {
+                Thread { shutdownCore() }.start()
+            }
         }
         worker.shutdown()
+        stopExecutor.shutdown()
         ticker.shutdownNow()
         verifier.shutdownNow()
         super.onDestroy()
@@ -400,12 +405,26 @@ class MiliVpnService : VpnService() {
                     try {
                         verifier.execute {
                             var failure: Exception? = null
-                            try {
-                                if (CoreManager.controller.measureDelay(CoreManager.DEFAULT_TEST_URL) < 0) {
-                                    throw IllegalStateException("Internet check returned no delay")
+                            val testUrls = listOf(
+                                CoreManager.DEFAULT_TEST_URL,
+                                "https://cp.cloudflare.com/generate_204",
+                                "http://connectivitycheck.gstatic.com/generate_204",
+                            )
+                            var passed = false
+                            for (url in testUrls) {
+                                if (stopRequested) break
+                                try {
+                                    if (CoreManager.controller.measureDelay(url) >= 0) {
+                                        passed = true
+                                        failure = null
+                                        break
+                                    }
+                                } catch (e: Exception) {
+                                    failure = e
                                 }
-                            } catch (e: Exception) {
-                                failure = e
+                            }
+                            if (!passed && failure == null && !stopRequested) {
+                                failure = IllegalStateException("Internet check returned no delay")
                             }
                             dispatchToWorker { finishVerification(generation, failure) }
                         }

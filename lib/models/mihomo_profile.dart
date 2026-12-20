@@ -192,34 +192,33 @@ class MihomoConfigBuilder {
     final ownYaml = '${connection?.toYaml() ?? ''}${SubscriptionParser.renderYaml(inlinedNodes)}';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
-    final dns = desktopTun
-        ? '''
+    // FlClash-standard TUN DNS: always enable fake-ip on both Android and Windows TUN.
+    const dns = '''
 dns:
   enable: true
   ipv6: true
+  respect-rules: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter:
     - "*.lan"
     - "*.local"
+    - "time.*.com"
+    - "ntp.*.com"
     - localhost.ptlogin2.qq.com
   default-nameserver:
     - 1.1.1.1
     - 8.8.8.8
-  nameserver:
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
-'''
-        : '''
-dns:
-  enable: true
-  ipv6: true
-  nameserver:
+    - 223.5.5.5
+  proxy-server-nameserver:
     - 1.1.1.1
     - 8.8.8.8
-  fallback:
+    - 223.5.5.5
+  nameserver:
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
+    - 1.1.1.1
+    - 8.8.8.8
 ''';
 
     final tun = desktopTun
@@ -430,6 +429,8 @@ log-level: $logLevel
 ipv6: $ipv6
 unified-delay: $unifiedDelay
 tcp-concurrent: $tcpConcurrent
+geodata-mode: true
+geo-auto-update: false
 profile:
   store-selected: true
 $dns

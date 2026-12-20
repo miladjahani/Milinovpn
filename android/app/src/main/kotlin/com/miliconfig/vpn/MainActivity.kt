@@ -49,7 +49,7 @@ class MainActivity : FlutterActivity() {
         private const val MAX_PICKED_BYTES = 1 shl 20
     }
 
-    private val background = Executors.newFixedThreadPool(4)
+    private val background = Executors.newCachedThreadPool()
     private val scannerPoller = Executors.newSingleThreadExecutor()
     private val scannerPolling = AtomicBoolean(false)
     private val activityDestroyed = AtomicBoolean(false)
@@ -76,7 +76,9 @@ class MainActivity : FlutterActivity() {
                 // A second listen (hot restart, new engine) must not leave the old listener.
                 mihomoStateListener?.let { MihomoStatus.removeListener(it) }
                 val listener = MihomoStatus.Listener { state, error ->
-                    if (!activityDestroyed.get()) events.success(mihomoStateEvent(state, error))
+                    mainHandler.post {
+                        if (!activityDestroyed.get()) events.success(mihomoStateEvent(state, error))
+                    }
                 }
                 mihomoStateListener = listener
                 MihomoStatus.addListener(listener)
@@ -95,7 +97,9 @@ class MainActivity : FlutterActivity() {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
                 stateListener?.let { CoreManager.removeListener(it) }
                 val listener = CoreManager.Listener { state, error ->
-                    if (!activityDestroyed.get()) events.success(stateEvent(state, error))
+                    mainHandler.post {
+                        if (!activityDestroyed.get()) events.success(stateEvent(state, error))
+                    }
                 }
                 stateListener = listener
                 CoreManager.addListener(listener)
@@ -424,7 +428,11 @@ class MainActivity : FlutterActivity() {
                     result.error("NO_PROFILE", "Add a subscription first", null)
                     return
                 }
-                MihomoVpnService.start(this)
+                val engineLabel = call.argument<String>("engineLabel")
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "Mihomo"
+                MihomoVpnService.start(this, engineLabel)
                 result.success(null)
             }
             "stop" -> {

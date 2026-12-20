@@ -195,13 +195,14 @@ class MihomoConnection {
     var index = 1;
     outer:
     for (final port in ports) {
-      for (final address in addresses) {
-        final isCdn = cdn.enabled && cdn.addresses.contains(address);
-        final host = isCdn ? (cdn.host ?? domain) : domain;
-        final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
-
-        for (var pipIdx = 0; pipIdx < effectivePips.length; pipIdx++) {
+      for (var pass = 0; pass < effectivePips.length; pass++) {
+        for (var addrIdx = 0; addrIdx < addresses.length; addrIdx++) {
           if (proxies.length >= maxNodes) break outer;
+          final address = addresses[addrIdx];
+          final isCdn = cdn.enabled && cdn.addresses.contains(address);
+          final host = isCdn ? (cdn.host ?? domain) : domain;
+          final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
+          final pipIdx = (addrIdx + pass) % effectivePips.length;
           final pip = effectivePips[pipIdx];
           final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';
           final pipOnlyQuery = pip == null ? '' : '?proxyip=${Uri.encodeQueryComponent(pip)}';

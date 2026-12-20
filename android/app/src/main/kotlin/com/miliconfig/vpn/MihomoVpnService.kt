@@ -25,13 +25,23 @@ class MihomoVpnService : VpnService() {
         private const val TAG = "MihomoVpnService"
         private const val ACTION_START = "com.miliconfig.vpn.MIHOMO_START"
         private const val ACTION_STOP = "com.miliconfig.vpn.MIHOMO_STOP"
+        private const val EXTRA_ENGINE_LABEL = "engine_label"
         private const val CHANNEL_ID = "miliconfig-mihomo"
         private const val NOTIFICATION_ID = 42
         private const val TUN_IPV4 = "172.19.0.1"
         private const val TUN_IPV6 = "fdfe:dcba:9876::1"
 
-        fun start(context: Context) {
-            val intent = Intent(context, MihomoVpnService::class.java).setAction(ACTION_START)
+        private val stopBgExecutor = Executors.newSingleThreadExecutor()
+
+        @Volatile
+        private var currentEngineLabel: String = "Mihomo"
+
+        fun start(context: Context, engineLabel: String = "Mihomo") {
+            val cleanLabel = engineLabel.trim().ifEmpty { "Mihomo" }
+            currentEngineLabel = cleanLabel
+            val intent = Intent(context, MihomoVpnService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_ENGINE_LABEL, cleanLabel)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -41,16 +51,26 @@ class MihomoVpnService : VpnService() {
 
         fun stop(context: Context) {
             if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED && !MihomoCore.isTunRunning()) return
-            // Immediately release the TUN socket so a blocked setup/connect never stalls stop.
-            MihomoCore.forceStop()
+            // Never block the Main UI thread with native Go/TUN teardown; release asynchronously.
+            stopBgExecutor.execute {
+                try {
+                    MihomoCore.forceStop()
+                } catch (_: Exception) {
+                }
+            }
             try {
                 context.startService(
                     Intent(context, MihomoVpnService::class.java).setAction(ACTION_STOP),
                 )
             } catch (e: RuntimeException) {
-                Log.w(TAG, "Mihomo stop service failed; stopping the core directly", e)
-                MihomoCore.forceStop()
-                MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
+                Log.w(TAG, "Mihomo stop service failed; stopping the core asynchronously", e)
+                stopBgExecutor.execute {
+                    try {
+                        MihomoCore.forceStop()
+                    } catch (_: Exception) {
+                    }
+                    MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
+                }
             }
         }
     }
@@ -100,6 +120,10 @@ class MihomoVpnService : VpnService() {
             }
             return START_NOT_STICKY
         }
+        intent?.getStringExtra(EXTRA_ENGINE_LABEL)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { currentEngineLabel = it }
         stopRequested = false
         startForegroundCompat(buildNotification(connected = false))
         dispatchToWorker { startVpn() }
@@ -156,7 +180,7 @@ class MihomoVpnService : VpnService() {
             }
 
             val builder = Builder()
-                .setSession("MiliConfig Mihomo")
+                .setSession("MiliConfig $currentEngineLabel")
                 .setMtu(1500)
                 .addAddress(TUN_IPV4, 30)
                 .addRoute("0.0.0.0", 0)
@@ -188,7 +212,7 @@ class MihomoVpnService : VpnService() {
                 stopVpn()
                 return
             }
-            MihomoStatus.setState(MihomoStatus.State.CONNECTED, nextRemark = "Mihomo")
+            MihomoStatus.setState(MihomoStatus.State.CONNECTED, nextRemark = currentEngineLabel)
             startForegroundCompat(buildNotification(connected = true))
         } catch (e: Exception) {
             if (!stopRequested) fail(e.message ?: e.toString())
@@ -207,12 +231,21 @@ class MihomoVpnService : VpnService() {
 
     override fun onRevoke() {
         stopRequested = true
-        dispatchToWorker { stopVpn() }
+        try {
+            stopExecutor.execute { stopVpn() }
+        } catch (_: RejectedExecutionException) {
+            stopBgExecutor.execute { stopVpn() }
+        }
     }
 
     override fun onDestroy() {
         stopRequested = true
-        MihomoCore.stopTun()
+        stopBgExecutor.execute {
+            try {
+                MihomoCore.stopTun()
+            } catch (_: Exception) {
+            }
+        }
         tun?.close()
         tun = null
         if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
@@ -258,8 +291,8 @@ class MihomoVpnService : VpnService() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("MiliConfig · Mihomo")
-            .setContentText(if (connected) "Mihomo tunnel is active" else "Connecting…")
+            .setContentTitle("MiliConfig · $currentEngineLabel")
+            .setContentText(if (connected) "$currentEngineLabel tunnel is active" else "Connecting…")
             .setSmallIcon(R.drawable.ic_stat_vpn)
             .setContentIntent(openAppIntent())
             .setOngoing(true)

@@ -1349,7 +1349,7 @@ class AppState extends ChangeNotifier {
   // region VPN
 
   void _onVpnState(VpnStateEvent event) {
-    if (isClashLike) return;
+    if (_isClashEngine(_activeEngine ?? engine)) return;
     _applyConnectionState(
       event.status,
       event.error,
@@ -1359,7 +1359,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _onMihomoState(MihomoStateEvent event) {
-    if (!isClashLike) return;
+    if (!_isClashEngine(_activeEngine ?? engine)) return;
     final next = switch (event.state) {
       'connected' => VpnStatus.connected,
       'connecting' => VpnStatus.connecting,
@@ -1506,7 +1506,7 @@ class AppState extends ChangeNotifier {
           await MihomoChannel.stop();
           return;
         }
-        await MihomoChannel.start();
+        await MihomoChannel.start(engineLabel: concord ? 'Concord' : 'Mihomo');
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
           return;
@@ -1518,7 +1518,7 @@ class AppState extends ChangeNotifier {
             'the worker settings or subscription URL and try again.',
           );
         }
-        await _refreshMihomoPing();
+        unawaited(_refreshMihomoPing());
         await _applyMihomoRouteSelections();
         unawaited(refreshMihomoRouteIps());
         return;

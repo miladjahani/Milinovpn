@@ -577,7 +577,83 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
     }
 }
 
+const CF_STD_DOH = 'https://cloudflare-dns.com/dns-query';
+const CF_SEC_DOH = 'https://security.cloudflare-dns.com/dns-query';
+const CF_FAM_DOH = 'https://family.cloudflare-dns.com/dns-query';
+const CF_DOH_BY_HOST = new Map([
+    ['1.1.1.1', CF_STD_DOH], ['1.0.0.1', CF_STD_DOH],
+    ['2606:4700:4700::1111', CF_STD_DOH], ['2606:4700:4700::1001', CF_STD_DOH],
+    ['one.one.one.one', CF_STD_DOH], ['cloudflare-dns.com', CF_STD_DOH],
+    ['1.1.1.2', CF_SEC_DOH], ['1.0.0.2', CF_SEC_DOH],
+    ['2606:4700:4700::1112', CF_SEC_DOH], ['2606:4700:4700::1002', CF_SEC_DOH],
+    ['security.cloudflare-dns.com', CF_SEC_DOH],
+    ['1.1.1.3', CF_FAM_DOH], ['1.0.0.3', CF_FAM_DOH],
+    ['2606:4700:4700::1113', CF_FAM_DOH], ['2606:4700:4700::1003', CF_FAM_DOH],
+    ['family.cloudflare-dns.com', CF_FAM_DOH],
+]);
+
+function cloudflareDoH(address, port) {
+    if (Number(port) !== 53) return null;
+    let a = String(address).toLowerCase().replace(/^\[|\]$/g, '');
+    if (a.includes(':')) {
+        try { a = new URL(`http://[${a}]/`).hostname.slice(1, -1); } catch { return null; }
+    }
+    return CF_DOH_BY_HOST.get(a) ?? null;
+}
+
+function startDoHRelay(remoteSocket, webSocket, responseHeader, dohURL, firstChunk) {
+    let pending = new Uint8Array(0);
+    let headerSent = false;
+    async function resolve(query) {
+        try {
+            const resp = await fetch(dohURL, {
+                method: 'POST',
+                headers: { 'content-type': 'application/dns-message' },
+                body: query,
+                signal: AbortSignal.timeout(5000),
+            });
+            if (!resp.ok) throw new Error(`DoH status ${resp.status}`);
+            const answer = new Uint8Array(await resp.arrayBuffer());
+            if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
+            const header = headerSent || !responseHeader ? new Uint8Array(0) : new Uint8Array(responseHeader);
+            const out = new Uint8Array(header.length + 2 + answer.length);
+            out.set(header);
+            out[header.length] = (answer.length >> 8) & 0xff;
+            out[header.length + 1] = answer.length & 0xff;
+            out.set(answer, header.length + 2);
+            webSocket.send(out);
+            headerSent = true;
+        } catch {
+            safeCloseWebSocket(webSocket);
+        }
+    }
+    function feed(chunk) {
+        const incoming = new Uint8Array(chunk);
+        const buf = new Uint8Array(pending.length + incoming.length);
+        buf.set(pending);
+        buf.set(incoming, pending.length);
+        let index = 0;
+        while (buf.length - index >= 2) {
+            const len = (buf[index] << 8) | buf[index + 1];
+            if (buf.length - index - 2 < len) break;
+            if (len > 0) resolve(buf.slice(index + 2, index + 2 + len));
+            index += 2 + len;
+        }
+        pending = buf.slice(index);
+    }
+    remoteSocket.value = {
+        writable: new WritableStream({ write(chunk) { feed(chunk); } }),
+        close() {},
+    };
+    if (firstChunk && firstChunk.byteLength) feed(firstChunk);
+}
+
 async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, responseHeader, settings) {
+    const dohURL = cloudflareDoH(addressRemote, portRemote);
+    if (dohURL) {
+        startDoHRelay(remoteSocket, webSocket, responseHeader, dohURL, rawClientData);
+        return;
+    }
     async function connectAndWrite(address, port) {
         if (address.includes(':') && !address.startsWith('[')) address = `[${address}]`;
         const tcpSocket = connect({ hostname: address, port });

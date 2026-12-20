@@ -9,7 +9,6 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 /** State for the independent Mihomo client. It never shares CoreManager with Xray. */
 object MihomoStatus {
@@ -77,7 +76,7 @@ object MihomoCore {
     @Volatile
     private var cancelled = false
 
-    private val activeLatch = AtomicReference<CountDownLatch?>(null)
+    private val activeLatches = CopyOnWriteArraySet<CountDownLatch>()
 
     fun isTunRunning(): Boolean = tunRunning
 
@@ -88,6 +87,25 @@ object MihomoCore {
         }
 
     fun profileFile(context: Context): File = File(profileDir(context), PROFILE)
+
+    /** Ensures bundled geoip.dat / geosite.dat exist in home-dir so libmihomo never
+     *  stalls trying to download GeoIP/MMDB from GitHub on filtered networks. */
+    private fun ensureGeoFiles(context: Context) {
+        try {
+            CoreManager.initEnv(context)
+            val targetDir = profileDir(context)
+            for (name in listOf("geoip.dat", "geosite.dat")) {
+                val srcFile = File(context.filesDir, name)
+                val dstFile = File(targetDir, name)
+                if (srcFile.isFile && srcFile.length() > 0L &&
+                    (!dstFile.isFile || dstFile.length() != srcFile.length())
+                ) {
+                    srcFile.copyTo(dstFile, overwrite = true)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     fun ensureLoaded(context: Context) {
         synchronized(lock) {
@@ -101,6 +119,7 @@ object MihomoCore {
     fun setup(context: Context, config: String? = null): String = synchronized(lock) {
         cancelled = false
         ensureLoaded(context)
+        ensureGeoFiles(context)
         // Reloading the profile under a live TUN is not safe: stop it first.
         if (tunRunning) {
             try {
@@ -181,7 +200,8 @@ object MihomoCore {
     /** Immediately cancels any in-flight setup/action and tears down the Mihomo TUN. */
     fun forceStop() {
         cancelled = true
-        activeLatch.getAndSet(null)?.countDown()
+        activeLatches.forEach { it.countDown() }
+        activeLatches.clear()
         stopTun()
         configured = false
     }
@@ -241,15 +261,15 @@ object MihomoCore {
     }
 
     fun traffic(): String =
-        if (!loaded) """{"up":0,"down":0}""" else Clash.getTraffic()
+        if (!loaded || !configured || !tunRunning) """{"up":0,"down":0}""" else Clash.getTraffic()
 
     fun totalTraffic(): String =
-        if (!loaded) """{"up":0,"down":0}""" else Clash.getTotalTraffic()
+        if (!loaded || !configured || !tunRunning) """{"up":0,"down":0}""" else Clash.getTotalTraffic()
 
 
     private fun await(block: ((String?) -> Unit) -> Unit): String {
         val latch = CountDownLatch(1)
-        activeLatch.set(latch)
+        activeLatches.add(latch)
         var value: String? = null
         try {
             block {
@@ -264,7 +284,7 @@ object MihomoCore {
             }
             return value ?: ""
         } finally {
-            activeLatch.compareAndSet(latch, null)
+            activeLatches.remove(latch)
         }
     }
 }

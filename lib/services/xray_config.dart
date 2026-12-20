@@ -596,10 +596,12 @@ class XrayConfigBuilder {
 
     outer:
     for (final port in ports) {
-      for (final address in addresses) {
-        if ((port == upstream?.port) ^ (address == upstream?.host)) continue;
-        for (final pip in effectivePips) {
+      for (var pass = 0; pass < effectivePips.length; pass++) {
+        for (var addrIdx = 0; addrIdx < addresses.length; addrIdx++) {
           if (proxies.length >= maxNodes) break outer;
+          final address = addresses[addrIdx];
+          if ((port == upstream?.port) ^ (address == upstream?.host)) continue;
+          final pip = effectivePips[(addrIdx + pass) % effectivePips.length];
           proxies.add(
             _wsOutbound(
               'proxy-$index',
@@ -1990,8 +1992,14 @@ class XrayConfigBuilder {
         dialMode: (p['dialMode'] ?? p['dialmode'])?.trim(),
       ),
     };
+    // BPB-VPN v1.3.4 (#20): Xray v26 removed global MUX; only VLESS (non-Vision)
+    // and VMess on TCP/RAW/WS/HTTPUpgrade support it.
+    final muxProtocolOk = p.protocol == 'vless' || p.protocol == 'vmess';
+    final muxTransportOk =
+        type == 'tcp' || type == 'raw' || type == 'ws' || type == 'httpupgrade';
+    final hasFlow = (p['flow'] ?? '').isNotEmpty;
     final enableMux =
-        !(security == 'reality' || type == 'grpc' || type == 'xhttp');
+        muxProtocolOk && muxTransportOk && security != 'reality' && !hasFlow;
 
     final Map<String, dynamic> settings = switch (p.protocol) {
       'socks' || 'http' => {

@@ -331,20 +331,23 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
                                 height: height,
                               ),
                             )
-                          : Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                for (var i = 0; i < 3; i++)
-                                  Icon(
-                                    isRtl
-                                        ? Icons.chevron_left_rounded
-                                        : Icons.chevron_right_rounded,
-                                    size: 18,
-                                    color: scheme.onSurfaceVariant.withValues(
-                                      alpha: 0.24 + (isRtl ? (2 - i) : i) * 0.14,
+                          : Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  for (var i = 0; i < 3; i++)
+                                    Icon(
+                                      isRtl
+                                          ? Icons.chevron_left_rounded
+                                          : Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: scheme.onSurfaceVariant.withValues(
+                                        alpha: 0.24 + (isRtl ? (2 - i) : i) * 0.14,
+                                      ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                     ),
                   ),
