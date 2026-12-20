@@ -180,7 +180,9 @@ proxies:
           .toList();
       expect(proxies.length, 24);
       String addrOf(Map<String, dynamic> o) {
-        final vnext = (o['settings'] as Map)['vnext'] as List;
+        final settings = o['settings'] as Map;
+        if (settings.containsKey('address')) return '${settings['address']}';
+        final vnext = settings['vnext'] as List;
         return '${(vnext.first as Map)['address']}';
       }
 
