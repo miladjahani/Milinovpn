@@ -26,6 +26,9 @@ class MihomoVpnService : VpnService() {
         private const val ACTION_START = "com.miliconfig.vpn.MIHOMO_START"
         private const val ACTION_STOP = "com.miliconfig.vpn.MIHOMO_STOP"
         private const val EXTRA_ENGINE_LABEL = "engine_label"
+        private const val EXTRA_EXIT = "exit"
+        private const val EXTRA_EXIT_REGION = "exit_region"
+        private const val EXTRA_PSIPHON_CONFIG = "psiphon_config"
         private const val CHANNEL_ID = "miliconfig-mihomo"
         private const val NOTIFICATION_ID = 42
         private const val TUN_IPV4 = "172.19.0.1"
@@ -35,13 +38,31 @@ class MihomoVpnService : VpnService() {
 
         @Volatile
         private var currentEngineLabel: String = "Mihomo"
+        @Volatile
+        private var currentExit: String? = null
+        @Volatile
+        private var currentExitRegion: String = ""
+        @Volatile
+        private var currentPsiphonConfig: String? = null
 
-        fun start(context: Context, engineLabel: String = "Mihomo") {
+        fun start(
+            context: Context,
+            engineLabel: String = "Mihomo",
+            exit: String? = null,
+            exitRegion: String = "",
+            psiphonConfig: String? = null,
+        ) {
             val cleanLabel = engineLabel.trim().ifEmpty { "Mihomo" }
             currentEngineLabel = cleanLabel
+            currentExit = exit
+            currentExitRegion = exitRegion
+            currentPsiphonConfig = psiphonConfig
             val intent = Intent(context, MihomoVpnService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_ENGINE_LABEL, cleanLabel)
+                .putExtra(EXTRA_EXIT, exit ?: "")
+                .putExtra(EXTRA_EXIT_REGION, exitRegion)
+                .putExtra(EXTRA_PSIPHON_CONFIG, psiphonConfig ?: "")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -53,6 +74,10 @@ class MihomoVpnService : VpnService() {
             if (MihomoStatus.state == MihomoStatus.State.DISCONNECTED && !MihomoCore.isTunRunning()) return
             // Never block the Main UI thread with native Go/TUN teardown; release asynchronously.
             stopBgExecutor.execute {
+                try {
+                    ExitProcess.stop()
+                } catch (_: Exception) {
+                }
                 try {
                     MihomoCore.forceStop()
                 } catch (_: Exception) {
@@ -101,6 +126,7 @@ class MihomoVpnService : VpnService() {
 
     private fun fail(message: String) {
         Log.e(TAG, message)
+        ExitProcess.stop()
         MihomoCore.stopTun()
         tun?.close()
         tun = null
@@ -124,6 +150,9 @@ class MihomoVpnService : VpnService() {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.let { currentEngineLabel = it }
+        intent?.getStringExtra(EXTRA_EXIT)?.let { currentExit = it.trim().ifEmpty { null } }
+        intent?.getStringExtra(EXTRA_EXIT_REGION)?.let { currentExitRegion = it.trim() }
+        intent?.getStringExtra(EXTRA_PSIPHON_CONFIG)?.let { currentPsiphonConfig = it.ifEmpty { null } }
         stopRequested = false
         startForegroundCompat(buildNotification(connected = false))
         dispatchToWorker { startVpn() }
@@ -212,7 +241,20 @@ class MihomoVpnService : VpnService() {
                 stopVpn()
                 return
             }
-            MihomoStatus.setState(MihomoStatus.State.CONNECTED, nextRemark = currentEngineLabel)
+            when (currentExit) {
+                "psiphon" -> PsiphonExit.start(this, currentExitRegion, false, currentPsiphonConfig)
+                "tor" -> TorExit.start(this, currentExitRegion, false, null, emptyList())
+            }
+            if (stopRequested) {
+                stopVpn()
+                return
+            }
+            val remark = when (currentExit) {
+                "psiphon" -> "$currentEngineLabel · Psiphon"
+                "tor" -> "$currentEngineLabel · Tor"
+                else -> currentEngineLabel
+            }
+            MihomoStatus.setState(MihomoStatus.State.CONNECTED, nextRemark = remark)
             startForegroundCompat(buildNotification(connected = true))
         } catch (e: Exception) {
             if (!stopRequested) fail(e.message ?: e.toString())
@@ -221,6 +263,7 @@ class MihomoVpnService : VpnService() {
 
     private fun stopVpn() {
         MihomoStatus.setState(MihomoStatus.State.DISCONNECTING)
+        ExitProcess.stop()
         MihomoCore.stopTun()
         tun?.close()
         tun = null
@@ -241,6 +284,10 @@ class MihomoVpnService : VpnService() {
     override fun onDestroy() {
         stopRequested = true
         stopBgExecutor.execute {
+            try {
+                ExitProcess.stop()
+            } catch (_: Exception) {
+            }
             try {
                 MihomoCore.stopTun()
             } catch (_: Exception) {

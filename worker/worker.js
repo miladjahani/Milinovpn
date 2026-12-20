@@ -4,8 +4,45 @@ const WS_READY_STATE_OPEN = 1;
 const WS_READY_STATE_CLOSING = 2;
 const DEFAULT_PROXY_IPS = [
     'ProxyIP.DE.CMLiussss.net:443',
+    'ProxyIP.NL.CMLiussss.net:443',
+    'ProxyIP.US.CMLiussss.net:443',
     'ProxyIP.Oracle.CMLiussss.net:443',
 ];
+
+const CF_PROXIED_HOSTS = [
+    'cloudflare.com', 'dash.cloudflare.com', 'openai.com', 'chatgpt.com',
+    'oaistatic.com', 'oaiusercontent.com', 'anthropic.com', 'claude.ai',
+    'discord.com', 'discordapp.com', 'perplexity.ai', 'cursor.sh', 'cursor.com',
+    'midjourney.com', 'grok.com', 'x.ai', 'npmjs.org', 'gitlab.com',
+    'canva.com', 'binance.com', 'coinbase.com', 'tradingview.com', 'speedtest.net',
+];
+
+function isCfProxiedHost(host) {
+    const h = String(host || '').toLowerCase();
+    if (!h || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return false;
+    for (let i = 0; i < CF_PROXIED_HOSTS.length; i++) {
+        const dom = CF_PROXIED_HOSTS[i];
+        if (h === dom || h.endsWith('.' + dom)) return true;
+    }
+    return false;
+}
+
+function isTlsClientHello(buf) {
+    const b = buf instanceof Uint8Array ? buf : (buf ? new Uint8Array(buf) : null);
+    return !!(b && b.byteLength >= 5 && b[0] === 0x16 && b[1] === 0x03);
+}
+
+function isTlsFatalAlert(buf) {
+    const b = buf instanceof Uint8Array ? buf : (buf ? new Uint8Array(buf) : null);
+    return !!(b && b.byteLength >= 7 && b[0] === 0x15 && b[1] === 0x03 && b[5] === 0x02);
+}
+
+function isNoiseRequest(request, pathname) {
+    const m = request.method;
+    if (m === 'HEAD' || m === 'OPTIONS') return true;
+    return pathname === '/favicon.ico' || pathname === '/robots.txt' ||
+        pathname === '/sitemap.xml' || pathname.startsWith('/apple-touch-icon');
+}
 
 export default {
     async fetch(request, env, ctx) {
@@ -33,6 +70,10 @@ export default {
                 return handleDoH(request);
             }
 
+            if (isNoiseRequest(request, url.pathname)) {
+                return new Response(null, { status: 204 });
+            }
+
             return fallback(request, settings);
         } catch {
             return new Response('Internal error', { status: 500 });
@@ -57,6 +98,9 @@ function readSettings(env) {
             // bandwidth from a stranger, so a deployment can turn it off.
             fallbackIps: data.pipsfb !== false,
             fb: String(data.fb || '').trim(),
+            dm: ['dual', 'direct', 'proxy'].includes(String(data.dm || '').toLowerCase())
+                ? String(data.dm).toLowerCase()
+                : 'dual',
         };
     } catch {
         return null;
@@ -553,6 +597,21 @@ function uuidFromBytes(arr, offset) {
     );
 }
 
+function pickProxyChain(settings, maxHops = 3) {
+    const pool = settings.pips.length
+        ? settings.pips
+        : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
+    if (!pool.length) return [];
+    const copy = pool.slice();
+    const out = [];
+    const count = Math.min(maxHops, copy.length);
+    for (let i = 0; i < count; i++) {
+        const idx = i === 0 && settings.pips.length ? 0 : Math.floor(Math.random() * copy.length);
+        out.push(copy.splice(idx, 1)[0]);
+    }
+    return out;
+}
+
 async function openTcpWithFallback(addressRemote, portRemote, initialData, settings) {
     const connectAndSend = async (addr, port) => {
         if (addr.includes(':') && !addr.startsWith('[')) addr = `[${addr}]`;
@@ -564,17 +623,21 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
         }
         return sock;
     };
-    try {
-        return await connectAndSend(addressRemote, portRemote);
-    } catch {
-        const pool = settings.pips.length
-            ? settings.pips
-            : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
-        if (!pool.length) throw new Error('upstream unreachable and no proxy IP is allowed');
-        const ep = pool[0];
-        const { host, port } = parseHostPort(ep);
-        return connectAndSend(host, port);
+    const chain = pickProxyChain(settings, 3);
+    const dialProxyFirst = (settings.dm === 'proxy' ||
+        (settings.dm === 'dual' && isCfProxiedHost(addressRemote) && isTlsClientHello(initialData))) && chain.length > 0;
+    const targets = dialProxyFirst
+        ? [...chain.map(parseHostPort), { host: addressRemote, port: portRemote }]
+        : [{ host: addressRemote, port: portRemote }, ...chain.map(parseHostPort)];
+    let lastErr = null;
+    for (const t of targets) {
+        try {
+            return await connectAndSend(t.host, t.port);
+        } catch (err) {
+            lastErr = err;
+        }
     }
+    throw lastErr || new Error('upstream unreachable and no proxy IP is allowed');
 }
 
 const CF_STD_DOH = 'https://cloudflare-dns.com/dns-query';
@@ -666,42 +729,55 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
         return tcpSocket;
     }
 
-    async function retry() {
-        const randomItem = (arr) => arr[Math.floor(Math.random() * arr.length)];
-        try {
-            const pool = settings.pips.length
-                ? settings.pips
-                : settings.fallbackIps === false ? [] : DEFAULT_PROXY_IPS;
-            if (!pool.length) throw new Error('no proxy IP is allowed');
-            const endpoint = randomItem(pool);
-            const { host, port } = parseHostPort(endpoint);
+    const chain = pickProxyChain(settings, 3);
+    const dialProxyFirst = (settings.dm === 'proxy' ||
+        (settings.dm === 'dual' && isCfProxiedHost(addressRemote) && isTlsClientHello(rawClientData))) && chain.length > 0;
+    const hops = dialProxyFirst
+        ? [...chain.map(parseHostPort), { host: addressRemote, port: portRemote }]
+        : [{ host: addressRemote, port: portRemote }, ...chain.map(parseHostPort)];
 
+    async function dialHop(index) {
+        if (index >= hops.length) {
+            safeCloseWebSocket(webSocket);
+            return;
+        }
+        const { host, port } = hops[index];
+        const hasNext = index + 1 < hops.length;
+        try {
             const tcpSocket = await connectAndWrite(host, port);
-            tcpSocket.closed.catch(() => { }).finally(() => safeCloseWebSocket(webSocket));
-            remoteSocketToWS(tcpSocket, webSocket, responseHeader, null);
+            if (!hasNext) {
+                tcpSocket.closed.catch(() => { }).finally(() => safeCloseWebSocket(webSocket));
+            }
+            remoteSocketToWS(tcpSocket, webSocket, responseHeader, hasNext ? () => dialHop(index + 1) : null);
         } catch (error) {
-            webSocket.close(1011, `Retry failed: ${error && error.message || error}`);
+            if (hasNext) {
+                await dialHop(index + 1);
+            } else {
+                webSocket.close(1011, `Connection failed: ${error && error.message || error}`);
+            }
         }
     }
 
-    try {
-        const tcpSocket = await connectAndWrite(addressRemote, portRemote);
-        remoteSocketToWS(tcpSocket, webSocket, responseHeader, retry);
-    } catch (error) {
-        webSocket.close(1011, `Connection failed: ${error && error.message || error}`);
-    }
+    await dialHop(0);
 }
 
 async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry) {
     let header = responseHeader;
     let hasIncomingData = false;
+    let tlsFatalFailover = false;
 
     try {
         await remoteSocket.readable.pipeTo(new WritableStream({
             async write(chunk, controller) {
+                if (!hasIncomingData && retry && isTlsFatalAlert(chunk)) {
+                    tlsFatalFailover = true;
+                    controller.error('tls_fatal_failover');
+                    return;
+                }
                 hasIncomingData = true;
                 if (webSocket.readyState !== WS_READY_STATE_OPEN) {
                     controller.error('WebSocket is not open');
+                    return;
                 }
                 if (header) {
                     webSocket.send(await new Blob([header, chunk]).arrayBuffer());
@@ -716,10 +792,15 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry) 
         }));
     } catch {
         safeCloseTcpSocket(remoteSocket);
-        safeCloseWebSocket(webSocket);
+        if (!tlsFatalFailover && !(!hasIncomingData && retry)) {
+            safeCloseWebSocket(webSocket);
+        }
     }
 
-    if (!hasIncomingData && retry) retry();
+    if ((!hasIncomingData || tlsFatalFailover) && retry) {
+        safeCloseTcpSocket(remoteSocket);
+        retry();
+    }
 }
 
 function makeReadableWebSocketStream(webSocket, earlyDataHeader) {

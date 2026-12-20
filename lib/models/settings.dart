@@ -860,7 +860,7 @@ class RoutingPresets {
     'malware': false,
     'phishing': false,
     'cryptominers': false,
-    'quic': false,
+    'quic': true,
   };
 }
 

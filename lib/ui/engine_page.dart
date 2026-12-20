@@ -51,15 +51,16 @@ class _EngineSettingsPageState extends State<EngineSettingsPage> {
               'Choose between Xray, Mihomo and the Rust Concord core',
             ),
             actions: [
-              IconButton(
-                tooltip: MiliLocale.t('خروجی کانفیگ', 'Export config'),
-                icon: const Icon(Symbols.code_rounded),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => ConfigViewPage(initialEngine: current),
+              if (state.exportUnlocked.value)
+                IconButton(
+                  tooltip: MiliLocale.t('خروجی کانفیگ', 'Export config'),
+                  icon: const Icon(Symbols.code_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ConfigViewPage(initialEngine: current),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           body: ExpressivePageBackdrop(

@@ -383,7 +383,8 @@ class MihomoRoutes {
     'global': [],
   };
 
-  /// Every default route on, each with its built-in list and no exit lock.
+  /// Every default route on with Bowel-style per-category auto selection
+  /// (AI, Streaming, Dev, Social each auto-pick their fastest node; global stays selectable).
   static MihomoRoutes get defaults => MihomoRoutes([
     for (final id in defaultIds) MihomoRouteGroup(id: id),
   ]);

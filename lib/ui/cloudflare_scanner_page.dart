@@ -38,6 +38,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
   bool _paused = false;
   int _attemptCount = 3;
   late int _port;
+  late Set<int> _selectedPorts;
   int? _resultPort;
   int _completed = 0;
   int _total = 0;
@@ -55,7 +56,19 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
   void initState() {
     super.initState();
     _port = _protocol == ScanProtocol.warp ? 2408 : 443;
-    if (_protocol.isMasque) _attemptCount = 4;
+    // BPB-style MCI/Iran defaults: Fragment for MASQUE H2, Noise for MASQUE H3 & WARP,
+    // and simultaneous multi-port scanning out of the box.
+    _mode = switch (_protocol) {
+      ScanProtocol.masqueH2 => 'fragment',
+      ScanProtocol.masqueH3 || ScanProtocol.warp => 'noise',
+      ScanProtocol.vless => 'fragment',
+    };
+    _selectedPorts = switch (_protocol) {
+      ScanProtocol.vless || ScanProtocol.masqueH2 => {443, 8443, 2053},
+      ScanProtocol.masqueH3 => {443, 2408, 500, 1701, 4500},
+      ScanProtocol.warp => {2408, 500, 1701, 4500, 854},
+    };
+    if (_protocol.isMasque) _attemptCount = 3;
     unawaited(_loadCidrs());
     // Scanner settings are per protocol and survive leaving the page.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -77,6 +90,10 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
         if (probeGap != null) _probeInterval.text = '$probeGap';
         if (attempts != null) _attemptCount = attempts;
         if (port != null) _port = port;
+        if (saved['ports'] case final List savedPorts) {
+          final parsed = savedPorts.whereType<num>().map((e) => e.toInt()).toSet();
+          if (parsed.isNotEmpty) _selectedPorts = parsed;
+        }
         if (saved['mode'] case final String v) _mode = v;
         if (saved['customCidrs'] == true) _customCidrs = true;
         if (saved['selectedCidrs'] case final List v) {
@@ -255,6 +272,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
         'attemptInterval': attemptInterval,
         'probeInterval': probeInterval,
         'port': _port,
+        'ports': _selectedPorts.toList(),
         'mode': _mode,
         'customCidrs': _customCidrs,
         'selectedCidrs': _selectedCidrs.toList(),
@@ -319,7 +337,8 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       'protocol': _protocol.wireName,
       'mode': _mode,
       'sni': sni,
-      'port': port,
+      'port': _selectedPorts.isNotEmpty ? _selectedPorts.first : port,
+      'ports': _selectedPorts.isNotEmpty ? _selectedPorts.toList() : [port],
       'cidrs': cidrs,
       'enableIpv6': state.profile.general.enableIpv6,
       'probeCount': probeCount,
@@ -327,6 +346,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       'attemptCount': _attemptCount,
       'attemptInterval': attemptInterval,
       'probeInterval': probeInterval,
+      'maxLossPct': 35.0,
       'outbound': outbound,
       'probeUrl': XrayConfigBuilder.probeUrl,
       ...modeData,
@@ -436,7 +456,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
         if (!mounted) return;
         final audit = await _liveScanner.auditEndpoint(
           c.ip,
-          port,
+          c.port ?? port,
           samples: 4,
           runSpeed: true,
         );
@@ -491,20 +511,29 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
   }
 
   void _install(AppState state) {
-    final ips = _results
+    final picked = _results
         .where((result) => _selectedResults.contains(result.ip))
-        .map((result) => result.ip)
         .toList();
-    if (ips.isEmpty) {
+    if (picked.isEmpty) {
       setState(() => _error = 'Select at least one result to add.');
       return;
     }
-    final added = state.installScannedIPs(
-      ips,
-      protocol: _protocol.isMasque ? 'masque' : _protocol.wireName,
-      port: _resultPort!,
-    );
-    final skipped = ips.length - added;
+    final byPort = <int, List<String>>{};
+    final fallbackPort = _resultPort ?? _port;
+    for (final result in picked) {
+      final p = result.port ?? fallbackPort;
+      byPort.putIfAbsent(p, () => <String>[]).add(result.ip);
+    }
+    var added = 0;
+    final proto = _protocol.isMasque ? 'masque' : _protocol.wireName;
+    for (final entry in byPort.entries) {
+      added += state.installScannedIPs(
+        entry.value,
+        protocol: proto,
+        port: entry.key,
+      );
+    }
+    final skipped = picked.length - added;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -633,16 +662,49 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                     enabled: !_running,
                     onChanged: (value) => setState(() => _mode = value),
                   ),
-                  _DropdownSetting<int>(
-                    label: 'Port',
-                    value: _port,
-                    values: _protocol.isMasque
-                        ? const [443]
-                        : _protocol == ScanProtocol.warp
-                        ? ScannerAssets.warpPorts
-                        : XrayConfigBuilder.httpsPorts,
-                    enabled: !_running,
-                    onChanged: (value) => setState(() => _port = value),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        MiliLocale.t(
+                          'پورت‌های اسکن همزمان (${_selectedPorts.length} انتخاب شده)',
+                          'Simultaneous scan ports (${_selectedPorts.length} selected)',
+                        ),
+                        style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final p in switch (_protocol) {
+                            ScanProtocol.masqueH2 => ScannerAssets.masqueH2Ports,
+                            ScanProtocol.masqueH3 => ScannerAssets.masqueH3Ports,
+                            ScanProtocol.warp => ScannerAssets.warpPorts.take(12).toList(),
+                            ScanProtocol.vless => XrayConfigBuilder.httpsPorts,
+                          })
+                            FilterChip(
+                              label: Text('$p', style: const TextStyle(fontSize: 11)),
+                              selected: _selectedPorts.contains(p),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: _running
+                                  ? null
+                                  : (sel) => setState(() {
+                                      if (sel) {
+                                        _selectedPorts.add(p);
+                                        _port = p;
+                                      } else if (_selectedPorts.length > 1) {
+                                        _selectedPorts.remove(p);
+                                        _port = _selectedPorts.first;
+                                      }
+                                    }),
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
                   _NumberInput(
                     controller: _probeCount,

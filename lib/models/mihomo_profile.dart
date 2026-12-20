@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../services/mihomo_connection.dart';
+import '../services/xray_config.dart';
 import '../services/subscription_parser.dart';
 import 'mihomo_routes.dart';
 
@@ -307,7 +308,18 @@ tun:
       }
     }
 
+    if (connection != null && connection.exitType != null) {
+      listeners
+        ..writeln('  - name: mili-exit-upstream')
+        ..writeln('    type: mixed')
+        ..writeln('    listen: 127.0.0.1')
+        ..writeln('    port: ${XrayConfigBuilder.exitUpstreamPort}')
+        ..writeln('    proxy: ${MihomoConnection.entryGroup}');
+    }
+
     final rules = StringBuffer();
+    // Block QUIC (UDP:443) so browsers cleanly use HTTP/2 over TCP and never hit ERR_QUIC_PROTOCOL_ERROR.
+    rules.writeln('  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
     final portMap = listenerPortsFor(plan);
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;

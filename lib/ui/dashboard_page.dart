@@ -33,6 +33,7 @@ import 'interface_settings_page.dart';
 import 'log_page.dart';
 import 'm3e_shapes.dart';
 import 'mili_i18n.dart';
+import 'region_picker.dart';
 import 'staggered_bento_grid.dart';
 import 'theme.dart';
 import 'mili_toolbox_page.dart';
@@ -1981,11 +1982,7 @@ class _ConnectionCard extends StatelessWidget {
                   active: state.pingMs != null && (state.pingMs ?? -1) > 0,
                   // A desktop build can measure the node itself before connecting, which
                   // is what this chip is for; Android needs the running tunnel.
-                  onTap: state.pinging
-                      ? null
-                      : (state.isConnected || isDesktopPlatform)
-                      ? state.testPing
-                      : null,
+                  onTap: state.pinging ? null : state.testPing,
                 ),
               ],
             ),
@@ -2301,6 +2298,27 @@ class _NetworkCardState extends State<_NetworkCard> {
       action: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (state.pingMs != null && state.pingMs! > 0)
+            GestureDetector(
+              onTap: state.pinging ? null : state.testPing,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                margin: const EdgeInsetsDirectional.only(end: 4),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${state.pingMs} ms',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.primary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
           if (vpnDetected)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -3206,7 +3224,6 @@ Future<void> _showQuickRouteSheet(
     builder: (ctx, setSheetState) {
       final scheme = Theme.of(ctx).colorScheme;
       final design = MiliDesignTheme.of(ctx);
-      final isXray = state.engine == 'xray';
       final chains = state.profile.chains;
 
       Widget pill({
@@ -3314,36 +3331,44 @@ Future<void> _showQuickRouteSheet(
                     ),
                 ],
               ),
-              if (isXray) ...[
-                const SizedBox(height: 14),
-                Text(
-                  MiliLocale.t('حالت اتصال Xray', 'Xray connection mode'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurfaceVariant,
-                  ),
+              const SizedBox(height: 14),
+              Text(
+                MiliLocale.t(
+                  'حالت اتصال ${EngineCapabilities.displayName(state.engine)}',
+                  '${EngineCapabilities.displayName(state.engine)} connection mode',
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final (id, label, icon) in const [
-                      ('worker', 'Worker', Symbols.cloud_rounded),
-                      ('warp', 'WARP', Symbols.shield_rounded),
-                      ('masque', 'MASQUE', Symbols.security_rounded),
-                      ('serverless', 'Serverless', Symbols.dns_rounded),
-                      ('tor', 'Tor', Symbols.public_rounded),
-                    ])
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (mode, id, label, icon) in const [
+                    (ConnectionMode.worker, 'worker', 'Worker', Symbols.cloud_rounded),
+                    (ConnectionMode.warp, 'warp', 'WARP', Symbols.shield_rounded),
+                    (ConnectionMode.masque, 'masque', 'MASQUE', Symbols.security_rounded),
+                    (ConnectionMode.node, 'node', 'Node', Symbols.dns_rounded),
+                    (ConnectionMode.serverless, 'serverless', 'Serverless', Symbols.layers_rounded),
+                    (ConnectionMode.tor, 'tor', 'Tor', Symbols.public_rounded),
+                  ])
+                    if (EngineCapabilities.supportsMode(
+                      state.engine,
+                      mode,
+                      isAndroid: !isDesktopPlatform,
+                    ))
                       pill(
                         label: label,
                         icon: icon,
                         selected: state.device.connectionType == id,
                         onTap: () => state.write('device.connection.type', id),
                       ),
-                  ],
-                ),
+                ],
+              ),
                 if (state.device.connectionType == 'worker') ...[
                   const SizedBox(height: 14),
                   Text(
@@ -3413,6 +3438,24 @@ Future<void> _showQuickRouteSheet(
                       selected: state.exitNode == ExitNode.tor,
                       onTap: () => state.setExitNode(ExitNode.tor),
                     ),
+                    if (state.exitNode == ExitNode.psiphon ||
+                        state.exitNode == ExitNode.tor ||
+                        state.device.connectionType == 'tor')
+                      pill(
+                        label: '${MiliLocale.t('کشور خروج', 'Exit country')}: ${exitRegionLabel(state.device.exitRegion)}',
+                        icon: Symbols.flag_rounded,
+                        selected: state.device.exitRegion.isNotEmpty,
+                        onTap: () async {
+                          final picked = await showExitRegionPicker(
+                            ctx,
+                            selected: state.device.exitRegion,
+                          );
+                          if (picked != null) {
+                            state.write('device.connection.exitRegion', picked);
+                            setSheetState(() {});
+                          }
+                        },
+                      ),
                     pill(
                       label: MiliLocale.t('پروتون / مکان‌ها', 'Proton / Exits'),
                       icon: Symbols.travel_explore_rounded,
@@ -3453,7 +3496,6 @@ Future<void> _showQuickRouteSheet(
                     ],
                   ),
                 ],
-              ],
             ],
           ),
         ),

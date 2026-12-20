@@ -1475,6 +1475,7 @@ class AppState extends ChangeNotifier {
         final concord = isConcord;
         final subs = concord ? concordSubscriptions : mihomoSubscriptions;
         final String yaml;
+        ExitNode? clashExit;
         if (concord) {
           final own = concordConnection(
             strict: subs.isEmpty,
@@ -1486,6 +1487,7 @@ class AppState extends ChangeNotifier {
                   'Deploy or select a worker first, or add a Concord subscription.',
             );
           }
+          clashExit = own?.exitType;
           yaml = buildConcordConfig(nativeConcord: false, connection: own);
         } else {
           final own = mihomoConnection(strict: subs.isEmpty);
@@ -1495,6 +1497,7 @@ class AppState extends ChangeNotifier {
                   'Deploy or select a worker first, or add a Mihomo subscription.',
             );
           }
+          clashExit = own?.exitType;
           yaml = buildMihomoConfig(connection: own);
         }
         if (!await VpnChannel.prepare(vpn: !proxyMode)) {
@@ -1506,7 +1509,15 @@ class AppState extends ChangeNotifier {
           await MihomoChannel.stop();
           return;
         }
-        await MihomoChannel.start(engineLabel: concord ? 'Concord' : 'Mihomo');
+        final exitName = clashExit?.name;
+        await MihomoChannel.start(
+          engineLabel: concord ? 'Concord' : 'Mihomo',
+          exit: exitName,
+          exitRegion: exitName != null ? device.exitRegion : '',
+          psiphonConfig: exitName == 'psiphon'
+              ? XrayConfigBuilder.psiphonConfigFor(mode, device)
+              : null,
+        );
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
           return;
@@ -1810,6 +1821,14 @@ class AppState extends ChangeNotifier {
               ? DesktopTunnel.wintunBesideBundledCore()
               : null,
         );
+        if (own?.exitType == ExitNode.tor) {
+          await windowsTor.start(
+            bridgeOption: device.torBridge,
+            customBridges: profile.tor.bridges,
+            builtInBridges: await _desktopTorBridges(),
+            region: device.exitRegion,
+          );
+        }
         // Its port answers as soon as the config loads; only a request through it proves
         // the subscription's own node works.
         final check = await DesktopNet.verify(
@@ -1846,6 +1865,7 @@ class AppState extends ChangeNotifier {
         return;
       } on WindowsEngineException catch (e) {
         failures.add('$label: ${e.message}');
+        await windowsTor.stop();
         await windowsMihomo.stop();
         desktopTunnel.detachExternal();
       }
@@ -1887,6 +1907,14 @@ class AppState extends ChangeNotifier {
               ? DesktopTunnel.wintunBesideBundledCore()
               : null,
         );
+        if (own?.exitType == ExitNode.tor) {
+          await windowsTor.start(
+            bridgeOption: device.torBridge,
+            customBridges: profile.tor.bridges,
+            builtInBridges: await _desktopTorBridges(),
+            region: device.exitRegion,
+          );
+        }
         final check = await DesktopNet.verify(port: mixedPort);
         if (!check.ok) {
           throw WindowsEngineException(
@@ -1919,6 +1947,7 @@ class AppState extends ChangeNotifier {
         return;
       } on WindowsEngineException catch (e) {
         failures.add('$label: ${e.message}');
+        await windowsTor.stop();
         await windowsConcord.stop();
         desktopTunnel.detachExternal();
       }
@@ -2320,14 +2349,26 @@ class AppState extends ChangeNotifier {
 
   Future<void> testPing() async {
     if (pinging) return;
-    // Android needs a running tunnel for its delay; a desktop build can also measure the
-    // node itself, which is what the button next to the node is asked for before connecting.
-    if (!isDesktopPlatform && !isConnected) return;
     pinging = true;
     notifyListeners();
     try {
       final port = activeProxyPort;
-      if (isDesktopPlatform) {
+      if (!isConnected) {
+        // Measure direct TCP latency to the active worker/WARP/MASQUE/chain endpoint
+        // and sync the direct IP card so the Ping button works offline too.
+        final measured = await _desktopNodeDelay();
+        pingMs = measured ?? -1;
+        unawaited(
+          fetchDirectIpInfo()
+              .timeout(const Duration(seconds: 6), onTimeout: () => null)
+              .then((info) {
+                if (info != null) {
+                  directIpInfo = info;
+                  notifyListeners();
+                }
+              }),
+        );
+      } else if (isDesktopPlatform) {
         final measured = port != null
             ? await DesktopNet.delay(port: port)
             : await _desktopNodeDelay();
@@ -3224,6 +3265,7 @@ class AppState extends ChangeNotifier {
           uuid: e.account.uuid,
           proxyIps: d.vless.proxyIps,
           fallbackUrl: d.vless.fallbackUrl ?? '',
+          dialMode: 'dual',
         );
         final host = await _withApi(
           e.account.token,
@@ -3405,6 +3447,7 @@ class AppState extends ChangeNotifier {
       uuid: uuid,
       proxyIps: const [],
       fallbackUrl: '',
+      dialMode: 'dual',
     );
     final api = CloudflareApi(token);
     try {

@@ -34,11 +34,15 @@ class MihomoConnection {
   /// Settings Mihomo cannot carry, so the user is not left guessing.
   final List<String> notes;
 
+  /// Optional external exit process (`psiphon` or `tor`) chained over [entryGroup].
+  final ExitNode? exitType;
+
   const MihomoConnection({
     required this.entries,
     this.exits = const [],
     required this.label,
     this.notes = const [],
+    this.exitType,
   });
 
   bool get isEmpty => entries.isEmpty;
@@ -108,9 +112,10 @@ class MihomoConnection {
         );
     }
 
-    // A chain proxy chosen as the exit runs through the connection.
+    // A chain proxy, Psiphon, or Tor chosen as the exit runs through the connection.
     final exit = XrayConfigBuilder.exitFor(mode, device, profile.chains);
     final exits = <MihomoProxy>[];
+    ExitNode? processExit;
     if (exit == ExitNode.chain) {
       final chain = XrayConfigBuilder.chainFor(
         mode,
@@ -124,6 +129,15 @@ class MihomoConnection {
           exits.add(proxy);
         }
       }
+    } else if (exit == ExitNode.psiphon || exit == ExitNode.tor) {
+      processExit = exit;
+      exits.add({
+        'name': exit == ExitNode.psiphon ? 'MIHOMO-EXIT-PSIPHON' : 'MIHOMO-EXIT-TOR',
+        'type': 'socks5',
+        'server': '127.0.0.1',
+        'port': XrayConfigBuilder.exitPort,
+        'udp': exit == ExitNode.psiphon,
+      });
     }
 
     final selectedChain = exit == ExitNode.chain
@@ -149,6 +163,7 @@ class MihomoConnection {
       exits: exits,
       label: mode.label,
       notes: notes,
+      exitType: processExit,
     );
   }
 

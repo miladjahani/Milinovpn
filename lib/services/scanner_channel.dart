@@ -27,13 +27,22 @@ extension ScanProtocolLabels on ScanProtocol {
 
 class ScanResult {
   final String ip;
+  final int? port;
   final double httpMillis;
+  final double lossPct;
 
-  const ScanResult({required this.ip, required this.httpMillis});
+  const ScanResult({
+    required this.ip,
+    this.port,
+    required this.httpMillis,
+    this.lossPct = 0.0,
+  });
 
   factory ScanResult.fromJson(Map<String, dynamic> json) => ScanResult(
     ip: json['ip'] as String,
+    port: (json['port'] as num?)?.toInt(),
     httpMillis: (json['httpMillis'] as num).toDouble(),
+    lossPct: (json['lossPct'] as num?)?.toDouble() ?? 0.0,
   );
 }
 
@@ -109,6 +118,8 @@ class ScannerChannel {
 }
 
 class ScannerAssets {
+  static const masqueH2Ports = [443, 8443, 2053, 2083, 2087, 2096];
+  static const masqueH3Ports = [443, 2408, 500, 1701, 4500, 854, 859, 864, 880, 894];
   static const warpPorts = [
     443,
     500,

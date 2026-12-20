@@ -153,16 +153,17 @@ class _ConcordPageState extends State<ConcordPage> {
               'Subscriptions, multi-protocol nodes and Concord settings',
             ),
             actions: [
-              IconButton(
-                tooltip: MiliLocale.t('خروجی YAML', 'Export YAML'),
-                icon: const Icon(Symbols.code_rounded),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const ConfigViewPage(initialEngine: 'concord'),
+              if (state.exportUnlocked.value)
+                IconButton(
+                  tooltip: MiliLocale.t('خروجی YAML', 'Export YAML'),
+                  icon: const Icon(Symbols.code_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          const ConfigViewPage(initialEngine: 'concord'),
+                    ),
                   ),
                 ),
-              ),
               IconButton(
                 tooltip: MiliLocale.t('تنظیمات Concord', 'Concord settings'),
                 icon: const Icon(Symbols.tune_rounded),

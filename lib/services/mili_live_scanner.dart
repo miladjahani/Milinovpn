@@ -209,28 +209,38 @@ class MiliLiveScanner {
 
   void cancel() => _cancelled = true;
 
-  /// Probes [entries] concurrently on [port] with [timeout], yielding live
-  /// progress updates sorted by composite quality score.
+  /// Probes [entries] concurrently across one or more [ports] (simultaneous multi-port)
+  /// with [timeout], filtering out high-packet-loss endpoints (> [maxPacketLossPct]%)
+  /// and yielding live progress updates sorted by composite quality score.
   Stream<({int tested, int total, List<MiliScanResult> results})> scan({
     required List<MiliIpEntry> entries,
     int port = 443,
+    List<int>? ports,
     int concurrency = 16,
     Duration timeout = const Duration(milliseconds: 1400),
     int maxResults = 30,
     int samples = 4,
+    double maxPacketLossPct = 35.0,
   }) async* {
     _cancelled = false;
-    final total = entries.length;
+    final activePorts = (ports != null && ports.isNotEmpty)
+        ? ports.where((p) => p > 0 && p < 65536).toSet().toList()
+        : [port];
+    final targets = <({MiliIpEntry entry, int port})>[
+      for (final p in activePorts)
+        for (final e in entries) (entry: e, port: p),
+    ];
+    final total = targets.length;
     final found = <MiliScanResult>[];
     int tested = 0;
 
     for (var i = 0; i < total && !_cancelled; i += concurrency) {
-      final batch = entries.skip(i).take(concurrency).toList();
+      final batch = targets.skip(i).take(concurrency).toList();
       final probes = await Future.wait(
         batch.map(
-          (entry) => _probeMulti(
-            entry,
-            port,
+          (t) => _probeMulti(
+            t.entry,
+            t.port,
             timeout,
             samples: samples.clamp(1, 6),
           ),
@@ -239,7 +249,9 @@ class MiliLiveScanner {
       if (_cancelled) break;
       tested += batch.length;
       for (final r in probes) {
-        if (r != null) found.add(r);
+        if (r != null && r.packetLossPct <= maxPacketLossPct) {
+          found.add(r);
+        }
       }
       final ranked = rankScanResults(found);
       final snapshot = ranked.take(maxResults).toList(growable: false);

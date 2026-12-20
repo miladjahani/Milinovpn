@@ -43,6 +43,7 @@ type Options struct {
 	Mode            string     `json:"mode"`
 	SNI             string     `json:"sni"`
 	Port            int        `json:"port"`
+	Ports           []int      `json:"ports,omitempty"`
 	CIDRs           []string   `json:"cidrs"`
 	EnableIPv6      bool       `json:"enableIpv6"`
 	ProbeCount      int        `json:"probeCount"`
@@ -50,6 +51,7 @@ type Options struct {
 	AttemptCount    int        `json:"attemptCount"`
 	AttemptInterval int        `json:"attemptInterval"` // milliseconds
 	ProbeInterval   int        `json:"probeInterval"`   // milliseconds
+	MaxLossPct      float64    `json:"maxLossPct,omitempty"`
 	Fragments       []Fragment `json:"fragments"`
 	Noises          []Noise    `json:"noises"`
 	NoiseReset      Range      `json:"noiseReset"`
@@ -73,11 +75,30 @@ func (o Options) withDefaultsAndValidation() (Options, error) {
 		return Options{}, errors.New("SNI is required")
 	}
 	o.SNI = strings.TrimSpace(o.SNI)
-	if o.Port == 0 {
+	if o.Port == 0 && len(o.Ports) == 0 {
 		o.Port = 443
 	}
-	if o.Port < 1 || o.Port > 65535 {
-		return Options{}, errors.New("port must be between 1 and 65535")
+	if len(o.Ports) > 0 {
+		seen := make(map[int]bool, len(o.Ports))
+		clean := make([]int, 0, len(o.Ports))
+		for _, p := range o.Ports {
+			if p < 1 || p > 65535 {
+				return Options{}, errors.New("port must be between 1 and 65535")
+			}
+			if !seen[p] {
+				seen[p] = true
+				clean = append(clean, p)
+			}
+		}
+		o.Ports = clean
+		if o.Port == 0 {
+			o.Port = clean[0]
+		}
+	} else {
+		if o.Port < 1 || o.Port > 65535 {
+			return Options{}, errors.New("port must be between 1 and 65535")
+		}
+		o.Ports = []int{o.Port}
 	}
 	if o.Mode == "" {
 		o.Mode = "normal"

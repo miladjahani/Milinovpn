@@ -432,7 +432,16 @@ class MainActivity : FlutterActivity() {
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
                     ?: "Mihomo"
-                MihomoVpnService.start(this, engineLabel)
+                val exit = call.argument<String>("exit")?.trim()?.takeIf { it.isNotEmpty() }
+                val exitRegion = call.argument<String>("exitRegion")?.trim() ?: ""
+                val psiphonConfig = call.argument<String>("psiphonConfig")
+                MihomoVpnService.start(
+                    this,
+                    engineLabel = engineLabel,
+                    exit = exit,
+                    exitRegion = exitRegion,
+                    psiphonConfig = psiphonConfig,
+                )
                 result.success(null)
             }
             "stop" -> {

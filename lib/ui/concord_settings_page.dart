@@ -27,15 +27,16 @@ class ConcordSettingsPage extends StatelessWidget {
               'Rust core with BBR, Smart Group, ECH and shared Xray settings',
             ),
             actions: [
-              IconButton(
-                tooltip: MiliLocale.t('خروجی YAML هسته Concord', 'Export Concord YAML'),
-                icon: const Icon(Symbols.code_rounded),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const ConfigViewPage(initialEngine: 'concord'),
+              if (state.exportUnlocked.value)
+                IconButton(
+                  tooltip: MiliLocale.t('خروجی YAML هسته Concord', 'Export Concord YAML'),
+                  icon: const Icon(Symbols.code_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const ConfigViewPage(initialEngine: 'concord'),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
           body: ExpressivePageBackdrop(
@@ -229,25 +230,27 @@ class ConcordSettingsPage extends StatelessWidget {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.tonalIcon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const ConfigViewPage(initialEngine: 'concord'),
+                      if (state.exportUnlocked.value) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.tonalIcon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    const ConfigViewPage(initialEngine: 'concord'),
+                              ),
                             ),
-                          ),
-                          icon: const Icon(Symbols.code_rounded, size: 18),
-                          label: Text(
-                            MiliLocale.t(
-                              'مشاهده و کپی خروجی YAML هسته Concord',
-                              'View & copy Concord YAML config',
+                            icon: const Icon(Symbols.code_rounded, size: 18),
+                            label: Text(
+                              MiliLocale.t(
+                                'مشاهده و کپی خروجی YAML هسته Concord',
+                                'View & copy Concord YAML config',
+                              ),
                             ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),

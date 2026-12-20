@@ -52,12 +52,22 @@ class MihomoChannel {
     if (error != null && error.isNotEmpty) throw StateError(error);
   }
 
-  static Future<void> start({String engineLabel = 'Mihomo'}) async {
+  static Future<void> start({
+    String engineLabel = 'Mihomo',
+    String? exit,
+    String exitRegion = '',
+    String? psiphonConfig,
+  }) async {
     final allowed = await VpnChannel.prepare();
     if (!allowed) {
       throw StateError('VPN permission was not granted.');
     }
-    await _methods.invokeMethod<void>('start', {'engineLabel': engineLabel});
+    await _methods.invokeMethod<void>('start', {
+      'engineLabel': engineLabel,
+      if (exit != null) 'exit': exit,
+      'exitRegion': exitRegion,
+      if (psiphonConfig != null) 'psiphonConfig': psiphonConfig,
+    });
   }
 
   static Future<void> stop() async {

@@ -38,6 +38,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
   bool _measuring = false;
 
   int _livePort = 443;
+  Set<int> _livePorts = {443, 8443, 2053};
   int _liveSample = 80;
   int _liveTimeout = 1400;
   int _liveConcurrency = 16;
@@ -57,6 +58,10 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
         final timeout = number('timeout');
         final concurrency = number('concurrency');
         if (port != null) _livePort = port;
+        if (saved['ports'] case final List savedPorts) {
+          final parsed = savedPorts.whereType<num>().map((e) => e.toInt()).toSet();
+          if (parsed.isNotEmpty) _livePorts = parsed;
+        }
         if (sample != null) _liveSample = sample;
         if (timeout != null) _liveTimeout = timeout;
         if (concurrency != null) _liveConcurrency = concurrency;
@@ -115,6 +120,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
     if (state.isReady) {
       state.write('device.scanners.mili_live', {
         'port': _livePort,
+        'ports': _livePorts.toList(),
         'sample': _liveSample,
         'timeout': _liveTimeout,
         'concurrency': _liveConcurrency,
@@ -126,15 +132,17 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
     setState(() {
       _scanning = true;
       _tested = 0;
-      _total = sample.length;
+      _total = sample.length * (_livePorts.isEmpty ? 1 : _livePorts.length);
       _liveResults = const [];
     });
     _scanSub = _liveScanner
         .scan(
           entries: sample,
           port: _livePort,
+          ports: _livePorts.toList(),
           concurrency: _liveConcurrency,
           timeout: Duration(milliseconds: _liveTimeout),
+          maxPacketLossPct: 35.0,
         )
         .listen(
           (event) {
@@ -205,10 +213,11 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
 
   Future<void> _scannerSettings() async {
     var port = _livePort;
+    final ports = Set<int>.of(_livePorts);
     var sample = _liveSample;
     var timeout = _liveTimeout;
     var concurrency = _liveConcurrency;
-    final result = await showDialog<(int, int, int, int)>(
+    final result = await showDialog<(int, int, int, int, Set<int>)>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
@@ -216,22 +225,36 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DropdownButtonFormField<int>(
-                  initialValue: port,
-                  decoration: InputDecoration(
-                    labelText: MiliLocale.t('پورت', 'Port'),
+                Text(
+                  MiliLocale.t(
+                    'پورت‌های اسکن همزمان (${ports.length})',
+                    'Simultaneous scan ports (${ports.length})',
                   ),
-                  items: const [443, 2053, 2083, 2087, 2096, 8443]
-                      .map(
-                        (value) => DropdownMenuItem(
-                          value: value,
-                          child: Text('$value'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) =>
-                      value == null ? null : update(() => port = value),
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in const [443, 8443, 2053, 2083, 2087, 2096])
+                      FilterChip(
+                        label: Text('$p', style: const TextStyle(fontSize: 11)),
+                        selected: ports.contains(p),
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (sel) => update(() {
+                          if (sel) {
+                            ports.add(p);
+                            port = p;
+                          } else if (ports.length > 1) {
+                            ports.remove(p);
+                            port = ports.first;
+                          }
+                        }),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<int>(
@@ -297,7 +320,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
             FilledButton(
               onPressed: () =>
                   Navigator.of(context)
-                      .pop((port, sample, timeout, concurrency)),
+                      .pop((port, sample, timeout, concurrency, ports)),
               child: Text(MiliLocale.t('ذخیره', 'Save')),
             ),
           ],
@@ -310,6 +333,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
       _liveSample = result.$2;
       _liveTimeout = result.$3;
       _liveConcurrency = result.$4;
+      _livePorts = result.$5;
     });
   }
 

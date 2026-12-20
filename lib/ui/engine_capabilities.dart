@@ -55,10 +55,9 @@ class EngineCapabilities {
   }
 
   /// Whether [engine] supports [exit] (Direct / Chain / Psiphon / Tor).
-  static bool supportsExit(String engine, ExitNode exit) {
-    if (engine == 'xray') return true;
-    return exit == ExitNode.worker || exit == ExitNode.chain;
-  }
+  /// All three engines (Xray, Concord, Mihomo) support Direct, Chain (incl. Proton),
+  /// Psiphon, and Tor exits with exit-region selection.
+  static bool supportsExit(String engine, ExitNode exit) => true;
 
   /// Human-readable reason badge when [exit] is unavailable on [engine].
   static String? exitDisabledBadge(String engine, ExitNode exit) {

@@ -22,6 +22,7 @@ import 'm3e_shapes.dart';
 import 'mihomo_page.dart';
 import 'mihomo_routes_page.dart';
 import 'mili_i18n.dart';
+import 'region_picker.dart';
 import 'theme.dart';
 
 /// Infers a 2-letter ISO country code from a node name (e.g. `DE-10`, `US-7`,
@@ -827,11 +828,11 @@ class _NodesHubTabState extends State<NodesHubTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                Text(
+          Row(
+            children: [
+              SizedBox(
+                width: 48,
+                child: Text(
                   MiliLocale.t('حالت:', 'Mode:'),
                   style: TextStyle(
                     fontSize: 10.5,
@@ -839,7 +840,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(width: 6),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
                 for (final (mode, id, label) in const [
                   (ConnectionMode.worker, 'worker', 'Worker'),
                   (ConnectionMode.warp, 'warp', 'WARP'),
@@ -888,12 +894,15 @@ class _NodesHubTabState extends State<NodesHubTab> {
               ],
             ),
           ),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                Text(
+          Row(
+            children: [
+              SizedBox(
+                width: 48,
+                child: Text(
                   MiliLocale.t('خروجی:', 'Exit:'),
                   style: TextStyle(
                     fontSize: 10.5,
@@ -901,7 +910,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(width: 6),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
                 for (final (exit, label) in [
                   (ExitNode.worker, MiliLocale.t('مستقیم', 'Direct')),
                   (ExitNode.chain, MiliLocale.t('زنجیره', 'Chain')),
@@ -936,6 +950,24 @@ class _NodesHubTabState extends State<NodesHubTab> {
                   ),
                   const SizedBox(width: 6),
                 ],
+                if (state.exitNode == ExitNode.psiphon ||
+                    state.exitNode == ExitNode.tor ||
+                    activeMode == ConnectionMode.tor) ...[
+                  _FilterPill(
+                    label: '${MiliLocale.t('کشور خروج', 'Region')}: ${exitRegionLabel(state.device.exitRegion)}',
+                    selected: state.device.exitRegion.isNotEmpty,
+                    onTap: () async {
+                      final picked = await showExitRegionPicker(
+                        context,
+                        selected: state.device.exitRegion,
+                      );
+                      if (picked != null) {
+                        state.write('device.connection.exitRegion', picked);
+                      }
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 _FilterPill(
                   label: MiliLocale.t('پروتون و مکان‌ها', 'Proton & Exits'),
                   selected: false,
@@ -948,13 +980,16 @@ class _NodesHubTabState extends State<NodesHubTab> {
               ],
             ),
           ),
+              ),
+            ],
+          ),
           if (activeMode == ConnectionMode.worker) ...[
             const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  Text(
+            Row(
+              children: [
+                SizedBox(
+                  width: 48,
+                  child: Text(
                     MiliLocale.t('پروتکل:', 'Proto:'),
                     style: TextStyle(
                       fontSize: 10.5,
@@ -962,7 +997,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       color: scheme.onSurfaceVariant,
                     ),
                   ),
-                  const SizedBox(width: 6),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
                   for (final (id, label) in const [
                     ('vless_ws', 'VLESS WS'),
                     ('vless_xhttp', 'VLESS XHTTP'),
@@ -973,7 +1013,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       label: label,
                       selected: state.device.workerProtocol == id,
                       onTap: () {
-                        state.write('device.workerProtocol', id);
+                        state.write('device.connection.workerProtocol', id);
                         if (state.isClashLike) {
                           _loadClashGroups(silent: true);
                         }
@@ -983,6 +1023,9 @@ class _NodesHubTabState extends State<NodesHubTab> {
                   ],
                 ],
               ),
+            ),
+                ),
+              ],
             ),
           ],
         ],

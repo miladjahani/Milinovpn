@@ -48,16 +48,29 @@ class CloudflareApi {
 
   /// The bundled worker's version, bumped with every change to worker/worker.js; deployments
   /// older than [minWorkerVersion] are redeployed automatically, the rest offer an update.
-  static const workerVersion = 3;
-  static const minWorkerVersion = 3;
+  static const workerVersion = 4;
+  static const minWorkerVersion = 4;
 
   /// The worker's only binding (plain text): base64 of a JSON object, see [encodeEnv].
   static const envVar = 'ENV';
 
-  /// ENV's value: `{v, id, pips, fb}` as JSON, base64.
-  static String encodeEnv({required String uuid, required List<String> proxyIps, required String fallbackUrl}) =>
+  /// ENV's value: `{v, id, pips, fb, dm}` as JSON, base64.
+  /// `dm` (dialMode) defaults to `'dual'` so both Workers and Pages deployed from the
+  /// setup wizard use dual-mode routing (direct + automatic CF ProxyIP failover).
+  static String encodeEnv({
+    required String uuid,
+    required List<String> proxyIps,
+    required String fallbackUrl,
+    String dialMode = 'dual',
+  }) =>
       base64.encode(
-        utf8.encode(jsonEncode({'v': 1, 'id': uuid, 'pips': proxyIps, 'fb': fallbackUrl})),
+        utf8.encode(jsonEncode({
+          'v': 1,
+          'id': uuid,
+          'pips': proxyIps,
+          'fb': fallbackUrl,
+          'dm': dialMode,
+        })),
       );
 
   /// Token creation page with the permissions pre-selected (same set as MiliConfig-Wizard).

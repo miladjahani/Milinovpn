@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -97,6 +98,14 @@ func (p *scannerProbe) open(ctx context.Context, address string) (scanner.HTTPSe
 		if err := json.Unmarshal(config["protocol"], &protocol); err != nil {
 			return nil, fmt.Errorf("parse scanner protocol: %w", err)
 		}
+		targetHost := address
+		targetPort := 0
+		if h, pStr, splitErr := net.SplitHostPort(address); splitErr == nil && h != "" {
+			if parsedPort, convErr := strconv.Atoi(pStr); convErr == nil && parsedPort > 0 && parsedPort <= 65535 {
+				targetHost = h
+				targetPort = parsedPort
+			}
+		}
 		if protocol == "wireguard" {
 			var peers []map[string]json.RawMessage
 			if err := json.Unmarshal(settings["peers"], &peers); err != nil || len(peers) != 1 {
@@ -110,7 +119,10 @@ func (p *scannerProbe) open(ctx context.Context, address string) (scanner.HTTPSe
 			if err != nil {
 				return nil, fmt.Errorf("parse scanner WireGuard endpoint: %w", err)
 			}
-			peers[0]["endpoint"], err = json.Marshal(net.JoinHostPort(address, port))
+			if targetPort > 0 {
+				port = strconv.Itoa(targetPort)
+			}
+			peers[0]["endpoint"], err = json.Marshal(net.JoinHostPort(targetHost, port))
 			if err != nil {
 				return nil, fmt.Errorf("encode scanner WireGuard endpoint: %w", err)
 			}
@@ -119,27 +131,54 @@ func (p *scannerProbe) open(ctx context.Context, address string) (scanner.HTTPSe
 				return nil, fmt.Errorf("encode scanner WireGuard peer: %w", err)
 			}
 		} else if rawServers, hasServers := settings["servers"]; hasServers {
-			// Trojan and Shadowsocks outbounds keep the target in settings.servers[0], not at
-			// the top level: replace its address and keep the configured port.
 			var servers []map[string]json.RawMessage
 			if err := json.Unmarshal(rawServers, &servers); err != nil || len(servers) == 0 {
 				return nil, errors.New("scanner outbound servers must be a non-empty array")
 			}
-			encodedAddress, err := json.Marshal(address)
+			encodedAddress, err := json.Marshal(targetHost)
 			if err != nil {
 				return nil, fmt.Errorf("encode scanner address: %w", err)
 			}
 			servers[0]["address"] = encodedAddress
+			if targetPort > 0 {
+				if encodedPort, err := json.Marshal(targetPort); err == nil {
+					servers[0]["port"] = encodedPort
+				}
+			}
 			settings["servers"], err = json.Marshal(servers)
 			if err != nil {
 				return nil, fmt.Errorf("encode scanner servers: %w", err)
 			}
+		} else if rawVnext, hasVnext := settings["vnext"]; hasVnext {
+			var vnext []map[string]json.RawMessage
+			if err := json.Unmarshal(rawVnext, &vnext); err != nil || len(vnext) == 0 {
+				return nil, errors.New("scanner outbound vnext must be a non-empty array")
+			}
+			encodedAddress, err := json.Marshal(targetHost)
+			if err != nil {
+				return nil, fmt.Errorf("encode scanner address: %w", err)
+			}
+			vnext[0]["address"] = encodedAddress
+			if targetPort > 0 {
+				if encodedPort, err := json.Marshal(targetPort); err == nil {
+					vnext[0]["port"] = encodedPort
+				}
+			}
+			settings["vnext"], err = json.Marshal(vnext)
+			if err != nil {
+				return nil, fmt.Errorf("encode scanner vnext: %w", err)
+			}
 		} else {
-			encodedAddress, err := json.Marshal(address)
+			encodedAddress, err := json.Marshal(targetHost)
 			if err != nil {
 				return nil, fmt.Errorf("encode scanner address: %w", err)
 			}
 			settings["address"] = encodedAddress
+			if targetPort > 0 {
+				if encodedPort, err := json.Marshal(targetPort); err == nil {
+					settings["port"] = encodedPort
+				}
+			}
 		}
 	}
 	var err error

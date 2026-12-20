@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
+	"strconv"
 	"sort"
 	"sync"
 	"time"
@@ -13,7 +15,9 @@ import (
 
 type Result struct {
 	IP         string  `json:"ip"`
+	Port       int     `json:"port,omitempty"`
 	HTTPMillis float64 `json:"httpMillis"`
+	LossPct    float64 `json:"lossPct,omitempty"`
 }
 
 type Event struct {
@@ -147,6 +151,9 @@ func (s *Scanner) snapshotResults() []Result {
 	defer s.mu.Unlock()
 	results := append([]Result(nil), s.results...)
 	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].LossPct != results[j].LossPct {
+			return results[i].LossPct < results[j].LossPct
+		}
 		return results[i].HTTPMillis < results[j].HTTPMillis
 	})
 	if len(results) > 0 {
@@ -191,7 +198,7 @@ func (s *Scanner) finish(events chan Event, event Event) {
 func (s *Scanner) run(ctx context.Context, options Options, events chan Event) {
 	attemptInterval := time.Duration(options.AttemptInterval) * time.Millisecond
 	probeInterval := time.Duration(options.ProbeInterval) * time.Millisecond
-	candidates, err := SelectScanIPs(ctx, options.CIDRs, options.ProbeCount, options.EnableIPv6)
+	rawIPs, err := SelectScanIPs(ctx, options.CIDRs, options.ProbeCount, options.EnableIPv6)
 	if err != nil {
 		if ctx.Err() != nil {
 			s.finish(events, Event{Type: "stopped"})
@@ -199,6 +206,26 @@ func (s *Scanner) run(ctx context.Context, options Options, events chan Event) {
 		}
 		s.finish(events, Event{Type: "error", Message: err.Error()})
 		return
+	}
+	ports := options.Ports
+	if len(ports) == 0 {
+		ports = []int{options.Port}
+	}
+	type targetEndpoint struct {
+		ip   string
+		port int
+		addr string
+	}
+	candidates := make([]targetEndpoint, 0, len(rawIPs)*len(ports))
+	for _, p := range ports {
+		pStr := strconv.Itoa(p)
+		for _, ip := range rawIPs {
+			addr := ip
+			if len(ports) > 1 {
+				addr = net.JoinHostPort(ip, pStr)
+			}
+			candidates = append(candidates, targetEndpoint{ip: ip, port: p, addr: addr})
+		}
 	}
 	var candidatesInFlight sync.WaitGroup
 	var completedMu sync.Mutex
@@ -217,24 +244,24 @@ func (s *Scanner) run(ctx context.Context, options Options, events chan Event) {
 		s.emit(events, Event{Type: "progress", Phase: "scan", Completed: done, Total: len(candidates)})
 	}
 	var nextIP time.Time
-	for _, ip := range candidates {
+	for _, target := range candidates {
 		if !waitUntil(ctx, nextIP) || !s.waitForWork(ctx) {
 			break
 		}
-		session, err := s.probe.Open(ctx, ip)
+		session, err := s.probe.Open(ctx, target.addr)
 		if err != nil {
 			if ctx.Err() == nil {
-				report(ip, Result{}, "http-failed", fmt.Errorf("create candidate outbound: %w", err))
+				report(target.addr, Result{}, "http-failed", fmt.Errorf("create candidate outbound: %w", err))
 			}
 			nextIP = time.Now().Add(probeInterval)
 			continue
 		}
 		candidate := &candidateAttempts{
-			ip: ip, session: session, results: make([]pingResult, options.AttemptCount),
+			ip: target.ip, port: target.port, session: session, results: make([]pingResult, options.AttemptCount),
 		}
 		if !s.waitForWork(ctx) {
 			if err := session.Close(); err != nil {
-				log.Printf("scanner candidate %s: close candidate outbound: %v", ip, err)
+				log.Printf("scanner candidate %s: close candidate outbound: %v", target.addr, err)
 			}
 			break
 		}
@@ -247,7 +274,7 @@ func (s *Scanner) run(ctx context.Context, options Options, events chan Event) {
 			defer candidatesInFlight.Done()
 			launched, _ := launchRounds(ctx, candidate, 1, options.AttemptCount, firstLaunch.Add(attemptInterval), attemptInterval, s.waitForWork, &attempts)
 			attempts.Wait()
-			result, rejection, err := candidate.finish(ctx, launched)
+			result, rejection, err := candidate.finish(ctx, launched, options.MaxLossPct)
 			if rejection != "cancelled" {
 				report(candidate.ip, result, rejection, err)
 			} else if err != nil {
@@ -271,6 +298,7 @@ type pingResult struct {
 
 type candidateAttempts struct {
 	ip      string
+	port    int
 	session HTTPSession
 	results []pingResult
 }
@@ -313,7 +341,7 @@ func launchRounds(ctx context.Context, candidate *candidateAttempts, start, coun
 	return count, last
 }
 
-func (candidate *candidateAttempts) finish(ctx context.Context, launched int) (result Result, rejection string, err error) {
+func (candidate *candidateAttempts) finish(ctx context.Context, launched int, maxLossPct float64) (result Result, rejection string, err error) {
 	defer func() {
 		if closeErr := candidate.session.Close(); closeErr != nil {
 			result = Result{}
@@ -337,12 +365,22 @@ func (candidate *candidateAttempts) finish(ctx context.Context, launched int) (r
 		httpTotal += attempt.delay
 		httpCount++
 	}
-	if httpCount != len(candidate.results) {
+	totalAttempts := len(candidate.results)
+	if totalAttempts == 0 || httpCount == 0 {
 		return Result{}, "http-failed", httpError
+	}
+	lossPct := math.Round((float64(totalAttempts-httpCount)/float64(totalAttempts))*1000) / 10
+	if lossPct > maxLossPct {
+		if maxLossPct <= 0 {
+			return Result{}, "http-failed", httpError
+		}
+		return Result{}, "high-packet-loss", httpError
 	}
 	return Result{
 		IP:         candidate.ip,
+		Port:       candidate.port,
 		HTTPMillis: durationMillis(httpTotal / time.Duration(httpCount)),
+		LossPct:    lossPct,
 	}, "", nil
 }
 

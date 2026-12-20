@@ -123,8 +123,8 @@ void main() {
       expect(EngineCapabilities.supportsExit('xray', ExitNode.tor), isTrue);
       expect(EngineCapabilities.supportsExit('concord', ExitNode.worker), isTrue);
       expect(EngineCapabilities.supportsExit('concord', ExitNode.chain), isTrue);
-      expect(EngineCapabilities.supportsExit('concord', ExitNode.psiphon), isFalse);
-      expect(EngineCapabilities.supportsExit('mihomo', ExitNode.tor), isFalse);
+      expect(EngineCapabilities.supportsExit('concord', ExitNode.psiphon), isTrue);
+      expect(EngineCapabilities.supportsExit('mihomo', ExitNode.tor), isTrue);
     });
   });
 

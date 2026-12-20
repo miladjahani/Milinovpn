@@ -23,12 +23,14 @@ class ConcordConnection {
   final List<ConcordProxy> exits;
   final String label;
   final List<String> notes;
+  final ExitNode? exitType;
 
   const ConcordConnection({
     required this.entries,
     this.exits = const [],
     required this.label,
     this.notes = const [],
+    this.exitType,
   });
 
   bool get isEmpty => entries.isEmpty;
@@ -123,6 +125,7 @@ class ConcordConnection {
 
     final exit = XrayConfigBuilder.exitFor(mode, device, profile.chains);
     final exits = <ConcordProxy>[];
+    ExitNode? processExit;
     if (exit == ExitNode.chain) {
       final chain = XrayConfigBuilder.chainFor(mode, device, profile.chains);
       if (chain != null) {
@@ -143,6 +146,15 @@ class ConcordConnection {
           );
         }
       }
+    } else if (exit == ExitNode.psiphon || exit == ExitNode.tor) {
+      processExit = exit;
+      exits.add({
+        'name': exit == ExitNode.psiphon ? 'CONCORD-EXIT-PSIPHON' : 'CONCORD-EXIT-TOR',
+        'type': 'socks5',
+        'server': '127.0.0.1',
+        'port': XrayConfigBuilder.exitPort,
+        'udp': exit == ExitNode.psiphon,
+      });
     }
 
     return ConcordConnection(
@@ -150,6 +162,7 @@ class ConcordConnection {
       exits: exits,
       label: mode.label,
       notes: notes,
+      exitType: processExit,
     );
   }
 
@@ -1085,8 +1098,24 @@ class ConcordConfigBuilder {
       }
     }
 
+    // When Psiphon or Tor is selected as exit on Concord, expose the upstream
+    // mixed listener on 127.0.0.1:10828 routed through MILI-CONCORD-ENTRY
+    // (WARP / MASQUE / Worker / Node) so the exit process dials through the entry.
+    if (connection != null && connection.exitType != null) {
+      listeners
+        ..writeln('  - name: mili-exit-upstream')
+        ..writeln('    type: mixed')
+        ..writeln('    listen: 127.0.0.1')
+        ..writeln('    port: ${XrayConfigBuilder.exitUpstreamPort}')
+        ..writeln('    proxy: ${ConcordConnection.entryGroup}');
+    }
+
     final rules = StringBuffer();
-    // Inherit Xray routing rules (bypass Iran/China/Russia, block ads/malware/QUIC,
+    final blockQuic = xrayProfile == null || xrayProfile.routing.block.isOn('quic');
+    if (blockQuic) {
+      rules.writeln('  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+    }
+    // Inherit Xray routing rules (bypass Iran/China/Russia, block ads/malware,
     // custom bypass & block domains/IPs) before catch-all.
     if (inheritXray && xrayProfile != null) {
       final routing = xrayProfile.routing;
@@ -1099,9 +1128,7 @@ class ConcordConfigBuilder {
       if (routing.block.isOn('phishing')) {
         rules.writeln('  - GEOSITE,phishing,REJECT');
       }
-      if (routing.block.isOn('quic')) {
-        rules.writeln('  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
-      }
+
       for (final d in routing.block.domains) {
         final clean = d.trim();
         if (clean.isNotEmpty) rules.writeln('  - DOMAIN-SUFFIX,$clean,REJECT');

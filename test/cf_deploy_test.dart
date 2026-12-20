@@ -52,6 +52,7 @@ void main() {
       'id': 'u-1',
       'pips': ['p.example.com', '1.2.3.4:443'],
       'fb': '',
+      'dm': 'dual',
     });
   });
 
