@@ -91,7 +91,7 @@ void main() {
       final decorators = tester.widgetList<InputDecorator>(
         find.byType(InputDecorator),
       );
-      expect(decorators, hasLength(7));
+      expect(decorators, hasLength(6));
       for (final decorator in decorators) {
         expect(decorator.decoration.enabled, enabled);
       }
@@ -251,15 +251,15 @@ void main() {
       final menu = tester.widget<DropdownButtonFormField<String>>(
         find.byType(DropdownButtonFormField<String>),
       );
-      expect(menu.initialValue, 'normal');
+      expect(menu.initialValue, alternate);
       final dropdown = tester.widget<DropdownButton<String>>(
         find.byType(DropdownButton<String>),
       );
       expect(dropdown.items!.map((item) => item.value), ['normal', alternate]);
       expect(find.byType(SettingsCard), findsNothing);
-      await tester.tap(find.text('Normal'));
+      await tester.tap(find.text(label));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(label).last);
+      await tester.tap(find.text('Normal').last);
       await tester.pumpAndSettle();
       expect(
         tester
@@ -267,7 +267,7 @@ void main() {
               find.byType(DropdownButtonFormField<String>),
             )
             .initialValue,
-        alternate,
+        'normal',
       );
     });
   }
@@ -313,9 +313,9 @@ void main() {
       find.descendant(of: card, matching: find.byType(Divider)),
       findsNothing,
     );
+    expect(find.byType(FilterChip), findsWidgets);
     final fields = [
       find.byType(DropdownButtonFormField<String>),
-      find.byType(DropdownButtonFormField<int>).first,
       ...find
           .byType(TextField)
           .evaluate()
@@ -326,12 +326,11 @@ void main() {
       fields[0],
       fields[1],
       fields[2],
-      fields[3],
-      fields[6],
-      fields[4],
       fields[5],
+      fields[3],
+      fields[4],
     ];
-    for (var i = 1; i < orderedFields.length; i++) {
+    for (var i = 2; i < orderedFields.length; i++) {
       expect(
         tester.getTopLeft(orderedFields[i]).dy -
             tester.getBottomLeft(orderedFields[i - 1]).dy,

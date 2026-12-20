@@ -155,7 +155,7 @@ void main() {
     expect(remote['address'], '1.1.1.1');
     expect(
       (b.config['routing']['rules'] as List).any(
-        (r) => r['network'] == 'udp' && r['outboundTag'] == 'block',
+        (r) => r['network'] == 'udp' && r['port'] == null && r['outboundTag'] == 'block',
       ),
       isFalse,
     );

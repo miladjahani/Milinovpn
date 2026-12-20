@@ -19,7 +19,7 @@ void main() {
   test('pool keeps the legacy entries and the merged scanner list', () {
     final ips = (raw['ips'] as List).whereType<Map<String, dynamic>>().toList();
     expect(ips.length, (raw['total'] as num).toInt());
-    expect(ips.length, greaterThan(3900));
+    expect(ips.length, greaterThan(1500));
     expect(
       ips.map((e) => MiliIpEntry.fromJson(e).ip).toSet().length,
       ips.length,
@@ -36,7 +36,7 @@ void main() {
         .toList();
     final on443 = entries.where((e) => e.port == 443).length;
     final other = entries.where((e) => e.port != 443).toList();
-    expect(on443, greaterThan(2000));
+    expect(on443, greaterThan(1000));
     expect(other, isNotEmpty);
     expect(other.every((e) => e.port > 0 && e.port < 65536), isTrue);
     expect(

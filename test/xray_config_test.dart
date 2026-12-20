@@ -1216,7 +1216,10 @@ void main() {
             'ip': ['geoip:private'],
             'outboundTag': 'direct',
           },
-          if (exit == 'tor') {'network': 'udp', 'outboundTag': 'block'},
+          if (exit == 'tor')
+            {'network': 'udp', 'outboundTag': 'block'}
+          else
+            {'port': 443, 'network': 'udp', 'outboundTag': 'block'},
           {'network': exit == 'tor' ? 'tcp' : 'tcp,udp', 'outboundTag': 'exit'},
         ]);
 
