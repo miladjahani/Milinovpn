@@ -22,7 +22,7 @@ EXT=""; [[ "$HOST" == windows* ]] && EXT=".cmd"
 build() { # abi goarch clang-target [goarm]
   mkdir -p "$OUT/$1"
   echo "building $1"
-  CGO_ENABLED=1 GOOS=android GOARCH="$2" GOARM="${4:-}" CC="$BIN/$3$API-clang$EXT" \
+  CGO_ENABLED=1 CGO_LDFLAGS="-Wl,-z,max-page-size=16384" GOOS=android GOARCH="$2" GOARM="${4:-}" CC="$BIN/$3$API-clang$EXT" \
     go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -checklinkname=0" -o "$OUT/$1/libpsiphon.so" .
 }
 

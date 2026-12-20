@@ -33,7 +33,7 @@ gomobile init
 
 mkdir -p "$(dirname "$OUT")"
 # -checklinkname=0: a dependency (wlynxg/anet) links into net internals, as in Psiphon's build.
-gomobile bind -target=android -androidapi 24 -trimpath -ldflags "-s -w -buildid= -checklinkname=0" -o "$OUT" .
+CGO_LDFLAGS="${CGO_LDFLAGS:-} -Wl,-z,max-page-size=16384" gomobile bind -target=android -androidapi 24 -trimpath -ldflags "-s -w -buildid= -checklinkname=0" -o "$OUT" .
 rm -f "${OUT%.aar}-sources.jar"
 go version
 ls -la "$OUT"

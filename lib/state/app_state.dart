@@ -1515,7 +1515,7 @@ class AppState extends ChangeNotifier {
           exit: exitName,
           exitRegion: exitName != null ? device.exitRegion : '',
           psiphonConfig: exitName == 'psiphon'
-              ? XrayConfigBuilder.psiphonConfigFor(mode, device)
+              ? jsonEncode(XrayConfigBuilder.psiphonConfigFor(mode, device))
               : null,
         );
         if (epoch != _connectEpoch) {

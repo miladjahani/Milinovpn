@@ -172,7 +172,7 @@ jobs:
           fi
           printf 'SHA-256: %s\n' "$cert_sha256" > dist/SIGNING_CERT.txt
 
-          flutter build apk --release --split-per-abi --no-pub
+          flutter build apk --release --split-per-abi --no-pub -Pforce-version-code-ignoring-abi=true
           for abi in arm64-v8a armeabi-v7a x86_64; do
             apk="build/app/outputs/flutter-apk/app-$abi-release.apk"
             if [ ! -s "$apk" ]; then

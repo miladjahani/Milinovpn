@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mili_vpn/models/mihomo_profile.dart';
-import 'package:mili_vpn/models/mihomo_routes.dart';
 import 'package:mili_vpn/models/settings.dart';
 import 'package:mili_vpn/services/cloudflare_api.dart';
 import 'package:mili_vpn/services/concord_config.dart';
