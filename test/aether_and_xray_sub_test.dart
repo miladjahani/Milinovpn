@@ -144,7 +144,7 @@ void main() {
           worker: pagesWorker,
           uuid: uid,
         );
-        final built = await b.build('normal');
+        final built = await b.build(ConnectionMode.worker);
         final outbounds = (built.config['outbounds'] as List).cast<Map<String, dynamic>>();
         final proxyOuts = outbounds.where((o) => '${o['tag']}'.startsWith('proxy')).toList();
         expect(proxyOuts, isNotEmpty, reason: 'protocol=$proto');
@@ -181,7 +181,7 @@ void main() {
         const DeviceSettings(connectionType: 'node'),
         overrideNode: subNode,
       );
-      final subBuild = await subBuilder.build('normal');
+      final subBuild = await subBuilder.build(ConnectionMode.node);
       final subOuts = (subBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
       final proxy = subOuts.firstWhere((o) => o['tag'] == 'proxy');
       expect(proxy['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
