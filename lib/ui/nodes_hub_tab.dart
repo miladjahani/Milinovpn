@@ -716,6 +716,79 @@ class _NodesHubTabState extends State<NodesHubTab> {
       ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
   }
 
+  Future<void> _showAddXraySubscriptionDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final nameCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(MiliLocale.t('افزودن لینک اشتراک Xray', 'Add Xray Subscription')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('نام اشتراک (اختیاری)', 'Name (optional)'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: urlCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('لینک ساب (Base64 / URI)', 'Subscription URL'),
+                hintText: 'https://...',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MiliLocale.t('افزودن', 'Add')),
+          ),
+        ],
+      ),
+    );
+    final url = urlCtrl.text.trim();
+    final name = nameCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (ok != true || url.isEmpty) return;
+    try {
+      final added = await state.addXraySubscription(name: name, url: url);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              MiliLocale.t(
+                'اشتراک «${added.name}» با ${added.nodes.length} نود اضافه شد.',
+                'Added "${added.name}" with ${added.nodes.length} nodes.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
   Future<void> _showAddSubscriptionDialog(
     BuildContext context,
     AppState state,
@@ -1091,6 +1164,26 @@ class _NodesHubTabState extends State<NodesHubTab> {
             ),
             const SizedBox(width: 7),
             ActionChip(
+              avatar: Icon(Symbols.rss_feed_rounded, size: 15, color: scheme.primary),
+              label: Text(
+                MiliLocale.t('افزودن ساب‌لینک Xray', 'Add Xray Sub'),
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => _showAddXraySubscriptionDialog(context, state),
+            ),
+            if (state.xraySubscriptions.isNotEmpty) ...[
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('بروزرسانی ساب‌ها', 'Refresh Subs'),
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => state.refreshXraySubscriptions(),
+              ),
+            ],
+            const SizedBox(width: 7),
+            ActionChip(
               avatar: Icon(Symbols.add_rounded, size: 15, color: scheme.primary),
               label: Text(
                 MiliLocale.t('مدیریت زنجیره‌ها', 'Manage chains'),
@@ -1183,7 +1276,62 @@ class _NodesHubTabState extends State<NodesHubTab> {
         ),
       ],
 
-      if (filteredDeployments.isEmpty && filteredChains.isEmpty)
+      for (final xsub in state.xraySubscriptions) ...[
+        BentoSectionLabel(
+          '${xsub.name} (${xsub.nodes.length})',
+          icon: Symbols.rss_feed_rounded,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: MiliLocale.t('بروزرسانی', 'Refresh'),
+                icon: const Icon(Symbols.refresh_rounded, size: 18),
+                onPressed: () => state.refreshXraySubscriptions(id: xsub.id),
+              ),
+              IconButton(
+                tooltip: MiliLocale.t('حذف', 'Delete'),
+                icon: Icon(Symbols.delete_outline_rounded, size: 18, color: scheme.error),
+                onPressed: () => state.removeXraySubscription(xsub.id),
+              ),
+            ],
+          ),
+        ),
+        if (xsub.usageFraction != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: xsub.usageFraction,
+                minHeight: 5,
+              ),
+            ),
+          ),
+        ],
+        _buildResponsiveGrid(
+          cols: cols,
+          children: [
+            for (final node in xsub.nodes.where((n) => _query.isEmpty || n.name.toLowerCase().contains(_query)))
+              CompactNodeCard(
+                title: node.name,
+                protocol: _chainProtocol(node.link),
+                selected: state.selectedXraySubNode?.id == node.id,
+                pingMs: _xrayPings[node.id] ??
+                    (state.selectedXraySubNode?.id == node.id ? state.pingMs : null),
+                testing: _pingingXray.contains(node.id),
+                dense: dense,
+                onTap: () => state.selectXraySubNode(node),
+                onPingTap: () {
+                  final ep = _chainEndpoint(node.link);
+                  if (ep != null) _pingXrayKey(node.id, ep.host, ep.port);
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+      ],
+
+      if (filteredDeployments.isEmpty && filteredChains.isEmpty && state.xraySubscriptions.isEmpty)
         BentoSurface(
           padding: const EdgeInsets.all(20),
           child: Column(

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-/// Which node or action a category route uses (Bowel-style multi-node routing).
+/// Which node or action a category route uses (multi-node category routing).
 enum MihomoRouteMode {
   /// Pin a specific node for this category (with automatic failover if it drops).
   manual,
@@ -17,7 +17,7 @@ enum MihomoRouteMode {
 
 /// One concurrent category route shared by both Mihomo and Concord cores.
 ///
-/// Modeled natively after Bowel's concurrent multi-node category routing:
+/// Modeled natively after concurrent multi-node category routing:
 /// each category owns its own proxy group, failover companion, local probe
 /// listener, domain rules, and optional IP-CIDR rules so multiple nodes run
 /// simultaneously for different traffic categories.
@@ -144,7 +144,7 @@ class MihomoRouteGroup {
   };
 }
 
-/// Optional one-tap Bowel-style category packs users can add on top of the 4 defaults.
+/// Optional one-tap category packs users can add on top of the 4 defaults.
 class RouteCategoryPack {
   final String id;
   final String titleFa;
@@ -173,7 +173,7 @@ class MihomoRoutes {
   /// Built-in default category IDs (preserved in exact order for compatibility).
   static const defaultIds = ['ai', 'streaming', 'dev', 'social', 'global'];
 
-  /// One-tap Bowel-inspired category packs that users can install with one tap.
+  /// One-tap one-tap category packs that users can install with one tap.
   static const extraPacks = <RouteCategoryPack>[
     RouteCategoryPack(
       id: 'gaming',
@@ -383,7 +383,7 @@ class MihomoRoutes {
     'global': [],
   };
 
-  /// Every default route on with Bowel-style per-category auto selection
+  /// Every default route on with per-category auto selection
   /// (AI, Streaming, Dev, Social each auto-pick their fastest node; global stays selectable).
   static MihomoRoutes get defaults => MihomoRoutes([
     for (final id in defaultIds) MihomoRouteGroup(id: id),

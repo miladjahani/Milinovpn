@@ -188,6 +188,7 @@ class XrayConfigBuilder {
   /// The worker to connect to and its VLESS UUID; null for WARP / Serverless only.
   final ActiveWorker? worker;
   final String? uuid;
+  final ChainProxy? overrideNode;
   final List<String> defaultPrivateDnsServers;
   final HostResolver resolver;
   final Random _random;
@@ -197,6 +198,7 @@ class XrayConfigBuilder {
     this.device, {
     this.worker,
     this.uuid,
+    this.overrideNode,
     this.defaultPrivateDnsServers = const [],
     HostResolver? resolver,
     Random? random,
@@ -515,15 +517,98 @@ class XrayConfigBuilder {
   /// A chain proxy used as the only outbound, like a standalone client (no worker, no exit
   /// dialer). The first outbound is routing's default, so all traffic goes through it.
   Future<XrayBuild> _buildNode() async {
-    final chain = chainFor(ConnectionMode.node, device, profile.chains);
+    final chain = overrideNode ?? chainFor(ConnectionMode.node, device, profile.chains);
     if (chain == null) {
-      throw StateError('Add a node in Nodes → Chain proxies first.');
+      throw StateError('Add a node or subscription in Nodes first.');
     }
     final config = await _buildConfig(
       outbounds: [_chainOutboundFor(chain, tag: 'proxy', direct: true)],
       isBalancer: false,
       outboundAddrs: const [],
     );
+    return XrayBuild(config);
+  }
+
+  /// Builds the Xray TUN + routing + exit-chaining bridge for the Aether core.
+  ///
+  /// - Routes system TUN traffic (with Iran bypass, DNS, and per-app rules) into
+  ///   Aether's local SOCKS5 listener on `127.0.0.1:[aetherPort]`.
+  /// - Composes seamlessly with Proton/Chain (`_chainOutbounds()`), Psiphon, and
+  ///   Tor exits (`_chainedExit`).
+  /// - When [useWorkerUpstream] is true and a Cloudflare Worker/Pages deployment
+  ///   is selected, opens a local SOCKS5 inbound on `127.0.0.1:10832` backed by
+  ///   the Worker/Pages outbound so Aether can dial out over HTTP/2 through it.
+  Future<XrayBuild> buildAether({
+    required int aetherPort,
+    bool useWorkerUpstream = false,
+  }) async {
+    _mode = ConnectionMode.masque;
+    _exit = exitFor(ConnectionMode.masque, device, profile.chains);
+    _exitType = false;
+
+    final aetherOutbound = <String, dynamic>{
+      'tag': 'proxy',
+      'protocol': 'socks',
+      'settings': {'address': '127.0.0.1', 'port': aetherPort},
+    };
+    final outbounds = <Map<String, dynamic>>[
+      ..._chainOutbounds(),
+      aetherOutbound,
+    ];
+
+    Map<String, dynamic>? workerInbound;
+    Map<String, dynamic>? workerRule;
+    if (useWorkerUpstream && worker != null && uuid != null) {
+      final w = worker!;
+      final host = w.customDomain ?? w.host;
+      final addr = _vless.cleanIps.isNotEmpty ? _vless.cleanIps.first.trim() : host;
+      final port = _vless.ports.isNotEmpty ? _vless.ports.first : 443;
+      outbounds.add({
+        'tag': 'aether-worker-upstream',
+        'protocol': 'vless',
+        'settings': {
+          'address': addr,
+          'port': port,
+          'id': uuid,
+          'encryption': 'none',
+        },
+        'streamSettings': {
+          'network': 'ws',
+          'wsSettings': {'host': host, 'path': '${_wsPath()}?ed=2560'},
+          'security': 'tls',
+          'tlsSettings': {
+            'serverName': host,
+            'fingerprint': _vless.tlsFingerprint,
+            'alpn': ['http/1.1'],
+          },
+        },
+      });
+      workerInbound = {
+        'tag': 'aether-upstream-in',
+        'listen': '127.0.0.1',
+        'port': 10832,
+        'protocol': 'socks',
+        'settings': {'auth': 'noauth', 'udp': true, 'ip': '127.0.0.1'},
+      };
+      workerRule = {
+        'type': 'field',
+        'inboundTag': ['aether-upstream-in'],
+        'outboundTag': 'aether-worker-upstream',
+      };
+    }
+
+    final config = await _buildConfig(
+      outbounds: outbounds,
+      isBalancer: false,
+      outboundAddrs: const [],
+    );
+    if (workerInbound != null && workerRule != null) {
+      final inbounds = (config['inbounds'] as List).cast<Map<String, dynamic>>();
+      inbounds.add(workerInbound);
+      final routing = config['routing'] as Map<String, dynamic>;
+      final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
+      rules.insert(0, workerRule);
+    }
     return XrayBuild(config);
   }
 
@@ -556,6 +641,7 @@ class XrayConfigBuilder {
           happyEyeballs: true,
           tcpFastOpen: _vless.enableTcpFastOpen,
           domainStrategy: 'UseIP',
+          dialMode: _resolveDialMode(host: host, sni: host),
         ),
       },
       'tag': 'proxy',
@@ -1682,11 +1768,13 @@ class XrayConfigBuilder {
         ...transport,
         'security': 'tls',
         'tlsSettings': tlsSettings,
-        if (_isDomain(address))
+        if (_isDomain(address) ||
+            (!isFragment && _resolveDialMode(host: host, sni: sni) != null))
           'sockopt': _sockopt(
-            happyEyeballs: true,
+            happyEyeballs: _isDomain(address),
             tcpFastOpen: _vless.enableTcpFastOpen,
-            domainStrategy: 'UseIP',
+            domainStrategy: _isDomain(address) ? 'UseIP' : null,
+            dialMode: isFragment ? null : _resolveDialMode(host: host, sni: sni),
           ),
         if (isFragment) 'finalmask': _finalMask(fragment: true),
       },
@@ -1989,7 +2077,7 @@ class XrayConfigBuilder {
       'sockopt': _sockopt(
         domainStrategy: 'UseIP',
         dialerProxy: direct ? null : 'exit-dialer',
-        dialMode: (p['dialMode'] ?? p['dialmode'])?.trim(),
+        dialMode: _resolveChainDialMode(p, security: security),
       ),
     };
     // BPB-VPN v1.3.4 (#20): Xray v26 removed global MUX; only VLESS (non-Vision)
@@ -2103,6 +2191,41 @@ class XrayConfigBuilder {
       default:
         return {};
     }
+  }
+
+
+  /// Resolves the active MiLi-Core zero-copy SNI-Spoofing `dialMode` for a
+  /// Worker/Pages outbound across all protocols (VLESS WS/XHTTP, Trojan WS,
+  /// Shadowsocks WS, BrowserDialer, and Aether Worker-Hybrid).
+  String? _resolveDialMode({required String host, required String sni}) {
+    final mode = _vless.dialMode.trim();
+    if (mode.isEmpty || mode.toLowerCase() == 'off') return null;
+    if (mode.toLowerCase() == 'auto') {
+      final h = host.trim().toLowerCase();
+      final sn = sni.trim().toLowerCase();
+      if (h.endsWith('.pages.dev') ||
+          sn.endsWith('.pages.dev') ||
+          h.endsWith('.workers.dev') ||
+          sn.endsWith('.workers.dev')) {
+        return 'mili.auto.smart';
+      }
+      return null;
+    }
+    return mode;
+  }
+
+  /// Resolves MiLi-Core `dialMode` for Xray Subscription & Chain Proxy nodes
+  /// (VLESS, VMess, Trojan, Shadowsocks): honors explicit URI `dialMode=` first,
+  /// then falls back to [_resolveDialMode] for non-REALITY TLS nodes.
+  String? _resolveChainDialMode(ProxyUri p, {String? security}) {
+    final explicit = (p['dialMode'] ?? p['dialmode'])?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (security == 'reality') return null;
+    if (security != 'tls' && p.protocol != 'trojan') return null;
+    return _resolveDialMode(
+      host: p['host'] ?? p.server,
+      sni: p['sni'] ?? p['host'] ?? p.server,
+    );
   }
 
   Map<String, dynamic> _sockopt({

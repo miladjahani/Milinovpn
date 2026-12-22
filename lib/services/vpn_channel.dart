@@ -92,6 +92,8 @@ class VpnChannel {
     Map<String, dynamic>? psiphonConfig,
     bool browserDialer = false,
     bool verifyConnection = false,
+    List<String> aetherArgs = const [],
+    int aetherPort = 1819,
   }) {
     _requireAndroid('Tunneling');
     return _methods.invokeMethod('start', {
@@ -116,6 +118,8 @@ class VpnChannel {
     // Worker's Browser Dialer: Xray's WebSockets are opened by a WebView (see BrowserDialer.kt).
     'browserDialer': browserDialer,
     'verifyConnection': verifyConnection,
+    'aetherArgs': aetherArgs,
+    'aetherPort': aetherPort,
     });
   }
 

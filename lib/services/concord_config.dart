@@ -209,7 +209,7 @@ class ConcordConnection {
     final domain = worker.customDomain ?? worker.host;
     final cdn = profile.vless.customCdn;
     // Prioritize Custom CDN & scanned Clean IPs BEFORE raw workers.dev/pages.dev domains
-    // and include all active Worker + Pages deployments for concurrent Bowel multi-egress.
+    // and include all active Worker + Pages deployments for concurrent multi-egress.
     final addresses = <String>[
       if (cdn.enabled) ...cdn.addresses,
       ...profile.vless.cleanIps,
@@ -298,6 +298,10 @@ class ConcordConnection {
             continue;
           }
 
+          final isCfPagesOrWorker =
+              sni.endsWith('.pages.dev') || sni.endsWith('.workers.dev');
+          final enableEch =
+              device.concordEch || profile.vless.ech.enabled || isCfPagesOrWorker;
           final wsPath = '${_wsPath(random)}?ed=2560$pipQuery';
           proxies.add({
             'name': nodeName,
@@ -307,8 +311,13 @@ class ConcordConnection {
             'udp': true,
             'alpn': const ['http/1.1'],
             'skip-cert-verify': false,
-            if (useEch) 'ech': true,
-            if (fingerprint != null) 'client-fingerprint': fingerprint,
+            if (nativeConcord && enableEch) 'ech': true,
+            if (!nativeConcord && enableEch)
+              'ech-opts': const {
+                'enable': true,
+                'query-server-name': 'cloudflare-ech.com',
+              },
+            'client-fingerprint': fingerprint ?? 'chrome',
             'ws-opts': {
               'path': wsPath,
               'headers': {'Host': host},
@@ -907,11 +916,11 @@ class ConcordConfigBuilder {
     bool smartGroup = true,
     bool ipv6 = true,
     bool unifiedDelay = true,
-    bool tcpConcurrent = true,
+    bool tcpConcurrent = false,
     bool allowLan = false,
     bool inheritXray = true,
     String testUrlOverride = '',
-    int healthInterval = 300,
+    int healthInterval = 1800,
     int healthTimeout = 5000,
     int providerInterval = 86400,
     Map<String, List<ParsedSubNode>> cachedSubNodes = const {},
@@ -1028,7 +1037,9 @@ class ConcordConfigBuilder {
       dnsBuf.writeln('    - ${_yaml(ns)}');
     }
     dnsBuf.writeln('  proxy-server-nameserver:');
-    for (final ns in defaultNs.take(4)) {
+    dnsBuf.writeln('    - https://223.5.5.5/dns-query');
+    dnsBuf.writeln('    - https://1.1.1.1/dns-query');
+    for (final ns in defaultNs.take(3)) {
       dnsBuf.writeln('    - ${_yaml(ns)}');
     }
     dnsBuf.writeln('  nameserver:');
@@ -1105,7 +1116,7 @@ class ConcordConfigBuilder {
         ..writeln('    interval: $healthInterval');
       if (autoGroupType == 'url-test') {
         groups
-          ..writeln('    lazy: false')
+          ..writeln('    lazy: true')
           ..writeln('    tolerance: 50');
       }
       if (ownNames.isNotEmpty) {
@@ -1125,7 +1136,7 @@ class ConcordConfigBuilder {
       groups
         ..writeln('  - name: ${ConcordConnection.entryGroup}')
         ..writeln('    type: url-test')
-        ..writeln('    lazy: false')
+        ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
         ..writeln('    interval: $healthInterval')
         ..writeln('    tolerance: 50')
@@ -1211,7 +1222,7 @@ class ConcordConfigBuilder {
       }
     }
 
-    // Concurrent multi-node category groups (built-in + custom Bowel-style categories).
+    // Concurrent multi-node category groups (built-in + custom multi-node categories).
     final portMap = MihomoConfigBuilder.listenerPortsFor(plan);
     for (final route in plan.groups) {
       if (route.isGlobal || !route.enabled) continue;
@@ -1237,7 +1248,7 @@ class ConcordConfigBuilder {
         ..writeln('    interval: $healthInterval');
       if (autoGroupType == 'url-test') {
         groups
-          ..writeln('    lazy: false')
+          ..writeln('    lazy: true')
           ..writeln('    tolerance: 50');
       }
       if (ownNames.isNotEmpty) {
@@ -1252,7 +1263,7 @@ class ConcordConfigBuilder {
           ..writeln(useList);
       }
 
-      // True Bowel architecture: EVERY category has Auto (smart/url-test),
+      // Zero-reload multi-egress architecture: EVERY category has Auto (smart/url-test),
       // Failover (fallback, interval 60s, max-failed-times 2), and a top-level
       // Select group (`label`) so switching nodes/strategies is 100% live (zero reload).
       groups
@@ -1260,8 +1271,8 @@ class ConcordConfigBuilder {
         ..writeln('    type: fallback')
         ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
-        ..writeln('    interval: 60')
-        ..writeln('    max-failed-times: 2');
+        ..writeln('    interval: 600')
+        ..writeln('    max-failed-times: 3');
       if (ownNames.isNotEmpty) {
         groups.writeln('    proxies:');
         for (final name in ownNames) {

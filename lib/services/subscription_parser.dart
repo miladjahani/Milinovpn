@@ -140,6 +140,15 @@ class SubscriptionParser {
       if (proxy == null) continue;
       // Preserve the human-readable node label from the subscription URI.
       proxy['name'] = label;
+      // Enable dual-stack IPv4+IPv6 unless explicitly pinned, and apply ECH
+      // SNI-hiding (outer SNI: cloudflare-ech.com) for Cloudflare Pages / Workers
+      // or dialMode-tagged nodes so *.pages.dev pings & connects on Iran DPI.
+      proxy.putIfAbsent('ip-version', () => 'dual');
+      _applyCloudflareEchIfNeeded(
+        proxy,
+        rawUri: line,
+        nativeConcord: nativeConcord,
+      );
       final server = '${proxy['server'] ?? ''}'.trim();
       final port = (proxy['port'] as num?)?.toInt() ?? 443;
       final proto = '${proxy['type'] ?? 'proxy'}'.toUpperCase();
@@ -349,12 +358,17 @@ class SubscriptionParser {
     'grpc-opts',
     'plugin-opts',
     'reality-opts',
+    'ech-opts',
     'smux',
   };
 
   /// Drops malformed scalar placeholders (e.g. `headers: ""`) that would cause
   /// libmihomo to reject the whole YAML profile.
   static void _sanitizeProxyFields(Map<String, Object?> map) {
+    // Ensure dual-stack IPv4+IPv6 on Clash YAML nodes unless explicitly pinned,
+    // and apply Cloudflare ECH SNI-hiding on *.pages.dev / *.workers.dev nodes.
+    map.putIfAbsent('ip-version', () => 'dual');
+    _applyCloudflareEchIfNeeded(map);
     for (final optKey in _mapOnlyOptionKeys) {
       final raw = map[optKey];
       if (raw == null) continue;
@@ -376,6 +390,59 @@ class SubscriptionParser {
       } else {
         map[optKey] = optMap;
       }
+    }
+  }
+
+
+  /// Detects Cloudflare Pages / Workers (`*.pages.dev`, `*.workers.dev`) or
+  /// `dialMode` / SNI-spoofing tagged TLS nodes and enables Mihomo v1.19+
+  /// `ech-opts` (outer SNI `cloudflare-ech.com`) so DPI cannot drop the inner
+  /// `*.pages.dev` ClientHello SNI on filtered networks.
+  static void _applyCloudflareEchIfNeeded(
+    Map<String, Object?> proxy, {
+    String rawUri = '',
+    bool nativeConcord = false,
+  }) {
+    if (proxy.containsKey('reality-opts')) return;
+    final type = '${proxy['type'] ?? ''}'.toLowerCase();
+    final isTls = proxy['tls'] == true || type == 'trojan';
+    if (!isTls) return;
+    if (proxy.containsKey('ech-opts') || proxy['ech'] == true) return;
+
+    final lowerUri = rawUri.toLowerCase();
+    final hasDialModeTag = lowerUri.contains('dialmode=') ||
+        lowerUri.contains('snispoof=') ||
+        lowerUri.contains('dm=dual');
+
+    final candidates = <String>[
+      '${proxy['servername'] ?? ''}',
+      '${proxy['sni'] ?? ''}',
+      '${proxy['server'] ?? ''}',
+    ];
+    final wsOpts = proxy['ws-opts'];
+    if (wsOpts is Map) {
+      final hdrs = wsOpts['headers'];
+      if (hdrs is Map && hdrs['Host'] != null) {
+        candidates.add('${hdrs['Host']}');
+      }
+    }
+    final isCloudflarePagesOrWorker = candidates.any((raw) {
+      final h = raw.trim().toLowerCase();
+      return h.endsWith('.pages.dev') || h.endsWith('.workers.dev');
+    });
+
+    if (!isCloudflarePagesOrWorker && !hasDialModeTag) return;
+
+    if (nativeConcord) {
+      proxy['ech'] = true;
+    }
+    proxy['ech-opts'] = <String, Object?>{
+      'enable': true,
+      'query-server-name': 'cloudflare-ech.com',
+    };
+    proxy.putIfAbsent('client-fingerprint', () => 'chrome');
+    if (proxy['network'] == 'ws') {
+      proxy.putIfAbsent('alpn', () => const ['http/1.1']);
     }
   }
 

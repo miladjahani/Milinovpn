@@ -136,10 +136,10 @@ class MihomoConfigBuilder {
     String logLevel = 'warning',
     bool ipv6 = true,
     bool unifiedDelay = true,
-    bool tcpConcurrent = true,
+    bool tcpConcurrent = false,
     bool allowLan = false,
     String testUrlOverride = '',
-    int healthInterval = 45,
+    int healthInterval = 1800,
     int healthTimeout = 5000,
     int providerInterval = 86400,
     MihomoConnection? connection,
@@ -212,6 +212,8 @@ dns:
     - 8.8.8.8
     - 223.5.5.5
   proxy-server-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://1.1.1.1/dns-query
     - 1.1.1.1
     - 8.8.8.8
     - 223.5.5.5
@@ -286,7 +288,7 @@ tun:
       groups
         ..writeln('  - name: $groupName-AUTO')
         ..writeln('    type: url-test')
-        ..writeln('    lazy: false')
+        ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
         ..writeln('    interval: $healthInterval')
         ..writeln('    tolerance: 50');
@@ -308,7 +310,7 @@ tun:
       groups
         ..writeln('  - name: ${MihomoConnection.entryGroup}')
         ..writeln('    type: url-test')
-        ..writeln('    lazy: false')
+        ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
         ..writeln('    interval: $healthInterval')
         ..writeln('    tolerance: 50')
@@ -353,7 +355,7 @@ tun:
       groups
         ..writeln('  - name: $autoLabel')
         ..writeln('    type: url-test')
-        ..writeln('    lazy: false')
+        ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
         ..writeln('    interval: $healthInterval')
         ..writeln('    tolerance: 50');
@@ -370,7 +372,7 @@ tun:
           ..writeln(useList);
       }
 
-      // True Bowel architecture: EVERY category has an Auto (url-test),
+      // Zero-reload multi-egress architecture: EVERY category has an Auto (url-test),
       // a Failover (fallback, interval 60s, max-failed-times 2), and a top-level
       // Select group (`label`). Switching between Auto, Failover, or any fixed
       // node moves the selector live with ZERO core reload and ZERO disconnect.
@@ -379,8 +381,8 @@ tun:
         ..writeln('    type: fallback')
         ..writeln('    lazy: true')
         ..writeln('    url: ${_yaml(healthUrl)}')
-        ..writeln('    interval: 60')
-        ..writeln('    max-failed-times: 2');
+        ..writeln('    interval: 600')
+        ..writeln('    max-failed-times: 3');
       if (ownNames.isNotEmpty) {
         groups.writeln('    proxies:');
         for (final name in ownNames) {

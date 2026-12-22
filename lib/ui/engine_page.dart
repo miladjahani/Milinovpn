@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../state/app_state.dart';
+import 'aether_settings_page.dart';
 import 'concord_page.dart';
 import 'concord_settings_page.dart';
 import 'config_view_page.dart';
@@ -32,6 +33,7 @@ class _EngineSettingsPageState extends State<EngineSettingsPage> {
   String _engineTitle(String id) => switch (id) {
     'mihomo' => 'Mihomo',
     'concord' => 'Concord (Rust)',
+    'aether' => 'Aether (Rust · MASQUE)',
     _ => 'Xray (MiLi-Core)',
   };
 
@@ -141,7 +143,57 @@ class _EngineSettingsPageState extends State<EngineSettingsPage> {
                   tags: const ['Clash', 'YAML', 'Subscriptions'],
                   onTap: _switching ? null : () => _pick(state, 'mihomo'),
                 ),
+                const SizedBox(height: 10),
+                _EngineCard(
+                  selected: current == 'aether',
+                  icon: Symbols.shield_rounded,
+                  title: 'Aether (Rust · MASQUE)',
+                  subtitle: MiliLocale.t(
+                    'هسته ضدفیلتر Rust/quiche با MASQUE H2/H3، Gool دوپله، MiM و ترکیب با ورکر کلودفلر، پروتون، سایفون و تور',
+                    'Anti-censorship Rust/quiche core with MASQUE H2/H3, Gool double-hop, MiM & CF Worker/Proton/Psiphon/Tor chaining',
+                  ),
+                  tags: const ['MASQUE H2/H3', 'Gool', 'MiM', 'WARP', 'CF-Hybrid'],
+                  onTap: _switching ? null : () => _pick(state, 'aether'),
+                ),
                 const SizedBox(height: 12),
+                if (current == 'aether')
+                  BentoSurface(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Symbols.shield_rounded, size: 19, color: scheme.primary),
+                            const SizedBox(width: 8),
+                            Text(
+                              MiliLocale.t('تنظیمات هسته Aether', 'Aether Core Settings'),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          MiliLocale.t(
+                            'حالت فعال: ${state.device.aetherPreset} · برای انتخاب پروفایل هوشمند، ترکیب با ورکر کلودفلر یا تزریق آی‌پی تمیز باز کنید.',
+                            'Active preset: ${state.device.aetherPreset} · Open to configure smart presets, CF Worker upstream, or clean-IP peers.',
+                          ),
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            icon: const Icon(Symbols.tune_rounded, size: 18),
+                            label: Text(MiliLocale.t('تنظیمات و پروفایل‌های Aether', 'Aether Settings & Presets')),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const AetherSettingsPage()),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (current == 'concord')
                   BentoSurface(
                     padding: const EdgeInsets.all(16),

@@ -35,6 +35,14 @@ class EngineCapabilities {
           ConnectionMode.masque => !isAndroid,
           _ => false,
         };
+      case 'aether':
+        // Aether carries MASQUE/WARP/Gool/MiM natively and can dial over Worker/Pages upstream.
+        return switch (mode) {
+          ConnectionMode.masque ||
+          ConnectionMode.warp ||
+          ConnectionMode.worker => true,
+          _ => false,
+        };
       case 'xray':
       default:
         return true;
@@ -74,6 +82,8 @@ class EngineCapabilities {
       'concord_subs' || 'concord_settings' => engine == 'concord',
       // Mihomo-only subscription manager (if shown separately)
       'mihomo_subs' => engine == 'mihomo',
+      // Aether-only settings
+      'aether_settings' => engine == 'aether',
       // Everything else is shared across all cores
       _ => true,
     };
@@ -86,6 +96,7 @@ class EngineCapabilities {
       'fragments' || 'noises' || 'tor' => MiliLocale.t('فقط Xray', 'Xray only'),
       'concord_subs' || 'concord_settings' => MiliLocale.t('فقط Concord', 'Concord only'),
       'mihomo_subs' => MiliLocale.t('فقط Mihomo', 'Mihomo only'),
+      'aether_settings' => MiliLocale.t('فقط Aether', 'Aether only'),
       _ => MiliLocale.t('غیرفعال برای این هسته', 'Inactive'),
     };
   }

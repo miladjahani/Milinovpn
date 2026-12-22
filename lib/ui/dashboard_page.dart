@@ -3356,7 +3356,7 @@ Future<void> _showQuickRouteSheet(
                     pill(
                       label: state.engine == 'xray'
                           ? 'Worker'
-                          : MiliLocale.t('Bowel · Worker', 'Bowel · Worker'),
+                          : MiliLocale.t('Multi · Worker', 'Multi · Worker'),
                       icon: Symbols.cloud_rounded,
                       selected: state.device.connectionType == 'worker' &&
                           state.selected?.deployment.type != WorkerType.pages,
@@ -3369,7 +3369,7 @@ Future<void> _showQuickRouteSheet(
                     pill(
                       label: state.engine == 'xray'
                           ? 'Pages'
-                          : MiliLocale.t('Bowel · Pages', 'Bowel · Pages'),
+                          : MiliLocale.t('Multi · Pages', 'Multi · Pages'),
                       icon: Symbols.web_rounded,
                       selected: state.device.connectionType == 'worker' &&
                           state.selected?.deployment.type == WorkerType.pages,
@@ -3432,8 +3432,8 @@ Future<void> _showQuickRouteSheet(
                       Expanded(
                         child: Text(
                           MiliLocale.t(
-                            'اتصال هوشمند چندخروجی Bowel فعال است — هر دسته (AI، مدیا، Dev) نود مستقل و تعویض زنده بدون قطعی دارد.',
-                            'Bowel multi-egress active — each category (AI, Media, Dev) routes concurrently with zero-reload live switching.',
+                            'اتصال هوشمند چندخروجی فعال است — هر دسته (AI، مدیا، Dev) نود مستقل و تعویض زنده بدون قطعی دارد.',
+                            'Multi-egress active — each category (AI, Media, Dev) routes concurrently with zero-reload live switching.',
                           ),
                           style: TextStyle(
                             fontSize: 11,

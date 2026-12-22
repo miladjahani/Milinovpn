@@ -12,7 +12,7 @@ import 'expressive.dart';
 import 'mili_i18n.dart';
 import 'nodes_hub_tab.dart';
 
-/// Native Bowel-style concurrent multi-node category routing for BOTH
+/// Native concurrent multi-node category routing for BOTH
 /// Mihomo and Concord cores.
 ///
 /// Every enabled category owns its own proxy group, auto-failover companion,
@@ -66,7 +66,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
   }
 
   /// Auto-assigns distinct lowest-latency live nodes across enabled categories
-  /// so multiple categories run concurrently over separate tunnels (Bowel style).
+  /// so multiple categories run concurrently over separate tunnels (concurrent multi-tunnel).
   Future<void> _autoAssignDistinct(AppState state) async {
     if (_assigning) return;
     setState(() => _assigning = true);

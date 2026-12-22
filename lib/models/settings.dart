@@ -559,12 +559,18 @@ class VlessSettings {
   /// A Cloudflare cloud region for targeted placement, in `provider:region` form.
   final String placementRegion;
 
+  /// MiLi-Core zero-copy SNI-Spoofing mode (`auto`, `off`, `mili.auto.smart`,
+  /// `mili.auto.cf`, `mili.auto.ir`, `mili.auto.global`, `mili.<domain>`, or
+  /// `Decoy222.<domain>`). `auto` activates `mili.auto.smart` automatically on
+  /// `*.pages.dev` and `*.workers.dev` across all protocols.
+  final String dialMode;
+
   const VlessSettings({
     this.remoteDns = const DnsServer('https://8.8.8.8/dns-query'),
     this.ports = const [443],
     this.cleanIps = const ['104.17.148.22', '104.17.147.22'],
     this.tlsFingerprint = 'chrome',
-    this.speedTestInterval = 60,
+    this.speedTestInterval = 600,
     this.enableTcpFastOpen = false,
     this.ech = const EchSettings(),
     this.customCdn = const CustomCdnSettings(),
@@ -573,6 +579,7 @@ class VlessSettings {
     this.fallbackUrl,
     this.placement = 'auto',
     this.placementRegion = 'gcp:us-east4',
+    this.dialMode = 'auto',
   });
 
   static VlessSettings parse(Object? v) {
@@ -596,6 +603,7 @@ class VlessSettings {
         'targeted',
       }, d.placement),
       placementRegion: _str(j['placementRegion'], d.placementRegion),
+      dialMode: _str(j['dialMode'], d.dialMode),
     );
   }
 
@@ -613,6 +621,7 @@ class VlessSettings {
     'fallbackUrl': fallbackUrl,
     'placement': placement,
     'placementRegion': placementRegion,
+    'dialMode': dialMode,
   };
 }
 
@@ -1294,7 +1303,7 @@ class DeviceSettings {
   final bool setupDone;
 
   /// Mihomo's own settings, written into the generated YAML. They follow
-  /// Bowel's model: a routing mode, a log level, IPv6, LAN access and the
+  /// standard multi-rule model: a routing mode, a log level, IPv6, LAN access and the
   /// health-check cadence (see docs/ENGINEERING_BASELINE.md).
   final String mihomoMode;
   final String mihomoLogLevel;
@@ -1327,6 +1336,20 @@ class DeviceSettings {
   final int concordHealthInterval;
   final int concordHealthTimeout;
   final int concordProviderInterval;
+
+  /// Aether (Rust + quiche MASQUE/WARP/Gool/MiM) engine settings.
+  final String aetherPreset;
+  final String aetherProtocol;
+  final String aetherTransport;
+  final String aetherScan;
+  final String aetherIpMode;
+  final bool aetherQuickReconnect;
+  final bool aetherUpstreamWorker;
+  final bool aetherAiSafeExit;
+  final int aetherPort;
+  final String aetherPeer;
+  final String aetherMasqueSni;
+  final String aetherExtraArgs;
 
   const DeviceSettings({
     this.appMode = AppMode.vpn,
@@ -1368,11 +1391,11 @@ class DeviceSettings {
     this.mihomoLogLevel = 'warning',
     this.mihomoIpv6 = true,
     this.mihomoUnifiedDelay = true,
-    this.mihomoTcpConcurrent = true,
+    this.mihomoTcpConcurrent = false,
     this.mihomoAllowLan = false,
     this.mihomoMixedPort = 7892,
     this.mihomoTestUrl = 'https://www.gstatic.com/generate_204',
-    this.mihomoHealthInterval = 300,
+    this.mihomoHealthInterval = 1800,
     this.mihomoHealthTimeout = 5000,
     this.mihomoProviderInterval = 86400,
     this.concordMode = 'rule',
@@ -1382,15 +1405,27 @@ class DeviceSettings {
     this.concordSmartGroup = true,
     this.concordIpv6 = true,
     this.concordUnifiedDelay = true,
-    this.concordTcpConcurrent = true,
+    this.concordTcpConcurrent = false,
     this.concordAllowLan = false,
     this.concordEch = true,
     this.concordInheritXray = true,
     this.concordMixedPort = 7898,
     this.concordTestUrl = 'https://www.gstatic.com/generate_204',
-    this.concordHealthInterval = 300,
+    this.concordHealthInterval = 1800,
     this.concordHealthTimeout = 5000,
     this.concordProviderInterval = 86400,
+    this.aetherPreset = 'smart',
+    this.aetherProtocol = 'masque',
+    this.aetherTransport = 'auto',
+    this.aetherScan = 'balanced',
+    this.aetherIpMode = 'v4',
+    this.aetherQuickReconnect = true,
+    this.aetherUpstreamWorker = false,
+    this.aetherAiSafeExit = true,
+    this.aetherPort = 1819,
+    this.aetherPeer = '',
+    this.aetherMasqueSni = '',
+    this.aetherExtraArgs = '',
   });
 
   static DeviceSettings fromJson(Map<String, dynamic> j) {
@@ -1405,6 +1440,7 @@ class DeviceSettings {
     final dashboardSizes = _map(dashboard['sizes']);
     final mihomo = _map(j['mihomo']);
     final concord = _map(j['concord']);
+    final aether = _map(j['aether']);
     final region = _str(exit['region'], d.exitRegion);
     final bridge = _str(connection['torBridge'], d.torBridge);
     // Older connection types that had a separate Fragment or WARP Pro mode.
@@ -1425,6 +1461,7 @@ class DeviceSettings {
         'xray',
         'mihomo',
         'concord',
+        'aether',
       }, d.engine),
       connectionType: switch (type) {
         'normal' || 'fragment' => 'worker',
@@ -1586,6 +1623,44 @@ class DeviceSettings {
         concord['providerInterval'],
         d.concordProviderInterval,
       ).clamp(300, 604800).toInt(),
+      aetherPreset: _choice(aether['preset'], const {
+        'smart',
+        'stealth',
+        'double_hop',
+        'worker_hybrid',
+        'custom',
+      }, d.aetherPreset),
+      aetherProtocol: _choice(aether['protocol'], const {
+        'masque',
+        'wg',
+        'gool',
+        'mim',
+        'gool-classic',
+      }, d.aetherProtocol),
+      aetherTransport: _choice(aether['transport'], const {
+        'auto',
+        'h3',
+        'h2',
+      }, d.aetherTransport),
+      aetherScan: _choice(aether['scan'], const {
+        'turbo',
+        'balanced',
+        'thorough',
+        'verified',
+        'ironclad',
+      }, d.aetherScan),
+      aetherIpMode: _choice(aether['ipMode'], const {
+        'v4',
+        'v6',
+        'both',
+      }, d.aetherIpMode),
+      aetherQuickReconnect: _bool(aether['quickReconnect'], d.aetherQuickReconnect),
+      aetherUpstreamWorker: _bool(aether['upstreamWorker'], d.aetherUpstreamWorker),
+      aetherAiSafeExit: _bool(aether['aiSafeExit'], d.aetherAiSafeExit),
+      aetherPort: _int(aether['port'], d.aetherPort).clamp(1024, 65535).toInt(),
+      aetherPeer: _str(aether['peer'], d.aetherPeer),
+      aetherMasqueSni: _str(aether['masqueSni'], d.aetherMasqueSni),
+      aetherExtraArgs: _str(aether['extraArgs'], d.aetherExtraArgs),
     );
   }
 
@@ -1663,6 +1738,20 @@ class DeviceSettings {
       'healthInterval': concordHealthInterval,
       'healthTimeout': concordHealthTimeout,
       'providerInterval': concordProviderInterval,
+    },
+    'aether': {
+      'preset': aetherPreset,
+      'protocol': aetherProtocol,
+      'transport': aetherTransport,
+      'scan': aetherScan,
+      'ipMode': aetherIpMode,
+      'quickReconnect': aetherQuickReconnect,
+      'upstreamWorker': aetherUpstreamWorker,
+      'aiSafeExit': aetherAiSafeExit,
+      'port': aetherPort,
+      'peer': aetherPeer,
+      'masqueSni': aetherMasqueSni,
+      'extraArgs': aetherExtraArgs,
     },
   };
 

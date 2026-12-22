@@ -81,6 +81,9 @@ jobs:
       - name: Tor and lyrebird (Tor Project's expert bundles, hash-checked)
         run: bash scripts/fetch_tor.sh
 
+      - name: Aether core (CluvexStudio/Aether official Android binaries, SHA-256 checked)
+        run: bash scripts/fetch_aether.sh
+
       - name: Xray core (built from xray/ with gomobile and the NDK)
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}

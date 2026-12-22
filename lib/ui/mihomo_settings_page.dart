@@ -4,7 +4,7 @@ import '../state/app_state.dart';
 import 'mili_i18n.dart';
 
 /// Mihomo's own settings, written into the generated config at every connect.
-/// The model follows Bowel's: a routing mode, a log level, IPv6 and LAN access,
+/// The model follows standard multi-rule: a routing mode, a log level, IPv6 and LAN access,
 /// plus the health-check cadence that decides when a node is called dead.
 class MihomoSettingsPage extends StatefulWidget {
   const MihomoSettingsPage({super.key});

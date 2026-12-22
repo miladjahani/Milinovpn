@@ -1,0 +1,251 @@
+import '../models/settings.dart';
+
+/// Builds real `aether` CLI argument lists and command parsing for the Aether
+/// (Rust + quiche) anti-censorship engine across Android, Windows, and Linux.
+class AetherConfigBuilder {
+  const AetherConfigBuilder._();
+
+  static const int defaultSocksPort = 1819;
+  static const int workerUpstreamPort = 10832;
+
+  /// Smart 1-tap presets that hide CLI complexity while keeping full manual
+  /// override available under the `custom` preset.
+  static const Map<String, ({String protocol, String transport, String scan, bool upstreamWorker})>
+      presets = {
+    'smart': (
+      protocol: 'masque',
+      transport: 'auto',
+      scan: 'balanced',
+      upstreamWorker: false,
+    ),
+    'stealth': (
+      protocol: 'masque',
+      transport: 'h2',
+      scan: 'verified',
+      upstreamWorker: false,
+    ),
+    'double_hop': (
+      protocol: 'gool',
+      transport: 'h2',
+      scan: 'balanced',
+      upstreamWorker: false,
+    ),
+    'worker_hybrid': (
+      protocol: 'masque',
+      transport: 'h2',
+      scan: 'turbo',
+      upstreamWorker: true,
+    ),
+  };
+
+  /// Resolves the effective protocol/transport/scan/upstream parameters from
+  /// [device] (applying the chosen preset unless `preset == 'custom'`).
+  static ({
+    String protocol,
+    String transport,
+    String scan,
+    bool upstreamWorker,
+  }) resolveProfile(DeviceSettings device) {
+    final p = presets[device.aetherPreset];
+    if (p != null) {
+      return (
+        protocol: p.protocol,
+        transport: p.transport,
+        scan: p.scan,
+        upstreamWorker: p.upstreamWorker || device.aetherUpstreamWorker,
+      );
+    }
+    return (
+      protocol: device.aetherProtocol,
+      transport: device.aetherTransport,
+      scan: device.aetherScan,
+      upstreamWorker: device.aetherUpstreamWorker,
+    );
+  }
+
+  /// Builds the exact argv list passed to `libaether.so` / `aether` / `aether.exe`.
+  ///
+  /// When [upstreamSocksPort] is non-null (Worker/Pages hybrid mode), Aether
+  /// dials out over HTTP/2 through the local Xray Worker/Pages SOCKS5 bridge.
+  static List<String> buildArgs(
+    DeviceSettings device, {
+    int? bindPort,
+    int? upstreamSocksPort,
+    String? injectedPeer,
+  }) {
+    final eff = resolveProfile(device);
+    final port = bindPort ?? device.aetherPort;
+    final args = <String>[
+      '--bind',
+      '127.0.0.1:$port',
+      '--stats',
+      '--stats-secs',
+      '10',
+    ];
+
+    // Protocol carrier
+    switch (eff.protocol) {
+      case 'wg':
+        args.add('--wg');
+      case 'gool':
+        args.add('--gool');
+      case 'mim':
+        args.add('--mim');
+      case 'gool-classic':
+        args.add('--gool-classic');
+      case 'masque':
+      default:
+        args.add('--masque');
+    }
+
+    // Transport (HTTP/2 is required when dialing through a TCP/SOCKS5 upstream)
+    if (upstreamSocksPort != null) {
+      args.addAll(['--upstream', 'socks5://127.0.0.1:$upstreamSocksPort']);
+      if (eff.protocol == 'masque' || eff.protocol == 'gool' || eff.protocol == 'mim') {
+        args.add('--h2');
+      }
+    } else if (eff.transport == 'h2') {
+      args.add('--h2');
+    } else if (eff.transport == 'h3') {
+      args.add('--h3');
+    }
+
+    // Scan depth
+    switch (eff.scan) {
+      case 'turbo':
+        args.add('--turbo');
+      case 'thorough':
+        args.add('--thorough');
+      case 'verified':
+        args.add('--verified');
+      case 'ironclad':
+        args.add('--ironclad');
+      case 'balanced':
+      default:
+        args.add('--balanced');
+    }
+
+    // Address family
+    switch (device.aetherIpMode) {
+      case 'v6':
+        args.add('-6');
+      case 'both':
+        args.add('--dual');
+      case 'v4':
+      default:
+        args.add('-4');
+    }
+
+    // Reconnect speed
+    args.add(device.aetherQuickReconnect ? '--quick-reconnect' : '--no-quick-reconnect');
+
+    // Exit location & AI-Safe guard
+    final region = device.exitRegion.trim().toUpperCase();
+    if (region.isNotEmpty && region != 'AUTO') {
+      args.addAll(['--exit-loc', region]);
+    } else if (device.aetherAiSafeExit) {
+      args.addAll(['--exit-loc', '!IR,HK,CN,RU']);
+    }
+
+    // Optional clean-IP peer injection (from manual field or MiliConfig scanner)
+    final peer = (injectedPeer ?? device.aetherPeer).trim();
+    if (peer.isNotEmpty) {
+      args.addAll(['--peer', peer.contains(':') ? peer : '$peer:443']);
+    }
+
+    // Optional MASQUE SNI override
+    final sni = device.aetherMasqueSni.trim();
+    if (sni.isNotEmpty) {
+      args.addAll(['--masque-sni', sni]);
+    }
+
+    // Optional extra user flags (shell-tokenized safely)
+    final extra = device.aetherExtraArgs.trim();
+    if (extra.isNotEmpty) {
+      args.addAll(_splitFlags(extra));
+    }
+
+    return args;
+  }
+
+  /// Parses a pasted `aether ...` command string into a patch map of Aether
+  /// settings (mirroring the official engine flags).
+  static Map<String, Object> parseCommand(String command) {
+    final tokens = _splitFlags(command);
+    final patch = <String, Object>{'preset': 'custom'};
+    for (var i = 0; i < tokens.length; i++) {
+      final t = tokens[i];
+      if (i == 0 && (t == 'aether' || t == './aether' || t == 'aether.exe')) {
+        continue;
+      }
+      switch (t) {
+        case '--masque':
+          patch['protocol'] = 'masque';
+        case '--wg' || '--wireguard' || '--warp':
+          patch['protocol'] = 'wg';
+        case '--gool' || '--wiw':
+          patch['protocol'] = 'gool';
+        case '--mim' || '--masque-in-masque':
+          patch['protocol'] = 'mim';
+        case '--gool-classic':
+          patch['protocol'] = 'gool-classic';
+        case '--h2' || '--http2':
+          patch['transport'] = 'h2';
+        case '--h3' || '--quic':
+          patch['transport'] = 'h3';
+        case '--turbo':
+          patch['scan'] = 'turbo';
+        case '--balanced':
+          patch['scan'] = 'balanced';
+        case '--thorough':
+          patch['scan'] = 'thorough';
+        case '--verified' || '--stealth':
+          patch['scan'] = 'verified';
+        case '--ironclad':
+          patch['scan'] = 'ironclad';
+        case '-4':
+          patch['ipMode'] = 'v4';
+        case '-6':
+          patch['ipMode'] = 'v6';
+        case '--dual':
+          patch['ipMode'] = 'both';
+        case '--quick-reconnect':
+          patch['quickReconnect'] = true;
+        case '--no-quick-reconnect':
+          patch['quickReconnect'] = false;
+        case '--peer' when i + 1 < tokens.length:
+          patch['peer'] = tokens[++i];
+        case '--masque-sni' when i + 1 < tokens.length:
+          patch['masqueSni'] = tokens[++i];
+      }
+    }
+    return patch;
+  }
+
+  static List<String> _splitFlags(String input) {
+    final out = <String>[];
+    final buf = StringBuffer();
+    String? quote;
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      if (quote != null) {
+        if (ch == quote) {
+          quote = null;
+        } else {
+          buf.write(ch);
+        }
+      } else if (ch == '"' || ch == "'") {
+        quote = ch;
+      } else if (ch.trim().isEmpty) {
+        if (buf.isNotEmpty) {
+          out.add(buf.toString());
+          buf.clear();
+        }
+      } else {
+        buf.write(ch);
+      }
+    }
+    if (buf.isNotEmpty) out.add(buf.toString());
+    return out;
+  }
+}

@@ -216,6 +216,8 @@ class MainActivity : FlutterActivity() {
                         psiphonConfig = call.argument<String>("psiphonConfig"),
                         browserDialer = call.argument<Boolean>("browserDialer") ?: false,
                         verifyConnection = call.argument<Boolean>("verifyConnection") ?: false,
+                        aetherArgs = call.argument<List<String>>("aetherArgs") ?: emptyList(),
+                        aetherPort = call.argument<Int>("aetherPort") ?: 1819,
                     )
                 )
                 MiliVpnService.start(this)

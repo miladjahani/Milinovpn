@@ -182,8 +182,7 @@ class MihomoConnection {
       if (mode == ConnectionMode.warp &&
           device.warpVariant == 'obfuscated')
         'Mihomo has no WARP obfuscation: it connects without it.',
-      if (profile.vless.ech.enabled && mode == ConnectionMode.worker)
-        'Mihomo has no ECH for the worker: it connects without it.',
+
     ];
 
     return MihomoConnection(
@@ -285,6 +284,9 @@ class MihomoConnection {
             'path': '${_wsPath(random)}?ed=2560$pipQuery',
             'headers': {'Host': host},
           };
+          final enableEch = profile.vless.ech.enabled ||
+              sni.endsWith('.pages.dev') ||
+              sni.endsWith('.workers.dev');
           proxies.add({
             'name': nodeName,
             'server': address,
@@ -293,7 +295,12 @@ class MihomoConnection {
             'udp': true,
             'alpn': const ['http/1.1'],
             'skip-cert-verify': false,
-            'client-fingerprint': ?fingerprint,
+            'client-fingerprint': fingerprint ?? 'chrome',
+            if (enableEch)
+              'ech-opts': const {
+                'enable': true,
+                'query-server-name': 'cloudflare-ech.com',
+              },
             'ws-opts': ws,
             // Mihomo's trojan is always TLS and reads the name from `sni`; vless
             // needs the TLS switch and `servername`.

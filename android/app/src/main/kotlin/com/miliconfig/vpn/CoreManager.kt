@@ -220,6 +220,10 @@ object ConfigStore {
         val browserDialer: Boolean = false,
         /** Verify internet reachability before reporting this connection as connected. */
         val verifyConnection: Boolean = false,
+        /** Optional Aether carrier arguments (non-empty when engine == 'aether'). */
+        val aetherArgs: List<String> = emptyList(),
+        /** Local SOCKS5 port exposed by libaether.so. */
+        val aetherPort: Int = 1819,
     )
 
     fun save(context: Context, config: String, options: Options) {
@@ -239,6 +243,8 @@ object ConfigStore {
             .putString("psiphonConfig", options.psiphonConfig)
             .putBoolean("browserDialer", options.browserDialer)
             .putBoolean("verifyConnection", options.verifyConnection)
+            .putString("aetherArgs", options.aetherArgs.joinToString("\u001F"))
+            .putInt("aetherPort", options.aetherPort)
             .apply()
     }
 
@@ -272,6 +278,9 @@ object ConfigStore {
             psiphonConfig = prefs.getString("psiphonConfig", null),
             browserDialer = prefs.getBoolean("browserDialer", false),
             verifyConnection = prefs.getBoolean("verifyConnection", false),
+            aetherArgs = prefs.getString("aetherArgs", null)
+                ?.split('\u001F')?.filter { it.isNotEmpty() } ?: emptyList(),
+            aetherPort = prefs.getInt("aetherPort", 1819),
         )
     }
 }

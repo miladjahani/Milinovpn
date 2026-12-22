@@ -1,0 +1,190 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mili_vpn/models/mihomo_profile.dart';
+import 'package:mili_vpn/models/settings.dart';
+import 'package:mili_vpn/models/xray_subscription.dart';
+import 'package:mili_vpn/services/aether_config.dart';
+import 'package:mili_vpn/services/subscription_parser.dart';
+import 'package:mili_vpn/services/xray_config.dart';
+
+void main() {
+  group('AetherConfigBuilder & Xray Aether Bridge', () {
+    test('smart, stealth, double_hop and worker_hybrid presets emit exact CLI flags', () {
+      const smart = DeviceSettings(engine: 'aether', aetherPreset: 'smart');
+      final smartArgs = AetherConfigBuilder.buildArgs(smart);
+      expect(smartArgs, containsAll(['--bind', '127.0.0.1:1819', '--masque', '--balanced', '-4', '--quick-reconnect']));
+      expect(smartArgs, containsAll(['--exit-loc', '!IR,HK,CN,RU']));
+
+      const stealth = DeviceSettings(engine: 'aether', aetherPreset: 'stealth');
+      final stealthArgs = AetherConfigBuilder.buildArgs(stealth);
+      expect(stealthArgs, containsAll(['--masque', '--h2', '--verified']));
+
+      const doubleHop = DeviceSettings(engine: 'aether', aetherPreset: 'double_hop');
+      final dhArgs = AetherConfigBuilder.buildArgs(doubleHop);
+      expect(dhArgs, containsAll(['--gool', '--h2']));
+
+      const hybrid = DeviceSettings(engine: 'aether', aetherPreset: 'worker_hybrid');
+      final hybridArgs = AetherConfigBuilder.buildArgs(
+        hybrid,
+        upstreamSocksPort: AetherConfigBuilder.workerUpstreamPort,
+      );
+      expect(hybridArgs, containsAll(['--upstream', 'socks5://127.0.0.1:10832', '--h2', '--turbo']));
+    });
+
+    test('parseCommand decodes pasted aether CLI commands cleanly', () {
+      final patch = AetherConfigBuilder.parseCommand(
+        'aether --gool --h2 --ironclad --dual --peer 162.159.192.1:443',
+      );
+      expect(patch['preset'], 'custom');
+      expect(patch['protocol'], 'gool');
+      expect(patch['transport'], 'h2');
+      expect(patch['scan'], 'ironclad');
+      expect(patch['ipMode'], 'both');
+      expect(patch['peer'], '162.159.192.1:443');
+    });
+
+    test('XrayConfigBuilder.buildAether wires TUN -> Aether SOCKS5 + optional Worker upstream', () async {
+      const device = DeviceSettings(engine: 'aether', aetherPreset: 'worker_hybrid');
+      final builder = XrayConfigBuilder(
+        const Profile(),
+        device,
+        worker: const ActiveWorker(host: 'edge.example.workers.dev'),
+        uuid: '11111111-2222-3333-4444-555555555555',
+      );
+      final build = await builder.buildAether(
+        aetherPort: 1819,
+        useWorkerUpstream: true,
+      );
+      final outbounds = (build.config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final inbounds = (build.config['inbounds'] as List).cast<Map<String, dynamic>>();
+      expect(
+        outbounds.any((o) => o['tag'] == 'proxy' && o['protocol'] == 'socks'),
+        isTrue,
+      );
+      expect(
+        outbounds.any((o) => o['tag'] == 'aether-worker-upstream' && o['protocol'] == 'vless'),
+        isTrue,
+      );
+      expect(
+        inbounds.any((i) => i['tag'] == 'aether-upstream-in' && i['port'] == 10832),
+        isTrue,
+      );
+    });
+  });
+
+  group('XraySubscription parser & CF Quota Saver', () {
+    test('parses Base64 and plain URI subscriptions and Subscription-Userinfo headers', () {
+      const rawLinks = 'vless://11111111-2222-3333-4444-555555555555@1.2.3.4:443?type=ws&security=tls#DE-Node\n'
+          'trojan://secretpass@5.6.7.8:443?security=tls#NL-Trojan\n';
+      final b64 = base64Encode(utf8.encode(rawLinks));
+
+      final fromB64 = XraySubscription.parseBody(b64, subId: 's1');
+      expect(fromB64, hasLength(2));
+      expect(fromB64[0].name, 'DE-Node');
+      expect(fromB64[1].name, 'NL-Trojan');
+
+      final info = XraySubscription.parseUserInfo(
+        'upload=1048576; download=2097152; total=10737418240; expire=1800000000',
+      );
+      expect(info['upload'], 1048576);
+      expect(info['download'], 2097152);
+      expect(info['total'], 10737418240);
+      expect(info['expire'], 1800000000);
+    });
+
+    test('CF Quota Saver defaults keep lazy probes & non-concurrent dials', () {
+      const d = DeviceSettings();
+      expect(d.mihomoTcpConcurrent, isFalse);
+      expect(d.concordTcpConcurrent, isFalse);
+      expect(d.mihomoHealthInterval, 1800);
+      expect(d.concordHealthInterval, 1800);
+      expect(const VlessSettings().speedTestInterval, 600);
+
+      final yaml = MihomoConfigBuilder.build(const [
+        MihomoSubscription(id: 'sub1', name: 'Test', url: 'https://example.com/sub'),
+      ]);
+      expect(yaml, contains('tcp-concurrent: false'));
+      expect(yaml, isNot(contains('lazy: false')));
+    });
+
+    test('Concord and Mihomo subscriptions auto-enable ECH SNI-hiding on *.pages.dev & dialMode nodes', () {
+      const pagesUri = 'vless://11111111-2222-3333-4444-555555555555@104.16.132.229:443'
+          '?type=ws&security=tls&sni=my-edge.pages.dev&host=my-edge.pages.dev&path=%2Fws#CF-Pages';
+      final mihomoNodes = SubscriptionParser.parse(pagesUri, nativeConcord: false);
+      final concordNodes = SubscriptionParser.parse(pagesUri, nativeConcord: true);
+      expect(mihomoNodes, hasLength(1));
+      expect(concordNodes, hasLength(1));
+      expect(mihomoNodes.first.proxy['ip-version'], 'dual');
+      expect(mihomoNodes.first.proxy['client-fingerprint'], 'chrome');
+      final mEch = mihomoNodes.first.proxy['ech-opts'] as Map;
+      expect(mEch['enable'], isTrue);
+      expect(mEch['query-server-name'], 'cloudflare-ech.com');
+      expect(concordNodes.first.proxy['ech'], isTrue);
+
+      final rendered = SubscriptionParser.renderYaml(mihomoNodes);
+      expect(rendered, contains('ech-opts:'));
+      expect(rendered, contains('cloudflare-ech.com'));
+
+      final yaml = MihomoConfigBuilder.build(const [
+        MihomoSubscription(id: 'sub1', name: 'Pages', url: 'https://my-edge.pages.dev/sub'),
+      ]);
+      expect(yaml, contains('https://223.5.5.5/dns-query'));
+      expect(yaml, contains('https://1.1.1.1/dns-query'));
+    });
+ 
+    test('MiLi-Core SNI-Spoofing (dialMode) auto-activates on *.pages.dev across all protocols & Aether hybrid', () async {
+      const pagesWorker = ActiveWorker(host: 'edge-portal.pages.dev');
+      const uid = '11111111-2222-3333-4444-555555555555';
+
+      for (final proto in const ['vless_ws', 'vless_xhttp', 'trojan_ws', 'shadowsocks_ws']) {
+        final b = XrayConfigBuilder(
+          const Profile(),
+          DeviceSettings(workerProtocol: proto),
+          worker: pagesWorker,
+          uuid: uid,
+        );
+        final built = await b.build();
+        final outbounds = (built.config['outbounds'] as List).cast<Map<String, dynamic>>();
+        final proxyOuts = outbounds.where((o) => '${o['tag']}'.startsWith('proxy')).toList();
+        expect(proxyOuts, isNotEmpty, reason: 'protocol=$proto');
+        expect(
+          proxyOuts.first['streamSettings']?['sockopt']?['dialMode'],
+          'mili.auto.smart',
+          reason: 'protocol=$proto should auto-enable MiLi-Core SNI-Spoofing on *.pages.dev',
+        );
+      }
+
+      // Aether Worker-Hybrid also inherits MiLi-Core SNI-Spoofing on aether-worker-upstream.
+      final aetherBuilder = XrayConfigBuilder(
+        const Profile(),
+        const DeviceSettings(engine: 'aether', aetherPreset: 'worker_hybrid'),
+        worker: pagesWorker,
+        uuid: uid,
+      );
+      final aetherBuild = await aetherBuilder.buildAether(
+        aetherPort: 1819,
+        useWorkerUpstream: true,
+      );
+      final aOuts = (aetherBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final upstream = aOuts.firstWhere((o) => o['tag'] == 'aether-worker-upstream');
+      expect(upstream['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
+
+      // Xray Subscription *.pages.dev node also auto-activates MiLi-Core SNI-Spoofing.
+      const subNode = ChainProxy(
+        id: 'sub_pages',
+        name: 'Pages Sub',
+        link: 'vless://$uid@104.16.132.229:443?type=ws&security=tls&sni=edge-portal.pages.dev&host=edge-portal.pages.dev#Pages',
+      );
+      final subBuilder = XrayConfigBuilder(
+        const Profile(),
+        const DeviceSettings(connectionType: 'node'),
+        overrideNode: subNode,
+      );
+      final subBuild = await subBuilder.build();
+      final subOuts = (subBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final proxy = subOuts.firstWhere((o) => o['tag'] == 'proxy');
+      expect(proxy['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
+    });
+  });
+}

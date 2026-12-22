@@ -18,6 +18,8 @@ import '../desktop/system_proxy.dart';
 import '../desktop/windows_engines.dart';
 import '../models/cf_account.dart';
 import '../models/mihomo_profile.dart';
+import '../models/xray_subscription.dart';
+import '../services/aether_config.dart';
 import '../models/mihomo_routes.dart';
 import '../services/mihomo_controller.dart';
 import '../services/subscription_parser.dart';
@@ -60,6 +62,7 @@ class AppState extends ChangeNotifier {
   static const _kSecretAccounts = 'cloudflareAccounts';
   static const _kMihomoSubs = 'mihomoSubscriptions';
   static const _kConcordSubs = 'concordSubscriptions';
+  static const _kXraySubs = 'xraySubscriptions';
   static const _kMihomoRoutes = 'mihomoRoutes';
   static const _kUiStudio = 'ui_studio_prefs_v1';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
@@ -94,6 +97,8 @@ class AppState extends ChangeNotifier {
 
   /// Concord (Rust core) subscriptions, kept encrypted.
   List<MihomoSubscription> concordSubscriptions = [];
+  List<XraySubscription> xraySubscriptions = [];
+  ChainProxy? selectedXraySubNode;
 
   /// The Mihomo engine's routes (AI, streaming, development, social, global),
   /// each with its own node. Not secret: it holds names and domains only.
@@ -167,7 +172,7 @@ class AppState extends ChangeNotifier {
       deployments.any((entry) => entry.deployment.type == type);
 
   /// All Workers and Pages deployments for the active account, used to populate
-  /// Concord & Mihomo's concurrent Bowel multi-egress node pool.
+  /// Concord & Mihomo's concurrent multi-egress node pool.
   List<ActiveWorker> get accountWorkers {
     final s = selected;
     if (s == null) return const [];
@@ -340,6 +345,7 @@ class AppState extends ChangeNotifier {
   bool get isMihomo => engine == 'mihomo';
   bool get isConcord => engine == 'concord';
   bool get isClashLike => engine == 'mihomo' || engine == 'concord';
+  bool get isAether => engine == 'aether';
 
   static bool _isClashEngine(String? id) => id == 'mihomo' || id == 'concord';
 
@@ -642,6 +648,64 @@ class AppState extends ChangeNotifier {
     concordSubscriptions.where((s) => s.id != id).toList(growable: false),
   );
 
+  Future<void> saveXraySubscriptions(List<XraySubscription> items) async {
+    xraySubscriptions = List.unmodifiable(items);
+    notifyListeners();
+    try {
+      await _secrets.write(
+        key: _kXraySubs,
+        value: XraySubscription.encodeList(xraySubscriptions),
+      );
+    } catch (_) {}
+  }
+
+  Future<XraySubscription> addXraySubscription({
+    required String name,
+    required String url,
+  }) async {
+    final id = 'xs_${DateTime.now().millisecondsSinceEpoch}';
+    final draft = XraySubscription(
+      id: id,
+      name: name.trim().isEmpty ? (Uri.tryParse(url)?.host ?? 'Xray Sub') : name.trim(),
+      url: url.trim(),
+    );
+    final fetched = await XraySubscription.fetch(draft);
+    await saveXraySubscriptions([...xraySubscriptions, fetched]);
+    return fetched;
+  }
+
+  Future<void> refreshXraySubscriptions({String? id}) async {
+    if (xraySubscriptions.isEmpty) return;
+    final updated = <XraySubscription>[];
+    for (final s in xraySubscriptions) {
+      if (id != null && s.id != id) {
+        updated.add(s);
+        continue;
+      }
+      try {
+        updated.add(await XraySubscription.fetch(s));
+      } catch (_) {
+        updated.add(s);
+      }
+    }
+    await saveXraySubscriptions(updated);
+  }
+
+  Future<void> removeXraySubscription(String id) async {
+    if (selectedXraySubNode != null && selectedXraySubNode!.id.startsWith('xsub_${id}_')) {
+      selectedXraySubNode = null;
+    }
+    await saveXraySubscriptions(
+      xraySubscriptions.where((s) => s.id != id).toList(growable: false),
+    );
+  }
+
+  Future<void> selectXraySubNode(ChainProxy node) async {
+    selectedXraySubNode = node;
+    await updateDevice('connection.type', 'node');
+    notifyListeners();
+  }
+
   void _pruneStaleProviderInfo() {
     final activeUrls = <String>{
       for (final s in mihomoSubscriptions) s.url,
@@ -700,7 +764,7 @@ class AppState extends ChangeNotifier {
           before.mode == MihomoRouteMode.direct || before.mode == MihomoRouteMode.reject;
       final afterDirectOrReject =
           after.mode == MihomoRouteMode.direct || after.mode == MihomoRouteMode.reject;
-      // Bowel zero-reload rule: switching between auto & manual only moves the
+      // Zero-reload rule: switching between auto & manual only moves the
       // category's live selector; only direct/reject or rule/enabled changes reload.
       if (before.enabled != after.enabled ||
           before.preset != after.preset ||
@@ -718,7 +782,7 @@ class AppState extends ChangeNotifier {
     return false;
   }
 
-  /// Bowel followPolicies equivalent: pushes every category's strategy/node
+  /// Live policy sync: pushes every category's strategy/node
   /// choice to its live `select` group with ZERO core reload and ZERO disconnect.
   Future<void> _applyMihomoRouteSelections() async {
     if (!isConnected || !_isClashEngine(runningEngine)) return;
@@ -1005,6 +1069,7 @@ class AppState extends ChangeNotifier {
     device,
     worker: worker,
     uuid: workerUuid,
+    overrideNode: selectedXraySubNode,
     defaultPrivateDnsServers: defaultPrivateDnsServers,
   );
 
@@ -1158,6 +1223,9 @@ class AppState extends ChangeNotifier {
       );
       concordSubscriptions = MihomoSubscription.decodeList(
         await _secrets.read(key: _kConcordSubs),
+      );
+      xraySubscriptions = XraySubscription.decodeList(
+        await _secrets.read(key: _kXraySubs),
       );
     } catch (_) {
       // A locked keystore must not block the rest of the app.
@@ -1532,6 +1600,55 @@ class AppState extends ChangeNotifier {
     status = VpnStatus.connecting;
     notifyListeners();
     try {
+      if (isAether) {
+        if (!await VpnChannel.prepare(vpn: !proxyMode)) {
+          throw StateError('VPN permission denied');
+        }
+        final eff = AetherConfigBuilder.resolveProfile(device);
+        final useWorkerUpstream =
+            eff.upstreamWorker && worker != null && workerUuid != null;
+        final build = await builder.buildAether(
+          aetherPort: device.aetherPort,
+          useWorkerUpstream: useWorkerUpstream,
+        );
+        final aetherArgs = AetherConfigBuilder.buildArgs(
+          device,
+          bindPort: device.aetherPort,
+          upstreamSocksPort:
+              useWorkerUpstream ? AetherConfigBuilder.workerUpstreamPort : null,
+        );
+        final inbounds = (build.config['inbounds'] as List?) ?? const [];
+        bool hasIn(String tag) => inbounds.any((i) => i is Map && i['tag'] == tag);
+        final exit = const ['psiphon', 'tor']
+            .where((name) => hasIn('$name-in'))
+            .firstOrNull;
+        await VpnChannel.start(
+          config: build.config,
+          remark: [
+            'Aether',
+            eff.protocol.toUpperCase(),
+            if (useWorkerUpstream) 'CF-Hybrid',
+            if (exit != null) XrayConfigBuilder.exitLabel(ExitNode.values.byName(exit)),
+            if (proxyMode) 'Proxy',
+          ].join(' · '),
+          perAppMode: device.perAppMode.name,
+          apps: device.perAppApps,
+          mtu: device.mtu,
+          appendHttpProxy: device.appendHttpProxy,
+          proxyOnly: proxyMode,
+          exit: exit,
+          exitDirect: false,
+          exitRegion: device.exitRegion,
+          torBridge: device.torBridge,
+          torCustomBridges: profile.tor.bridges,
+          psiphonConfig: null,
+          browserDialer: false,
+          verifyConnection: true,
+          aetherArgs: aetherArgs,
+          aetherPort: device.aetherPort,
+        );
+        return;
+      }
       if (isClashLike) {
         final concord = isConcord;
         final subs = concord ? concordSubscriptions : mihomoSubscriptions;

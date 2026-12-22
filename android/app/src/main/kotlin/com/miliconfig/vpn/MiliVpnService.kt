@@ -143,6 +143,7 @@ class MiliVpnService : VpnService() {
 
     override fun onRevoke() {
         stopRequested = true
+        AetherProcess.stop()
         ExitProcess.stop()
         BrowserDialer.stop()
         try {
@@ -208,6 +209,7 @@ class MiliVpnService : VpnService() {
             if (options.proxyOnly) {
                 // Proxy mode: no TUN device; fd 0 tells the library not to use one.
                 CoreManager.controller.start(config, 0)
+                startAether(options)
                 startExit(options)
                 onCoreStarted(options)
                 return
@@ -238,6 +240,7 @@ class MiliVpnService : VpnService() {
             tun = fd
 
             CoreManager.controller.start(config, fd.fd)
+            startAether(options)
             startExit(options)
             onCoreStarted(options)
         } catch (e: Exception) {
@@ -255,6 +258,15 @@ class MiliVpnService : VpnService() {
      * Xray's psiphon-in / tor-in inbound (the Psiphon / Tor types connect directly). Blocks
      * until it's ready (the state stays Connecting).
      */
+    private fun startAether(options: ConfigStore.Options) {
+        if (options.aetherArgs.isEmpty()) return
+        AetherProcess.onExit = { message ->
+            Log.w(TAG, "Aether stopped: $message")
+            dispatchToWorker { if (CoreManager.state != CoreManager.State.DISCONNECTED) fail(message) }
+        }
+        AetherProcess.start(this, options.aetherPort, options.aetherArgs)
+    }
+
     private fun startExit(options: ConfigStore.Options) {
         val exit = options.exit ?: return
         ExitProcess.onExit = { message ->

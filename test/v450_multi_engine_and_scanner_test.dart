@@ -26,7 +26,7 @@ void main() {
     });
   });
 
-  group('v4.5.0 Multi-Engine Routing, QUIC block & Bowel defaults', () {
+  group('v4.5.0 Multi-Engine Routing, QUIC block & multi-egress defaults', () {
     test('QUIC UDP:443 block is enabled by default in routing settings', () {
       const profile = Profile();
       expect(profile.routing.block.isOn('quic'), isTrue);
@@ -44,7 +44,7 @@ void main() {
       }
     });
 
-    test('MihomoRoutes.defaults emits Bowel category groups with auto-select default & failover', () {
+    test('MihomoRoutes.defaults emits category groups with auto-select default & failover', () {
       final yaml = ConcordConfigBuilder.build(const [], connection: const ConcordConnection(
         entries: [
           {'name': 'CONCORD-WORKER-1', 'type': 'vless', 'server': '104.18.10.20', 'port': 443},
