@@ -16,6 +16,7 @@ import '../services/vpn_channel.dart';
 import '../services/xray_config.dart';
 import '../state/app_state.dart';
 import 'about_page.dart';
+import 'aether_settings_page.dart';
 import 'bettbox_widgets.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
@@ -590,10 +591,14 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
       'engine' => _InfoCard(
         title: _cardMeta(id).$1,
         icon: _cardMeta(id).$2,
-        value: state.isConcord
+        value: state.isAether
+            ? 'Aether'
+            : state.isConcord
             ? 'Concord'
             : (state.isMihomo ? 'Mihomo' : 'Xray'),
-        detail: state.isConcord
+        detail: state.isAether
+            ? 'MASQUE · ${state.device.aetherPreset.toUpperCase()}'
+            : state.isConcord
             ? MiliLocale.t(
                 '${state.concordSubscriptions.length} اشتراک · Rust',
                 '${state.concordSubscriptions.length} subs · Rust',
@@ -1593,7 +1598,9 @@ class _ConnectionCard extends StatelessWidget {
     final elapsed = state.connectedAt == null
         ? MiliLocale.t('آماده اتصال', 'Ready to connect')
         : formatDuration(DateTime.now().difference(state.connectedAt!));
-    final mode = state.isConcord
+    final mode = state.isAether
+        ? 'Aether · ${state.device.aetherPreset.toUpperCase()}'
+        : state.isConcord
         ? 'Concord · ${state.concordSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
         : state.isMihomo
         ? 'Mihomo · ${state.mihomoSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
@@ -1628,7 +1635,9 @@ class _ConnectionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      state.isConcord
+                      state.isAether
+                          ? MiliLocale.t('هسته Aether', 'Aether core')
+                          : state.isConcord
                           ? MiliLocale.t('هسته Concord', 'Concord core')
                           : state.isMihomo
                           ? MiliLocale.t('هسته Mihomo', 'Mihomo core')
@@ -1902,7 +1911,12 @@ class _ConnectionCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            state.isConcord
+                            state.isAether
+                                ? MiliLocale.t(
+                                    'تنظیمات و پریست‌های Aether',
+                                    'Aether presets & settings',
+                                  )
+                                : state.isConcord
                                 ? MiliLocale.t(
                                     'اشتراک‌ها و نودهای Concord',
                                     'Concord subs & nodes',
@@ -3322,12 +3336,16 @@ Future<void> _showQuickRouteSheet(
                     ('xray', 'Xray', Symbols.bolt_rounded),
                     ('concord', 'Concord', Symbols.memory_rounded),
                     ('mihomo', 'Mihomo', Symbols.hub_rounded),
+                    ('aether', 'Aether', Symbols.auto_awesome_rounded),
                   ])
                     pill(
                       label: label,
                       icon: icon,
                       selected: state.engine == id,
-                      onTap: () => unawaited(state.setEngine(id)),
+                      onTap: () {
+                        unawaited(state.setEngine(id));
+                        setSheetState(() {});
+                      },
                     ),
                 ],
               ),
@@ -3344,6 +3362,41 @@ Future<void> _showQuickRouteSheet(
                 ),
               ),
               const SizedBox(height: 8),
+              if (state.engine == 'aether')
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (presetId, label, icon) in [
+                      ('smart', MiliLocale.t('هوشمند', 'Smart'), Symbols.auto_awesome_rounded),
+                      ('h3_turbo', 'H3 QUIC', Symbols.speed_rounded),
+                      ('stealth', MiliLocale.t('ضدفیلتر H2', 'Stealth H2'), Symbols.shield_rounded),
+                      ('double_hop', MiliLocale.t('دوپله Gool', 'Double-Hop'), Symbols.hub_rounded),
+                      ('worker_hybrid', MiliLocale.t('ورکر ترکیبی', 'Worker Hybrid'), Symbols.cloud_sync_rounded),
+                    ])
+                      pill(
+                        label: label,
+                        icon: icon,
+                        selected: state.device.aetherPreset == presetId,
+                        onTap: () {
+                          unawaited(state.updateDevice('aether.preset', presetId));
+                          setSheetState(() {});
+                        },
+                      ),
+                    pill(
+                      label: MiliLocale.t('تنظیمات Aether', 'Aether settings'),
+                      icon: Symbols.tune_rounded,
+                      selected: false,
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const AetherSettingsPage()),
+                        );
+                      },
+                    ),
+                  ],
+                )
+              else
               Wrap(
                 spacing: 8,
                 runSpacing: 8,

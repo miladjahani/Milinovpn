@@ -120,7 +120,7 @@ void main() {
       final mEch = mihomoNodes.first.proxy['ech-opts'] as Map;
       expect(mEch['enable'], isTrue);
       expect(mEch['query-server-name'], 'cloudflare-ech.com');
-      expect(mihomoNodes.first.proxy['dial-mode'], 'mili.auto.smart');
+      expect(mihomoNodes.first.proxy['dial-mode'], 'mili.auto.cf');
       expect(concordNodes.first.proxy['ech'], isTrue);
       expect(concordNodes.first.proxy.containsKey('dial-mode'), isFalse);
 
@@ -158,7 +158,7 @@ void main() {
         expect(proxyOuts, isNotEmpty, reason: 'protocol=$proto');
         expect(
           proxyOuts.first['streamSettings']?['sockopt']?['dialMode'],
-          'mili.auto.smart',
+          'mili.auto.cf',
           reason: 'protocol=$proto should auto-enable MiLi-Core SNI-Spoofing on *.pages.dev',
         );
       }
@@ -176,7 +176,7 @@ void main() {
       );
       final aOuts = (aetherBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
       final upstream = aOuts.firstWhere((o) => o['tag'] == 'aether-worker-upstream');
-      expect(upstream['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
+      expect(upstream['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.cf');
 
       // Xray Subscription *.pages.dev node also auto-activates MiLi-Core SNI-Spoofing.
       const subNode = ChainProxy(
@@ -192,7 +192,7 @@ void main() {
       final subBuild = await subBuilder.build(ConnectionMode.node);
       final subOuts = (subBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
       final proxy = subOuts.firstWhere((o) => o['tag'] == 'proxy');
-      expect(proxy['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
+      expect(proxy['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.cf');
     });
   });
 }

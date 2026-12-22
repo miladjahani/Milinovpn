@@ -527,7 +527,9 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        state.isConcord
+                        state.isAether
+                            ? MiliLocale.t('هسته Aether · MASQUE H3/H2 و ورکر ترکیبی', 'Aether core · MASQUE H3/H2 & Worker Hybrid')
+                            : state.isConcord
                             ? MiliLocale.t('هسته Concord · انتخاب سریع نود', 'Concord core · Quick node switch')
                             : state.isMihomo
                             ? MiliLocale.t('هسته Mihomo · انتخاب سریع نود', 'Mihomo core · Quick node switch')
@@ -602,6 +604,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     ('xray', 'Xray', Symbols.bolt_rounded),
                     ('concord', 'Concord', Symbols.hub_rounded),
                     ('mihomo', 'Mihomo', Symbols.route_rounded),
+                    ('aether', 'Aether', Symbols.auto_awesome_rounded),
                   ])
                     Expanded(
                       child: GestureDetector(
@@ -612,7 +615,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 200),
                           curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
                           decoration: BoxDecoration(
                             color: state.engine == entry.$1
                                 ? scheme.primaryContainer
@@ -624,22 +627,26 @@ class _NodesHubTabState extends State<NodesHubTab> {
                             children: [
                               Icon(
                                 entry.$3,
-                                size: 15,
+                                size: 14,
                                 color: state.engine == entry.$1
                                     ? scheme.primary
                                     : scheme.onSurfaceVariant,
                               ),
-                              const SizedBox(width: 5),
-                              Text(
-                                entry.$2,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: state.engine == entry.$1
-                                      ? FontWeight.w800
-                                      : FontWeight.w600,
-                                  color: state.engine == entry.$1
-                                      ? scheme.primary
-                                      : scheme.onSurfaceVariant,
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  entry.$2,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: state.engine == entry.$1
+                                        ? FontWeight.w800
+                                        : FontWeight.w600,
+                                    color: state.engine == entry.$1
+                                        ? scheme.primary
+                                        : scheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                             ],

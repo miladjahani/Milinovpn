@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../services/aether_config.dart';
 import '../services/subscription_exporter.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
@@ -35,7 +36,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
     super.didChangeDependencies();
     if (_config == null) {
       final init = widget.initialEngine;
-      if (init == 'xray' || init == 'mihomo' || init == 'concord') {
+      if (init == 'xray' || init == 'mihomo' || init == 'concord' || init == 'aether') {
         _selectedFormat = init!;
       }
       _load(_selectedFormat);
@@ -96,6 +97,22 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
           _config = Future<String>.value(
             state.buildConcordConfig(connection: own),
           );
+        case 'aether':
+          final eff = AetherConfigBuilder.resolveProfile(state.device);
+          final useUpstream =
+              eff.upstreamWorker && worker != null && uuid != null;
+          final args = AetherConfigBuilder.buildArgs(
+            state.device,
+            upstreamSocksPort: useUpstream
+                ? AetherConfigBuilder.workerUpstreamPort
+                : null,
+          );
+          _config = Future<String>.value(
+            '# Aether (${eff.protocol.toUpperCase()} · ${eff.transport.toUpperCase()} · ${eff.scan})
+'
+            'aether ${args.join(' ')}
+',
+          );
         case 'xray':
         default:
           _config = state.buildConfig().then(
@@ -112,6 +129,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
     'singbox' => 'miliconfig-singbox.json',
     'mihomo' => 'miliconfig-mihomo.yaml',
     'concord' => 'miliconfig-concord.yaml',
+    'aether' => 'miliconfig-aether.txt',
     _ => 'miliconfig-xray.json',
   };
 
@@ -139,6 +157,10 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
     'concord' => MiliLocale.t(
       'خروجی خام هسته داخلی Concord (Rust)',
       'Raw internal Concord (Rust) core YAML',
+    ),
+    'aether' => MiliLocale.t(
+      'دستور و پرچم‌های فعال هسته Aether (Rust + quiche)',
+      'Active Aether (Rust + quiche) CLI command & flags',
     ),
     _ => MiliLocale.t(
       'خروجی خام هسته داخلی Xray (v26)',
@@ -205,6 +227,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
       ('xray', 'Xray Raw'),
       ('mihomo', 'Mihomo Raw'),
       ('concord', 'Concord Raw'),
+      ('aether', 'Aether CLI'),
     ];
 
     return Scaffold(

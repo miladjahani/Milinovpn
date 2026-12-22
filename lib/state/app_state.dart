@@ -1652,6 +1652,7 @@ class AppState extends ChangeNotifier {
           aetherArgs: aetherArgs,
           aetherPort: device.aetherPort,
         );
+        _activeEngine = 'aether';
         return;
       }
       if (isClashLike) {
@@ -2909,8 +2910,8 @@ class AppState extends ChangeNotifier {
         onTimeout: () => null,
       );
 
-      if (isClashLike) {
-        final label = isConcord ? 'Concord' : 'Mihomo';
+      if (isClashLike || isAether) {
+        final label = isAether ? 'Aether' : (isConcord ? 'Concord' : 'Mihomo');
         _setEasyStage(EasyStage.connecting, label);
         await connect();
         if (await _waitForConnected(const Duration(seconds: 30))) {

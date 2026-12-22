@@ -474,7 +474,7 @@ class ConcordConnection {
           sn.endsWith('.pages.dev') ||
           h.endsWith('.workers.dev') ||
           sn.endsWith('.workers.dev')) {
-        return 'mili.auto.smart';
+        return 'mili.auto.cf';
       }
       return null;
     }

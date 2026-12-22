@@ -1000,16 +1000,50 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
-              child: FilledButton.icon(
-                icon: const Icon(Symbols.add_circle_rounded),
-                label: Text(
-                  _protocol == ScanProtocol.warp
-                      ? 'Add to endpoints'
-                      : _protocol.isMasque
-                      ? 'Add to endpoints'
-                      : 'Add to clean IPs',
-                ),
-                onPressed: () => _install(state),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    icon: const Icon(Symbols.add_circle_rounded),
+                    label: Text(
+                      _protocol == ScanProtocol.warp
+                          ? 'Add to endpoints'
+                          : _protocol.isMasque
+                          ? 'Add to endpoints'
+                          : 'Add to clean IPs',
+                    ),
+                    onPressed: () => _install(state),
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Symbols.auto_awesome_rounded),
+                    label: Text(
+                      MiliLocale.t('اعمال به Aether Peer', 'Set as Aether Peer'),
+                    ),
+                    onPressed: () async {
+                      final picked = _results
+                          .where((r) => _selectedResults.contains(r.ip))
+                          .firstOrNull ?? _results.firstOrNull;
+                      if (picked == null) return;
+                      final p = picked.port ?? _resultPort ?? _port;
+                      final peer = picked.ip.contains(':') && !picked.ip.startsWith('[')
+                          ? '[${picked.ip}]:$p'
+                          : '${picked.ip}:$p';
+                      await state.updateDevice('aether.peer', peer);
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            MiliLocale.t(
+                              'آدرس $peer به عنوان Aether Peer ثبت شد',
+                              'Set $peer as Aether Peer',
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ],

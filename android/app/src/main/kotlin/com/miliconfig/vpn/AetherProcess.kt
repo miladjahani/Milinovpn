@@ -54,6 +54,7 @@ object AetherProcess {
         val dataDir = File(context.filesDir, "aether-data").apply { mkdirs() }
         val cmd = mutableListOf(bin.absolutePath).apply { addAll(args) }
         Log.i(TAG, "Starting Aether: ${args.joinToString(" ")}")
+        CoreLog.append(context, CoreLog.XRAY, "[Aether] Starting: ${args.joinToString(" ")}")
         CoreManager.setDetail("Aether · Starting…")
 
         val pb = ProcessBuilder(cmd)
@@ -76,6 +77,7 @@ object AetherProcess {
                         val text = line?.trim().orEmpty()
                         if (text.isEmpty()) continue
                         Log.d(TAG, text)
+                        CoreLog.append(context, CoreLog.XRAY, "[Aether] $text")
                         synchronized(lastLines) {
                             if (lastLines.size >= 8) lastLines.removeFirst()
                             lastLines.addLast(text)

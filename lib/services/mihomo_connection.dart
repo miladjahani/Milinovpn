@@ -383,7 +383,7 @@ class MihomoConnection {
           sn.endsWith('.pages.dev') ||
           h.endsWith('.workers.dev') ||
           sn.endsWith('.workers.dev')) {
-        return 'mili.auto.smart';
+        return 'mili.auto.cf';
       }
       return null;
     }
@@ -409,7 +409,7 @@ class MihomoConnection {
                 (security == 'tls' || uri.protocol == 'trojan') &&
                 (sni.toLowerCase().endsWith('.pages.dev') ||
                     sni.toLowerCase().endsWith('.workers.dev')))
-            ? 'mili.auto.smart'
+            ? 'mili.auto.cf'
             : null;
 
     Map<String, Object?> transport() {

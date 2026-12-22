@@ -1423,6 +1423,7 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
                             ? country.toUpperCase()
                             : MiliLocale.t('مقصد', 'Exit'));
                   final engineLabel = switch (state.runningEngine) {
+                    'aether' => 'Aether Rust',
                     'concord' => 'Concord Rust',
                     'mihomo' => 'Mihomo',
                     _ => 'Xray MiLi-Core',

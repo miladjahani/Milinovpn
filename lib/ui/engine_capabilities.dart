@@ -117,6 +117,7 @@ class EngineCapabilities {
 
   /// Human-readable display name for an engine ID.
   static String displayName(String engine) => switch (engine) {
+    'aether' => 'Aether',
     'concord' => 'Concord',
     'mihomo' => 'Mihomo',
     _ => 'Xray',

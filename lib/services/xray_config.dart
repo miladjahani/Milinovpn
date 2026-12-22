@@ -561,35 +561,23 @@ class XrayConfigBuilder {
     if (useWorkerUpstream && worker != null && uuid != null) {
       final w = worker!;
       final host = w.customDomain ?? w.host;
-      final addr = _vless.cleanIps.isNotEmpty ? _vless.cleanIps.first.trim() : host;
+      final addrs = _addressesFor(host, false);
+      final addr = addrs.isNotEmpty ? addrs.first : host;
       final port = _vless.ports.isNotEmpty ? _vless.ports.first : 443;
-      outbounds.add({
-        'tag': 'aether-worker-upstream',
-        'protocol': 'vless',
-        'settings': {
-          'address': addr,
-          'port': port,
-          'id': uuid,
-          'encryption': 'none',
-        },
-        'streamSettings': {
-          'network': 'ws',
-          'wsSettings': {'host': host, 'path': '${_wsPath()}?ed=2560'},
-          'security': 'tls',
-          'tlsSettings': {
-            'serverName': host,
-            'fingerprint': _vless.tlsFingerprint,
-            'alpn': ['http/1.1'],
-          },
-          if (_isDomain(addr) || _resolveDialMode(host: host, sni: host) != null)
-            'sockopt': _sockopt(
-              happyEyeballs: _isDomain(addr),
-              tcpFastOpen: _vless.enableTcpFastOpen,
-              domainStrategy: _isDomain(addr) ? 'UseIP' : null,
-              dialMode: _resolveDialMode(host: host, sni: host),
-            ),
-        },
-      });
+      final firstProxyIp = _vless.proxyIps
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .firstOrNull;
+      outbounds.add(
+        _wsOutbound(
+          'aether-worker-upstream',
+          addr,
+          port,
+          host,
+          false,
+          proxyIp: firstProxyIp,
+        ),
+      );
       workerInbound = {
         'tag': 'aether-upstream-in',
         'listen': '127.0.0.1',
@@ -607,6 +595,7 @@ class XrayConfigBuilder {
     final config = await _buildConfig(
       outbounds: outbounds,
       isBalancer: false,
+      isWarp: true,
       outboundAddrs: const [],
     );
     if (workerInbound != null && workerRule != null) {
@@ -2214,7 +2203,7 @@ class XrayConfigBuilder {
           sn.endsWith('.pages.dev') ||
           h.endsWith('.workers.dev') ||
           sn.endsWith('.workers.dev')) {
-        return 'mili.auto.smart';
+        return 'mili.auto.cf';
       }
       return null;
     }

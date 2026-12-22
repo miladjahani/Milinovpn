@@ -441,7 +441,7 @@ class SubscriptionParser {
     if (!nativeConcord) {
       proxy.putIfAbsent(
         'dial-mode',
-        () => explicitDialMode ?? 'mili.auto.smart',
+        () => explicitDialMode ?? 'mili.auto.cf',
       );
     } else {
       proxy['ech'] = true;

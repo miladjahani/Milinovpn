@@ -3,6 +3,7 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../services/aether_config.dart';
 import '../state/app_state.dart';
+import 'config_view_page.dart';
 import 'mili_i18n.dart';
 
 /// Material 3 Expressive configuration page for the Aether (Rust + quiche) core.
@@ -74,6 +75,17 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(MiliLocale.t('تنظیمات هسته Aether', 'Aether Core Settings')),
+        actions: [
+          IconButton(
+            tooltip: MiliLocale.t('مشاهده دستور و کانفیگ خام', 'View raw CLI & config'),
+            icon: const Icon(Symbols.code_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const ConfigViewPage(initialEngine: 'aether'),
+              ),
+            ),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -93,10 +105,17 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
             children: [
               _PresetChip(
                 label: MiliLocale.t('هوشمند خودکار', 'Smart Auto'),
-                subtitle: 'MASQUE · Balanced',
+                subtitle: 'MASQUE · Auto H3/H2',
                 icon: Symbols.auto_awesome_rounded,
                 selected: d.aetherPreset == 'smart',
                 onTap: () => state.updateDevice('aether.preset', 'smart'),
+              ),
+              _PresetChip(
+                label: MiliLocale.t('سرعت بالا (H3 QUIC)', 'H3 QUIC'),
+                subtitle: 'HTTP/3 UDP · Balanced',
+                icon: Symbols.speed_rounded,
+                selected: d.aetherPreset == 'h3_turbo',
+                onTap: () => state.updateDevice('aether.preset', 'h3_turbo'),
               ),
               _PresetChip(
                 label: MiliLocale.t('ضدفیلتر شدید (ایران)', 'Stealth H2'),

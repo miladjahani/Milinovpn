@@ -1572,6 +1572,17 @@ class _EngineChoiceState extends State<_EngineChoice> {
             'Multi-route smart core: Worker, WARP, Proton & per-app/category routes',
           ),
         ),
+        const SizedBox(height: 8),
+        option(
+          value: 'aether',
+          label: 'Aether · MASQUE/H3',
+          badge: MiliLocale.t('ضدفیلتر', 'Anti-DPI'),
+          icon: Symbols.auto_awesome_rounded,
+          hint: MiliLocale.t(
+            'هسته Rust با MASQUE H3/H2، Gool دوپله، ترکیب با ورکر کلودفلر و محافظ AI',
+            'Rust core with MASQUE H3/H2, Gool double-hop, CF Worker Hybrid & AI-Safe guard',
+          ),
+        ),
       ],
     );
   }

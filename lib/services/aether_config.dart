@@ -18,6 +18,12 @@ class AetherConfigBuilder {
       scan: 'balanced',
       upstreamWorker: false,
     ),
+    'h3_turbo': (
+      protocol: 'masque',
+      transport: 'h3',
+      scan: 'balanced',
+      upstreamWorker: false,
+    ),
     'stealth': (
       protocol: 'masque',
       transport: 'h2',

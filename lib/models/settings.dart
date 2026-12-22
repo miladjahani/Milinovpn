@@ -561,7 +561,7 @@ class VlessSettings {
 
   /// MiLi-Core zero-copy SNI-Spoofing mode (`auto`, `off`, `mili.auto.smart`,
   /// `mili.auto.cf`, `mili.auto.ir`, `mili.auto.global`, `mili.<domain>`, or
-  /// `Decoy222.<domain>`). `auto` activates `mili.auto.smart` automatically on
+  /// `Decoy222.<domain>`). `auto` activates `mili.auto.cf` automatically on
   /// `*.pages.dev` and `*.workers.dev` across all protocols.
   final String dialMode;
 

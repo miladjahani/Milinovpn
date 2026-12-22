@@ -206,10 +206,13 @@ class MiliVpnService : VpnService() {
             // Before the exit, which may connect through it.
             if (options.browserDialer) BrowserDialer.start(this)
 
+            val aetherNeedsXrayFirst = options.aetherArgs.contains("--upstream")
+
             if (options.proxyOnly) {
                 // Proxy mode: no TUN device; fd 0 tells the library not to use one.
+                if (!aetherNeedsXrayFirst) startAether(options)
                 CoreManager.controller.start(config, 0)
-                startAether(options)
+                if (aetherNeedsXrayFirst) startAether(options)
                 startExit(options)
                 onCoreStarted(options)
                 return
@@ -239,8 +242,9 @@ class MiliVpnService : VpnService() {
                 ?: throw IllegalStateException("VPN permission was not granted")
             tun = fd
 
+            if (!aetherNeedsXrayFirst) startAether(options)
             CoreManager.controller.start(config, fd.fd)
-            startAether(options)
+            if (aetherNeedsXrayFirst) startAether(options)
             startExit(options)
             onCoreStarted(options)
         } catch (e: Exception) {
@@ -540,6 +544,7 @@ class MiliVpnService : VpnService() {
         tick?.cancel(false)
         tick = null
         TrafficMeter.reset()
+        AetherProcess.stop()
         ExitProcess.stop()
         BrowserDialer.stop()
         try {
