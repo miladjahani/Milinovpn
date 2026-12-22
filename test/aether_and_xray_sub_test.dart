@@ -14,15 +14,19 @@ void main() {
       const smart = DeviceSettings(engine: 'aether', aetherPreset: 'smart');
       final smartArgs = AetherConfigBuilder.buildArgs(smart);
       expect(smartArgs, containsAll(['--bind', '127.0.0.1:1819', '--masque', '--balanced', '-4', '--quick-reconnect']));
-      expect(smartArgs, containsAll(['--exit-loc', '!IR,HK,CN,RU']));
+      expect(smartArgs, isNot(contains('--exit-loc')));
+
+      // Single-hop skips AI-Safe Exit even when enabled to prevent reconnect loops.
+      const smartAiSafe = DeviceSettings(engine: 'aether', aetherPreset: 'smart', aetherAiSafeExit: true);
+      expect(AetherConfigBuilder.buildArgs(smartAiSafe), isNot(contains('--exit-loc')));
 
       const stealth = DeviceSettings(engine: 'aether', aetherPreset: 'stealth');
       final stealthArgs = AetherConfigBuilder.buildArgs(stealth);
       expect(stealthArgs, containsAll(['--masque', '--h2', '--verified']));
 
-      const doubleHop = DeviceSettings(engine: 'aether', aetherPreset: 'double_hop');
+      const doubleHop = DeviceSettings(engine: 'aether', aetherPreset: 'double_hop', aetherAiSafeExit: true);
       final dhArgs = AetherConfigBuilder.buildArgs(doubleHop);
-      expect(dhArgs, containsAll(['--gool', '--h2']));
+      expect(dhArgs, containsAll(['--gool', '--h2', '--exit-loc', '!IR,HK,CN,RU']));
 
       const hybrid = DeviceSettings(engine: 'aether', aetherPreset: 'worker_hybrid');
       final hybridArgs = AetherConfigBuilder.buildArgs(

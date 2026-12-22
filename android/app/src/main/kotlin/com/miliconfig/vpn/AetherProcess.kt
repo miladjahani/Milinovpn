@@ -8,7 +8,6 @@ import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Runs the bundled native `libaether.so` (Rust + quiche MASQUE/WARP/Gool/MiM engine)
@@ -17,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object AetherProcess {
     private const val TAG = "MiliAether"
-    private const val STARTUP_TIMEOUT_MS = 60_000L
+    private const val STARTUP_TIMEOUT_MS = 45_000L
 
     @Volatile
     private var proc: Process? = null
@@ -69,8 +68,6 @@ object AetherProcess {
         val started = pb.start()
         proc = started
 
-        val isMultiHop = args.any { it == "--gool" || it == "--mim" || it == "--gool-classic" }
-        val tunnelReady = AtomicBoolean(false)
         val lastLines = ArrayDeque<String>(8)
         val t = Thread({
             try {
@@ -85,13 +82,9 @@ object AetherProcess {
                             if (lastLines.size >= 8) lastLines.removeFirst()
                             lastLines.addLast(text)
                         }
-                        if (text.contains("socks5 server listening", ignoreCase = true) ||
-                            (!isMultiHop && text.contains("exposing socks5", ignoreCase = true))
-                        ) {
-                            tunnelReady.set(true)
-                        }
                         when {
-                            tunnelReady.get() ->
+                            text.contains("listening", ignoreCase = true) ||
+                                text.contains("socks5", ignoreCase = true) ->
                                 CoreManager.setDetail("Aether · Ready")
                             text.contains("scan", ignoreCase = true) ||
                                 text.contains("probing", ignoreCase = true) ->
@@ -129,8 +122,8 @@ object AetherProcess {
                     else "Aether exited early (code ${started.exitValue()})"
                 )
             }
-            if (tunnelReady.get() && isPortOpen(socksPort)) {
-                Log.i(TAG, "Aether tunnel validated & SOCKS5 ready on 127.0.0.1:$socksPort")
+            if (isPortOpen(socksPort)) {
+                Log.i(TAG, "Aether SOCKS5 listening on 127.0.0.1:$socksPort")
                 CoreManager.setDetail(null)
                 return
             }
