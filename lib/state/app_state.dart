@@ -669,7 +669,7 @@ class AppState extends ChangeNotifier {
       name: name.trim().isEmpty ? (Uri.tryParse(url)?.host ?? 'Xray Sub') : name.trim(),
       url: url.trim(),
     );
-    final fetched = await XraySubscription.fetch(draft);
+    final fetched = await XraySubscription.fetch(draft, proxyPort: activeProxyPort);
     await saveXraySubscriptions([...xraySubscriptions, fetched]);
     return fetched;
   }
@@ -683,7 +683,7 @@ class AppState extends ChangeNotifier {
         continue;
       }
       try {
-        updated.add(await XraySubscription.fetch(s));
+        updated.add(await XraySubscription.fetch(s, proxyPort: activeProxyPort));
       } catch (_) {
         updated.add(s);
       }

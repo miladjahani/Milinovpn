@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import '../services/my_ip.dart';
 import '../services/proxy_uri.dart';
 import 'settings.dart';
 
@@ -177,12 +179,17 @@ class XraySubscription {
   static Future<XraySubscription> fetch(
     XraySubscription sub, {
     http.Client? client,
-    Duration timeout = const Duration(seconds: 18),
+    int? proxyPort,
+    Duration timeout = const Duration(seconds: 20),
   }) async {
-    final c = client ?? http.Client();
+    final uri = Uri.parse(sub.url);
+    final c = client ??
+        (proxyPort != null
+            ? proxiedClient(proxyPort, connectTimeout: timeout)
+            : http.Client());
     try {
       final resp = await c.get(
-        Uri.parse(sub.url),
+        uri,
         headers: const {
           'User-Agent': 'MiliConfig/4.7 (Xray)',
           'Accept': '*/*',
@@ -204,6 +211,13 @@ class XraySubscription {
         expireSec: info['expire'] ?? sub.expireSec,
         nodes: nodes,
       );
+    } on TimeoutException {
+      if (proxyPort == null) {
+        throw StateError(
+          'دریافت لینک ساب تایم‌اوت شد (دامنه روی اینترنت مستقیم فیلتر است). ابتدا VPN را وصل کنید و دوباره امتحان کنید. / Subscription timed out; connect VPN first and retry.',
+        );
+      }
+      rethrow;
     } finally {
       if (client == null) c.close();
     }
