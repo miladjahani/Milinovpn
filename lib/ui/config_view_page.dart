@@ -108,10 +108,8 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
                 : null,
           );
           _config = Future<String>.value(
-            '# Aether (${eff.protocol.toUpperCase()} · ${eff.transport.toUpperCase()} · ${eff.scan})
-'
-            'aether ${args.join(' ')}
-',
+            '# Aether (${eff.protocol.toUpperCase()} · ${eff.transport.toUpperCase()} · ${eff.scan})\n'
+            'aether ${args.join(' ')}\n',
           );
         case 'xray':
         default:
