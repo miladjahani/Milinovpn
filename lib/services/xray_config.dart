@@ -581,6 +581,13 @@ class XrayConfigBuilder {
             'fingerprint': _vless.tlsFingerprint,
             'alpn': ['http/1.1'],
           },
+          if (_isDomain(addr) || _resolveDialMode(host: host, sni: host) != null)
+            'sockopt': _sockopt(
+              happyEyeballs: _isDomain(addr),
+              tcpFastOpen: _vless.enableTcpFastOpen,
+              domainStrategy: _isDomain(addr) ? 'UseIP' : null,
+              dialMode: _resolveDialMode(host: host, sni: host),
+            ),
         },
       });
       workerInbound = {
