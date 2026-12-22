@@ -89,11 +89,7 @@ class MihomoConnection {
         return MihomoConnection(
           entries: chains,
           label: 'Node',
-          notes: [
-            if (profile.chains.any(_hasDialMode))
-              'Mihomo does not support kernel SNI-Spoofing (dialMode): '
-                  'switch to the Xray (MiLi-Core) engine for mili.* / Decoy222.*.',
-          ],
+          notes: const [],
         );
       case ConnectionMode.masque:
         throw StateError(
@@ -167,14 +163,8 @@ class MihomoConnection {
       });
     }
 
-    final selectedChain = exit == ExitNode.chain
-        ? XrayConfigBuilder.chainFor(mode, device, profile.chains)
-        : null;
     final notes = <String>[
       ...chainNotes,
-      if (selectedChain != null && _hasDialMode(selectedChain))
-        'Mihomo does not support kernel SNI-Spoofing (dialMode): '
-            'switch to the Xray (MiLi-Core) engine for mili.* / Decoy222.*.',
       if (mode == ConnectionMode.worker &&
           device.workerProtocol == 'vless_xhttp')
         'Mihomo has no XHTTP transport: it connects to the same worker with '
@@ -268,6 +258,8 @@ class MihomoConnection {
               'server': address,
               'port': port,
               'udp': true,
+              if (_resolveDialMode(profile.vless.dialMode, host: host, sni: sni) != null)
+                'dial-mode': _resolveDialMode(profile.vless.dialMode, host: host, sni: sni),
               'plugin': 'v2ray-plugin',
               'plugin-opts': {
                 'mode': 'websocket',
@@ -296,6 +288,8 @@ class MihomoConnection {
             'alpn': const ['http/1.1'],
             'skip-cert-verify': false,
             'client-fingerprint': fingerprint ?? 'chrome',
+            if (_resolveDialMode(profile.vless.dialMode, host: host, sni: sni) != null)
+              'dial-mode': _resolveDialMode(profile.vless.dialMode, host: host, sni: sni),
             if (enableEch)
               'ech-opts': const {
                 'enable': true,
@@ -378,13 +372,22 @@ class MihomoConnection {
 
   // region chain proxies
 
-  static bool _hasDialMode(ChainProxy chain) {
-    try {
-      final uri = ProxyUri.parse(chain.link);
-      return (uri['dialMode'] ?? uri['dialmode'] ?? '').trim().isNotEmpty;
-    } on FormatException {
-      return false;
+
+  static String? _resolveDialMode(String setting, {required String host, required String sni}) {
+    final mode = setting.trim();
+    if (mode.isEmpty || mode.toLowerCase() == 'off') return null;
+    if (mode.toLowerCase() == 'auto') {
+      final h = host.trim().toLowerCase();
+      final sn = sni.trim().toLowerCase();
+      if (h.endsWith('.pages.dev') ||
+          sn.endsWith('.pages.dev') ||
+          h.endsWith('.workers.dev') ||
+          sn.endsWith('.workers.dev')) {
+        return 'mili.auto.smart';
+      }
+      return null;
     }
+    return mode;
   }
 
   /// One share link as a mihomo proxy; null for a protocol it cannot run.
@@ -399,6 +402,15 @@ class MihomoConnection {
     final sni = uri['sni'] ?? uri['host'] ?? uri.server;
     final security = (uri['security'] ?? '').toLowerCase();
     final type = (uri['type'] ?? '').toLowerCase();
+    final explicitDialMode = (uri['dialMode'] ?? uri['dialmode'] ?? '').trim();
+    final chainDialMode = explicitDialMode.isNotEmpty
+        ? explicitDialMode
+        : (security != 'reality' &&
+                (security == 'tls' || uri.protocol == 'trojan') &&
+                (sni.toLowerCase().endsWith('.pages.dev') ||
+                    sni.toLowerCase().endsWith('.workers.dev')))
+            ? 'mili.auto.smart'
+            : null;
 
     Map<String, Object?> transport() {
       if (type == 'ws') {
@@ -433,6 +445,7 @@ class MihomoConnection {
           'tls': security == 'tls' || security == 'reality',
           'servername': sni,
           'skip-cert-verify': uri['allowInsecure'] == '1',
+          if (chainDialMode != null) 'dial-mode': chainDialMode,
           if (security == 'reality') ...{
             'reality-opts': {
               'public-key': uri['pbk'] ?? '',

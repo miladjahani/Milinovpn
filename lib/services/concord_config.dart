@@ -259,6 +259,8 @@ class ConcordConnection {
               'server': address,
               'port': port,
               'udp': true,
+              if (!nativeConcord && _resolveDialMode(profile.vless.dialMode, host: host, sni: sni) != null)
+                'dial-mode': _resolveDialMode(profile.vless.dialMode, host: host, sni: sni),
               'plugin': 'v2ray-plugin',
               'plugin-opts': {
                 'mode': 'websocket',
@@ -312,6 +314,8 @@ class ConcordConnection {
             'alpn': const ['http/1.1'],
             'skip-cert-verify': false,
             if (nativeConcord && enableEch) 'ech': true,
+            if (!nativeConcord && _resolveDialMode(profile.vless.dialMode, host: host, sni: sni) != null)
+              'dial-mode': _resolveDialMode(profile.vless.dialMode, host: host, sni: sni),
             if (!nativeConcord && enableEch)
               'ech-opts': const {
                 'enable': true,
@@ -457,6 +461,24 @@ class ConcordConnection {
       if (p != null) proxies.add(p);
     }
     return proxies;
+  }
+
+
+  static String? _resolveDialMode(String setting, {required String host, required String sni}) {
+    final mode = setting.trim();
+    if (mode.isEmpty || mode.toLowerCase() == 'off') return null;
+    if (mode.toLowerCase() == 'auto') {
+      final h = host.trim().toLowerCase();
+      final sn = sni.trim().toLowerCase();
+      if (h.endsWith('.pages.dev') ||
+          sn.endsWith('.pages.dev') ||
+          h.endsWith('.workers.dev') ||
+          sn.endsWith('.workers.dev')) {
+        return 'mili.auto.smart';
+      }
+      return null;
+    }
+    return mode;
   }
 
   static bool _hasDialMode(ChainProxy chain) {

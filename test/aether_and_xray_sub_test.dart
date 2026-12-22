@@ -120,7 +120,15 @@ void main() {
       final mEch = mihomoNodes.first.proxy['ech-opts'] as Map;
       expect(mEch['enable'], isTrue);
       expect(mEch['query-server-name'], 'cloudflare-ech.com');
+      expect(mihomoNodes.first.proxy['dial-mode'], 'mili.auto.smart');
       expect(concordNodes.first.proxy['ech'], isTrue);
+      expect(concordNodes.first.proxy.containsKey('dial-mode'), isFalse);
+
+      // Explicit Decoy222.* / mili.* dialMode in URI is preserved verbatim for MiLi-Mihomo.
+      const decoyUri = 'vless://11111111-2222-3333-4444-555555555555@104.16.132.229:443'
+          '?type=ws&security=tls&sni=my-edge.pages.dev&dialMode=Decoy222.digikala.com#Decoy-Pages';
+      final decoyNodes = SubscriptionParser.parse(decoyUri, nativeConcord: false);
+      expect(decoyNodes.first.proxy['dial-mode'], 'Decoy222.digikala.com');
 
       final rendered = SubscriptionParser.renderYaml(mihomoNodes);
       expect(rendered, contains('ech-opts:'));

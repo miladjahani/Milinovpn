@@ -11,9 +11,9 @@ plugins {
 
 // Mihomo (Clash.Meta) is a pinned, checksum-verified AAR downloaded once into the build
 // directory; the binary is not committed. Its GPL-3.0 license matches this app.
-val mihomoVersion = "0.3.14"
-val mihomoSha256 = "7c3a68a4ef9afcb5018e167dc70fba7485652d0a0e29ba006703cf00fed9e230"
-val mihomoAar = layout.buildDirectory.file("libs/libmihomo-android-v$mihomoVersion.aar")
+val mihomoVersion = "v1.19.35-mili.1"
+val mihomoSha256 = "a9ad2a589786fb6708ea5d4198e3691ef80b7d1007ab29a14507ddb94273f6d9"
+val mihomoAar = layout.buildDirectory.file("libs/libmihomo-android-mili-$mihomoVersion.aar")
 val downloadMihomo = tasks.register("downloadMihomo") {
     description = "Downloads the pinned Mihomo Android AAR"
     inputs.property("version", mihomoVersion)
@@ -38,8 +38,8 @@ val downloadMihomo = tasks.register("downloadMihomo") {
         if (target.isFile && digest(target) == mihomoSha256) return@doLast
         target.parentFile.mkdirs()
         val part = File(target.parentFile, "${target.name}.part")
-        val url = "https://github.com/oviron/libmihomo-android/releases/download/v$mihomoVersion/" +
-            "libmihomo-android-v$mihomoVersion.aar"
+        val url = "https://github.com/miladjahani/MiLi-Mihomo/releases/download/$mihomoVersion/" +
+            "libmihomo-android-mili.aar"
         URI(url).toURL().openStream().use { input ->
             part.outputStream().use { output -> input.copyTo(output) }
         }

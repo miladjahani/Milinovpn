@@ -312,12 +312,11 @@ jobs:
             echo "::error::The bundled Xray core is missing"
             exit 1
           fi
-          # Mihomo (Clash.Meta) core for Linux (same version as Windows/Android).
-          MIHOMO_VERSION=v1.19.34
+          # MiLi-Mihomo (Clash.Meta + native MiLi-Core zero-copy kernel SNI-Spoofing) for Linux.
+          MIHOMO_VERSION=v1.19.35-mili.1
           mkdir -p "dist/$name/engines/mihomo"
-          curl -fsSL --retry 3 -o /tmp/mihomo.gz \
-            "https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_VERSION/mihomo-linux-amd64-$MIHOMO_VERSION.gz"
-          gunzip -c /tmp/mihomo.gz > "dist/$name/engines/mihomo/mihomo"
+          curl -fsSL --retry 3 -o "dist/$name/engines/mihomo/mihomo" \
+            "https://github.com/miladjahani/MiLi-Mihomo/releases/download/$MIHOMO_VERSION/mili-mihomo-linux-amd64"
           chmod +x "dist/$name/engines/mihomo/mihomo"
           if [ ! -x "dist/$name/engines/mihomo/mihomo" ]; then
             echo "::error::The bundled Mihomo core is missing"
@@ -465,11 +464,10 @@ jobs:
           Copy-Item "tor-bundle\data\geoip" "dist\bundle\engines\tor\data\geoip"
           Copy-Item "tor-bundle\data\geoip6" "dist\bundle\engines\tor\data\geoip6"
 
-          # Mihomo (Clash.Meta), the core NekoBox and Throne run: its own TUN adapter.
-          $mihomoVersion = 'v1.19.34'
-          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/MetaCubeX/mihomo/releases/download/$mihomoVersion/mihomo-windows-amd64-$mihomoVersion.zip" -OutFile 'mihomo.zip'
+          # MiLi-Mihomo (Clash.Meta + native MiLi-Core dial-mode support) for Windows.
+          $mihomoVersion = 'v1.19.35-mili.1'
           New-Item -ItemType Directory -Force -Path "dist\bundle\engines\mihomo" | Out-Null
-          Expand-Archive -Path 'mihomo.zip' -DestinationPath "dist\bundle\engines\mihomo" -Force
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/miladjahani/MiLi-Mihomo/releases/download/$mihomoVersion/mili-mihomo-windows-amd64.exe" -OutFile "dist\bundle\engines\mihomo\mihomo.exe"
           if (-not (Test-Path "dist\bundle\engines\mihomo\mihomo.exe")) {
             $found = Get-ChildItem "dist\bundle\engines\mihomo" -Filter '*.exe' | Select-Object -First 1
             if (-not $found) { Write-Error 'mihomo.exe is missing from the archive'; exit 1 }

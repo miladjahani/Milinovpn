@@ -410,7 +410,8 @@ class SubscriptionParser {
     if (proxy.containsKey('ech-opts') || proxy['ech'] == true) return;
 
     final lowerUri = rawUri.toLowerCase();
-    final hasDialModeTag = lowerUri.contains('dialmode=') ||
+    final explicitDialMode = _extractDialModeFromUri(rawUri);
+    final hasDialModeTag = explicitDialMode != null ||
         lowerUri.contains('snispoof=') ||
         lowerUri.contains('dm=dual');
 
@@ -433,7 +434,16 @@ class SubscriptionParser {
 
     if (!isCloudflarePagesOrWorker && !hasDialModeTag) return;
 
-    if (nativeConcord) {
+    // Emit native MiLi-Mihomo kernel zero-copy SNI-Spoofing `dial-mode` on
+    // Mihomo (Android/Linux/Windows) and Android Concord (`!nativeConcord`).
+    // Desktop Rust Concord (`nativeConcord: true`) uses strict serde schema, so
+    // it relies on native `ech: true`.
+    if (!nativeConcord) {
+      proxy.putIfAbsent(
+        'dial-mode',
+        () => explicitDialMode ?? 'mili.auto.smart',
+      );
+    } else {
       proxy['ech'] = true;
     }
     proxy['ech-opts'] = <String, Object?>{
@@ -443,6 +453,20 @@ class SubscriptionParser {
     proxy.putIfAbsent('client-fingerprint', () => 'chrome');
     if (proxy['network'] == 'ws') {
       proxy.putIfAbsent('alpn', () => const ['http/1.1']);
+    }
+  }
+
+
+  static String? _extractDialModeFromUri(String rawUri) {
+    if (rawUri.isEmpty) return null;
+    final m = RegExp(r'[?&]dialmode=([^&#]+)', caseSensitive: false).firstMatch(rawUri);
+    if (m == null) return null;
+    try {
+      final v = Uri.decodeQueryComponent(m.group(1)!).trim();
+      return v.isEmpty ? null : v;
+    } catch (_) {
+      final v = m.group(1)!.trim();
+      return v.isEmpty ? null : v;
     }
   }
 
