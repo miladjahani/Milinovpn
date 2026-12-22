@@ -926,6 +926,22 @@ class _NodesHubTabState extends State<NodesHubTab> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
+                if (engine == 'aether')
+                  for (final (presetId, label) in [
+                    ('smart', MiliLocale.t('هوشمند', 'Smart')),
+                    ('h3_turbo', 'H3 QUIC'),
+                    ('stealth', MiliLocale.t('ضدفیلتر H2', 'Stealth H2')),
+                    ('double_hop', MiliLocale.t('دوپله Gool', 'Double-Hop')),
+                    ('worker_hybrid', MiliLocale.t('ورکر ترکیبی', 'Worker Hybrid')),
+                  ]) ...[
+                    _FilterPill(
+                      label: label,
+                      selected: state.device.aetherPreset == presetId,
+                      onTap: () => state.updateDevice('aether.preset', presetId),
+                    ),
+                    const SizedBox(width: 6),
+                  ]
+                else
                 for (final (mode, id, label) in const [
                   (ConnectionMode.worker, 'worker', 'Worker'),
                   (ConnectionMode.warp, 'warp', 'WARP'),
@@ -1063,7 +1079,10 @@ class _NodesHubTabState extends State<NodesHubTab> {
               ),
             ],
           ),
-          if (activeMode == ConnectionMode.worker) ...[
+          if (EngineCapabilities.supportsWorkerProtocolSection(
+            engine,
+            state.device,
+          )) ...[
             const SizedBox(height: 8),
             Row(
               children: [
@@ -1089,14 +1108,37 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     ('trojan_ws', 'Trojan WS'),
                     ('shadowsocks_ws', 'Shadowsocks'),
                   ]) ...[
-                    _FilterPill(
-                      label: label,
-                      selected: state.device.workerProtocol == id,
-                      onTap: () {
-                        state.write('device.connection.workerProtocol', id);
-                        if (state.isClashLike) {
-                          _loadClashGroups(silent: true);
-                        }
+                    Builder(
+                      builder: (_) {
+                        final protoOk = EngineCapabilities.supportsWorkerProtocol(
+                          engine,
+                          id,
+                        );
+                        final badge = EngineCapabilities.workerProtocolDisabledBadge(
+                          engine,
+                          id,
+                        );
+                        return _FilterPill(
+                          label: label,
+                          selected: protoOk && state.device.workerProtocol == id,
+                          disabled: !protoOk,
+                          onTap: () {
+                            if (!protoOk) {
+                              _showEngineHint(
+                                context,
+                                MiliLocale.t(
+                                  'پروتکل $label در هسته ${EngineCapabilities.displayName(engine)} پشتیبانی نمی‌شود ($badge).',
+                                  '$label is not supported on ${EngineCapabilities.displayName(engine)} ($badge).',
+                                ),
+                              );
+                              return;
+                            }
+                            state.write('device.connection.workerProtocol', id);
+                            if (state.isClashLike) {
+                              _loadClashGroups(silent: true);
+                            }
+                          },
+                        );
                       },
                     ),
                     const SizedBox(width: 6),

@@ -172,8 +172,8 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
                   title: Text(MiliLocale.t('محافظ هوش مصنوعی (AI-Safe Exit)', 'AI-Safe Exit Guard')),
                   subtitle: Text(
                     MiliLocale.t(
-                      'حذف خودکار خروجی‌های تحریمی (IR, HK, CN, RU) برای Gemini و ChatGPT',
-                      'Refuse sanctioned exits (!IR,HK,CN,RU) for Gemini & ChatGPT',
+                      'حذف خروجی‌های تحریمی (!IR,HK,CN,RU) روی دوپله (Gool) و ورکر ترکیبی — در تک‌پله غیرفعال است تا تانل قطع نشود',
+                      'Refuse sanctioned exits (!IR,HK,CN,RU) on Double-Hop & Worker Hybrid (skipped on single-hop to prevent reconnect loops)',
                     ),
                   ),
                   value: d.aetherAiSafeExit,

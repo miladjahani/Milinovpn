@@ -1421,7 +1421,7 @@ class DeviceSettings {
     this.aetherIpMode = 'v4',
     this.aetherQuickReconnect = true,
     this.aetherUpstreamWorker = false,
-    this.aetherAiSafeExit = true,
+    this.aetherAiSafeExit = false,
     this.aetherPort = 1819,
     this.aetherPeer = '',
     this.aetherMasqueSni = '',

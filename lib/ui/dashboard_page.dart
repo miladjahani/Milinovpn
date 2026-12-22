@@ -3498,7 +3498,10 @@ Future<void> _showQuickRouteSheet(
                   ),
                 ),
               ],
-                if (state.device.connectionType == 'worker') ...[
+                if (EngineCapabilities.supportsWorkerProtocolSection(
+                  state.engine,
+                  state.device,
+                )) ...[
                   const SizedBox(height: 14),
                   Text(
                     MiliLocale.t('پروتکل ورکر', 'Worker protocol'),
@@ -3519,12 +3522,42 @@ Future<void> _showQuickRouteSheet(
                         ('trojan_ws', 'Trojan WS'),
                         ('shadowsocks_ws', 'Shadowsocks'),
                       ])
-                        pill(
-                          label: label,
-                          icon: Symbols.lan_rounded,
-                          selected: state.device.workerProtocol == id,
-                          onTap: () =>
-                              state.write('device.connection.workerProtocol', id),
+                        Builder(
+                          builder: (_) {
+                            final protoOk = EngineCapabilities.supportsWorkerProtocol(
+                              state.engine,
+                              id,
+                            );
+                            final badge = EngineCapabilities.workerProtocolDisabledBadge(
+                              state.engine,
+                              id,
+                            );
+                            return Opacity(
+                              opacity: protoOk ? 1.0 : 0.42,
+                              child: pill(
+                                label: protoOk ? label : '$label ($badge)',
+                                icon: Symbols.lan_rounded,
+                                selected: protoOk && state.device.workerProtocol == id,
+                                onTap: () {
+                                  if (!protoOk) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          MiliLocale.t(
+                                            'پروتکل $label در هسته ${EngineCapabilities.displayName(state.engine)} پشتیبانی نمی‌شود ($badge).',
+                                            '$label is not supported on ${EngineCapabilities.displayName(state.engine)} ($badge).',
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  state.write('device.connection.workerProtocol', id);
+                                  setSheetState(() {});
+                                },
+                              ),
+                            );
+                          },
                         ),
                     ],
                   ),
@@ -3544,32 +3577,49 @@ Future<void> _showQuickRouteSheet(
                   runSpacing: 8,
                   children: [
                     pill(
-                      label: MiliLocale.t('مستقیم (ورکر)', 'Direct'),
+                      label: state.engine == 'aether'
+                          ? MiliLocale.t('مستقیم (Aether)', 'Direct (Aether)')
+                          : MiliLocale.t('مستقیم', 'Direct'),
                       icon: Symbols.arrow_forward_rounded,
                       selected: state.exitNode == ExitNode.worker,
-                      onTap: () => state.setExitNode(ExitNode.worker),
+                      onTap: () {
+                        state.setExitNode(ExitNode.worker);
+                        setSheetState(() {});
+                      },
                     ),
                     pill(
                       label: MiliLocale.t('زنجیره پروکسی', 'Chain Proxy'),
                       icon: Symbols.link_rounded,
                       selected: state.exitNode == ExitNode.chain,
-                      onTap: () => state.setExitNode(ExitNode.chain),
+                      onTap: () {
+                        state.setExitNode(ExitNode.chain);
+                        setSheetState(() {});
+                      },
                     ),
                     pill(
                       label: 'Psiphon',
                       icon: Symbols.vpn_lock_rounded,
                       selected: state.exitNode == ExitNode.psiphon,
-                      onTap: () => state.setExitNode(ExitNode.psiphon),
+                      onTap: () {
+                        state.setExitNode(ExitNode.psiphon);
+                        setSheetState(() {});
+                      },
                     ),
                     pill(
                       label: 'Tor',
                       icon: Symbols.public_rounded,
                       selected: state.exitNode == ExitNode.tor,
-                      onTap: () => state.setExitNode(ExitNode.tor),
+                      onTap: () {
+                        state.setExitNode(ExitNode.tor);
+                        setSheetState(() {});
+                      },
                     ),
                     if (state.exitNode == ExitNode.psiphon ||
                         state.exitNode == ExitNode.tor ||
-                        state.device.connectionType == 'tor')
+                        state.device.connectionType == 'tor' ||
+                        (state.engine == 'aether' &&
+                            (state.device.aetherPreset == 'double_hop' ||
+                                state.device.aetherPreset == 'worker_hybrid')))
                       pill(
                         label: '${MiliLocale.t('کشور خروج', 'Exit country')}: ${exitRegionLabel(state.device.exitRegion)}',
                         icon: Symbols.flag_rounded,
@@ -3620,7 +3670,7 @@ Future<void> _showQuickRouteSheet(
                           label: c.name.isEmpty ? c.id : c.name,
                           icon: Symbols.dns_rounded,
                           selected: state.exitChain?.id == c.id,
-                          onTap: () => state.setExitChain(c),
+                          onTap: () { state.setExitChain(c); setSheetState(() {}); },
                         ),
                     ],
                   ),

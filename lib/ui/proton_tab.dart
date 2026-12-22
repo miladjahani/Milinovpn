@@ -243,7 +243,7 @@ class _ProtonTabState extends State<ProtonTab> {
       _combineMode,
       isAndroid: Platform.isAndroid,
     );
-    return supported ? _combineMode : ConnectionMode.node;
+    return supported ? _combineMode : EngineCapabilities.defaultModeFor(state.device.engine);
   }
 
   Future<void> _use(ProtonProfile profile) async {
@@ -444,8 +444,8 @@ class _ProtonTabState extends State<ProtonTab> {
                             children: [
                               Text(
                                 MiliLocale.t(
-                                  'پروتون VPN (سینک با Xray · Concord · Mihomo)',
-                                  'Proton VPN (Synced: Xray · Concord · Mihomo)',
+                                  'پروتون VPN (سینک با Xray · Concord · Mihomo · Aether)',
+                                  'Proton VPN (Synced: Xray · Concord · Mihomo · Aether)',
                                 ),
                                 style: const TextStyle(
                                   fontSize: 13,

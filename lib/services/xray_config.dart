@@ -271,6 +271,7 @@ class XrayConfigBuilder {
 
   /// The connection type being built.
   ConnectionMode _mode = ConnectionMode.worker;
+  bool _isAetherBuild = false;
 
   /// Domain Fronting's config, parsed while building it.
   Map<String, dynamic>? _v23;
@@ -542,6 +543,7 @@ class XrayConfigBuilder {
     required int aetherPort,
     bool useWorkerUpstream = false,
   }) async {
+    _isAetherBuild = true;
     _mode = ConnectionMode.masque;
     _exit = exitFor(ConnectionMode.masque, device, profile.chains);
     _exitType = false;
@@ -1958,8 +1960,11 @@ class XrayConfigBuilder {
             if (allowedIPs.isNotEmpty) 'allowedIPs': allowedIPs,
           },
         ],
-        // Only the config's own: without one, Xray's default.
-        if (int.tryParse(p['mtu'] ?? '') != null)
+        // Cap WireGuard/Proton MTU to 1200 only when chained over Aether MASQUE
+        // (whose QUIC datagram inner MTU is 1280) without touching Xray MASQUE.
+        if (!direct && _isAetherBuild)
+          'mtu': (int.tryParse(p['mtu'] ?? '') ?? 1200).clamp(1000, 1200)
+        else if (int.tryParse(p['mtu'] ?? '') != null)
           'mtu': int.parse(p['mtu']!),
         if (reserved.length == 3) 'reserved': reserved,
         if (dns.isNotEmpty) 'remoteDNS': dns,

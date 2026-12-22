@@ -146,10 +146,18 @@ class AetherConfigBuilder {
     args.add(device.aetherQuickReconnect ? '--quick-reconnect' : '--no-quick-reconnect');
 
     // Exit location & AI-Safe guard
+    // Note: Single-hop Cloudflare WARP/MASQUE from Iran always assigns an IP
+    // tagged `IR via FRA`, so enforcing `!IR` on single-hop causes an endless
+    // reconnect loop. Only apply AI-Safe Exit on multi-hop or Worker Hybrid.
     final region = device.exitRegion.trim().toUpperCase();
+    final canChangeExitGeo =
+        upstreamSocksPort != null ||
+        eff.protocol == 'gool' ||
+        eff.protocol == 'mim' ||
+        eff.protocol == 'gool-classic';
     if (region.isNotEmpty && region != 'AUTO') {
       args.addAll(['--exit-loc', region]);
-    } else if (device.aetherAiSafeExit) {
+    } else if (device.aetherAiSafeExit && canChangeExitGeo) {
       args.addAll(['--exit-loc', '!IR,HK,CN,RU']);
     }
 

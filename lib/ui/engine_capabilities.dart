@@ -1,4 +1,5 @@
 import '../models/settings.dart';
+import '../services/aether_config.dart';
 import '../services/xray_config.dart';
 import 'mili_i18n.dart';
 
@@ -36,13 +37,9 @@ class EngineCapabilities {
           _ => false,
         };
       case 'aether':
-        // Aether carries MASQUE/WARP/Gool/MiM natively and can dial over Worker/Pages upstream.
-        return switch (mode) {
-          ConnectionMode.masque ||
-          ConnectionMode.warp ||
-          ConnectionMode.worker => true,
-          _ => false,
-        };
+        // Aether uses its own preset system (Smart/H3/Stealth/Gool/Worker Hybrid)
+        // and maps exit/chain routing (incl. Proton) onto ConnectionMode.masque.
+        return mode == ConnectionMode.masque;
       case 'xray':
       default:
         return true;
@@ -56,6 +53,9 @@ class EngineCapabilities {
     required bool isAndroid,
   }) {
     if (supportsMode(engine, mode, isAndroid: isAndroid)) return null;
+    if (engine == 'aether') {
+      return MiliLocale.t('برای Aether از MASQUE استفاده کنید', 'Use MASQUE on Aether');
+    }
     if (engine == 'concord' && mode == ConnectionMode.masque && isAndroid) {
       return MiliLocale.t('فقط Xray / دسکتاپ', 'Xray / Desktop');
     }
@@ -113,6 +113,35 @@ class EngineCapabilities {
   static String? dashboardCardDisabledBadge(String engine, String cardId) {
     if (supportsDashboardCard(engine, cardId)) return null;
     return MiliLocale.t('فقط Xray', 'Xray only');
+  }
+
+
+  /// Default connection mode for [engine] when the currently selected mode is unsupported.
+  static ConnectionMode defaultModeFor(String engine) => switch (engine) {
+    'aether' => ConnectionMode.masque,
+    _ => ConnectionMode.worker,
+  };
+
+  /// Whether the Worker Protocol selector applies to the active [engine] + [device] state.
+  static bool supportsWorkerProtocolSection(String engine, DeviceSettings device) {
+    if (engine == 'aether') {
+      return AetherConfigBuilder.resolveProfile(device).upstreamWorker;
+    }
+    return device.connectionType == 'worker';
+  }
+
+  /// Whether [engine] supports a specific Cloudflare Worker protocol [protocol].
+  static bool supportsWorkerProtocol(String engine, String protocol) {
+    if (protocol == 'vless_xhttp') {
+      return engine == 'xray' || engine == 'aether';
+    }
+    return true;
+  }
+
+  /// Reason badge when a worker protocol is unavailable on [engine].
+  static String? workerProtocolDisabledBadge(String engine, String protocol) {
+    if (supportsWorkerProtocol(engine, protocol)) return null;
+    return MiliLocale.t('فقط Xray / Aether', 'Xray / Aether only');
   }
 
   /// Human-readable display name for an engine ID.
