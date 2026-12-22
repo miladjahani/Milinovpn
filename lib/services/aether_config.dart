@@ -58,7 +58,7 @@ class AetherConfigBuilder {
         protocol: p.protocol,
         transport: p.transport,
         scan: p.scan,
-        upstreamWorker: p.upstreamWorker || device.aetherUpstreamWorker,
+        upstreamWorker: p.upstreamWorker,
       );
     }
     return (
@@ -153,9 +153,10 @@ class AetherConfigBuilder {
       args.addAll(['--exit-loc', '!IR,HK,CN,RU']);
     }
 
-    // Optional clean-IP peer injection (from manual field or MiliConfig scanner)
+    // Optional MASQUE/WARP peer injection (ignore Cloudflare VLESS/CDN IPs
+    // such as 104.16.0.0/12 and 172.64.0.0/13 which reject CONNECT-IP with 400).
     final peer = (injectedPeer ?? device.aetherPeer).trim();
-    if (peer.isNotEmpty) {
+    if (peer.isNotEmpty && !isCloudflareCdnIp(peer)) {
       args.addAll(['--peer', peer.contains(':') ? peer : '$peer:443']);
     }
 
@@ -226,6 +227,25 @@ class AetherConfigBuilder {
       }
     }
     return patch;
+  }
+
+
+  /// Returns true if [hostOrPeer] is a Cloudflare CDN HTTP/VLESS edge IP
+  /// (104.16.0.0/12 or 172.64.0.0/13), which does NOT serve MASQUE/WARP
+  /// CONNECT-IP and always responds with HTTP 400/404.
+  static bool isCloudflareCdnIp(String hostOrPeer) {
+    var host = hostOrPeer.trim();
+    if (host.isEmpty || host.startsWith('[')) return false;
+    final colon = host.indexOf(':');
+    if (colon > 0) host = host.substring(0, colon);
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final a = int.tryParse(parts[0]);
+    final b = int.tryParse(parts[1]);
+    if (a == null || b == null) return false;
+    if (a == 104 && b >= 16 && b <= 31) return true;
+    if (a == 172 && b >= 64 && b <= 71) return true;
+    return false;
   }
 
   static List<String> _splitFlags(String input) {

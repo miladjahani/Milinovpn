@@ -1015,11 +1015,12 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                     ),
                     onPressed: () => _install(state),
                   ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Symbols.auto_awesome_rounded),
-                    label: Text(
-                      MiliLocale.t('اعمال به Aether Peer', 'Set as Aether Peer'),
-                    ),
+                  if (_protocol.isMasque || _protocol == ScanProtocol.warp)
+                    OutlinedButton.icon(
+                      icon: const Icon(Symbols.auto_awesome_rounded),
+                      label: Text(
+                        MiliLocale.t('اعمال به Aether Peer', 'Set as Aether Peer'),
+                      ),
                     onPressed: () async {
                       final picked = _results
                           .where((r) => _selectedResults.contains(r.ip))

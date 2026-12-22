@@ -201,7 +201,9 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
                   ),
                   value: eff.upstreamWorker,
                   onChanged: (v) async {
-                    if (d.aetherPreset == 'worker_hybrid' && !v) {
+                    if (v && d.aetherPreset != 'custom') {
+                      await state.updateDevice('aether.preset', 'worker_hybrid');
+                    } else if (!v && d.aetherPreset == 'worker_hybrid') {
                       await state.updateDevice('aether.preset', 'smart');
                     }
                     await state.updateDevice('aether.upstreamWorker', v);
@@ -212,30 +214,30 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
           ),
           const SizedBox(height: 14),
 
-          // 3. Clean-IP Scanner Integration
-          if (state.profile.vless.cleanIps.isNotEmpty)
+          // 3. MASQUE Endpoint Scanner Integration (never inject VLESS CDN IPs)
+          if (state.profile.masque.endpoints.isNotEmpty)
             Card(
               margin: EdgeInsets.zero,
               child: ListTile(
                 leading: Icon(Symbols.radar_rounded, color: scheme.primary),
-                title: Text(MiliLocale.t('تزریق آی‌پی تمیز از اسکنر', 'Inject Clean IP from Scanner')),
+                title: Text(MiliLocale.t('تزریق اندپوینت MASQUE از اسکنر', 'Inject MASQUE Endpoint')),
                 subtitle: Text(
                   MiliLocale.t(
-                    'استفاده از ${state.profile.vless.cleanIps.first} به عنوان --peer برای اتصال فوری',
-                    'Use ${state.profile.vless.cleanIps.first} as --peer to skip scanning',
+                    'استفاده از ${state.profile.masque.endpoints.first} به عنوان --peer برای اتصال فوری',
+                    'Use ${state.profile.masque.endpoints.first} as --peer to skip scanning',
                   ),
                 ),
                 trailing: FilledButton.tonal(
                   onPressed: () {
-                    final ip = state.profile.vless.cleanIps.first.trim();
-                    _peerCtrl.text = ip;
-                    state.updateDevice('aether.peer', ip);
+                    final ep = state.profile.masque.endpoints.first.trim();
+                    _peerCtrl.text = ep;
+                    state.updateDevice('aether.peer', ep);
                   },
                   child: Text(MiliLocale.t('تزریق', 'Inject')),
                 ),
               ),
             ),
-          if (state.profile.vless.cleanIps.isNotEmpty) const SizedBox(height: 14),
+          if (state.profile.masque.endpoints.isNotEmpty) const SizedBox(height: 14),
 
           // 4. Advanced Manual Controls
           Card(
@@ -310,10 +312,31 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
                     hintText: '162.159.192.1:443',
                     border: const OutlineInputBorder(),
                     isDense: true,
-                    suffixIcon: IconButton(
-                      icon: const Icon(Symbols.check_rounded),
-                      onPressed: () =>
-                          state.updateDevice('aether.peer', _peerCtrl.text.trim()),
+                    helperText: AetherConfigBuilder.isCloudflareCdnIp(d.aetherPeer)
+                        ? MiliLocale.t(
+                            'آی‌پی CDN کلودفلر برای MASQUE معتبر نیست و خودکار نادیده گرفته می‌شود.',
+                            'Cloudflare CDN IP is invalid for MASQUE and is automatically ignored.',
+                          )
+                        : null,
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (d.aetherPeer.isNotEmpty || _peerCtrl.text.isNotEmpty)
+                          IconButton(
+                            tooltip: MiliLocale.t('پاک کردن', 'Clear'),
+                            icon: const Icon(Symbols.close_rounded),
+                            onPressed: () {
+                              _peerCtrl.clear();
+                              state.updateDevice('aether.peer', '');
+                            },
+                          ),
+                        IconButton(
+                          tooltip: MiliLocale.t('ذخیره', 'Save'),
+                          icon: const Icon(Symbols.check_rounded),
+                          onPressed: () =>
+                              state.updateDevice('aether.peer', _peerCtrl.text.trim()),
+                        ),
+                      ],
                     ),
                   ),
                   onSubmitted: (v) => state.updateDevice('aether.peer', v.trim()),

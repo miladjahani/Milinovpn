@@ -1625,6 +1625,7 @@ class DeviceSettings {
       ).clamp(300, 604800).toInt(),
       aetherPreset: _choice(aether['preset'], const {
         'smart',
+        'h3_turbo',
         'stealth',
         'double_hop',
         'worker_hybrid',
