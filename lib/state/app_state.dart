@@ -506,7 +506,7 @@ class AppState extends ChangeNotifier {
   /// Switches the main connection between the Xray and Mihomo cores. A live
   /// session is stopped first so the two VPN services can never fight over TUN.
   Future<void> setEngine(String value) async {
-    if (value == engine || !const {'xray', 'mihomo', 'concord'}.contains(value)) {
+    if (value == engine || !const {'xray', 'mihomo', 'concord', 'aether'}.contains(value)) {
       return;
     }
     if (status != VpnStatus.disconnected) {
@@ -698,6 +698,11 @@ class AppState extends ChangeNotifier {
     await saveXraySubscriptions(
       xraySubscriptions.where((s) => s.id != id).toList(growable: false),
     );
+  }
+
+  /// Convenience helper for updating a nested `device.<path>` setting.
+  Future<void> updateDevice(String path, Object? value) async {
+    write('device.$path', value);
   }
 
   Future<void> selectXraySubNode(ChainProxy node) async {

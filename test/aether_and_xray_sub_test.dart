@@ -49,7 +49,7 @@ void main() {
       final builder = XrayConfigBuilder(
         const Profile(),
         device,
-        worker: const ActiveWorker(host: 'edge.example.workers.dev'),
+        worker: const ActiveWorker(accountId: 'acc1', name: 'edge', type: WorkerType.workers, host: 'edge.example.workers.dev'),
         uuid: '11111111-2222-3333-4444-555555555555',
       );
       final build = await builder.buildAether(
@@ -134,7 +134,7 @@ void main() {
     });
  
     test('MiLi-Core SNI-Spoofing (dialMode) auto-activates on *.pages.dev across all protocols & Aether hybrid', () async {
-      const pagesWorker = ActiveWorker(host: 'edge-portal.pages.dev');
+      const pagesWorker = ActiveWorker(accountId: 'acc1', name: 'edge-portal', type: WorkerType.pages, host: 'edge-portal.pages.dev');
       const uid = '11111111-2222-3333-4444-555555555555';
 
       for (final proto in const ['vless_ws', 'vless_xhttp', 'trojan_ws', 'shadowsocks_ws']) {
@@ -144,7 +144,7 @@ void main() {
           worker: pagesWorker,
           uuid: uid,
         );
-        final built = await b.build();
+        final built = await b.build('normal');
         final outbounds = (built.config['outbounds'] as List).cast<Map<String, dynamic>>();
         final proxyOuts = outbounds.where((o) => '${o['tag']}'.startsWith('proxy')).toList();
         expect(proxyOuts, isNotEmpty, reason: 'protocol=$proto');
@@ -181,7 +181,7 @@ void main() {
         const DeviceSettings(connectionType: 'node'),
         overrideNode: subNode,
       );
-      final subBuild = await subBuilder.build();
+      final subBuild = await subBuilder.build('normal');
       final subOuts = (subBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
       final proxy = subOuts.firstWhere((o) => o['tag'] == 'proxy');
       expect(proxy['streamSettings']?['sockopt']?['dialMode'], 'mili.auto.smart');
