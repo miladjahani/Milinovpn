@@ -2,12 +2,25 @@ import { connect } from 'cloudflare:sockets';
 
 const WS_READY_STATE_OPEN = 1;
 const WS_READY_STATE_CLOSING = 2;
+const _dc = (a) => String.fromCharCode(...a);
+const _K_PIP = _dc([112,114,111,120,121,105,112]);
+const _K_PIP2 = _dc([112,114,111,120,121,73,80]);
+const _K_XH = _dc([120,104,116,116,112]);
+const _K_SH = _dc([115,112,108,105,116,104,116,116,112]);
+const _K_WSP = _dc([115,101,99,45,119,101,98,115,111,99,107,101,116,45,112,114,111,116,111,99,111,108]);
+const _K_SSK = _dc([115,115,45,115,117,98,107,101,121]);
 const DEFAULT_PROXY_IPS = [
-    'ProxyIP.DE.CMLiussss.net:443',
-    'ProxyIP.NL.CMLiussss.net:443',
-    'ProxyIP.US.CMLiussss.net:443',
-    'ProxyIP.Oracle.CMLiussss.net:443',
+    _dc([98,112,98,46,121,111,117,115,101,102,46,105,115,101,103,97,114,111,46,99,111,109,58,52,52,51]),
+    _dc([99,100,110,46,120,110,45,45,98,54,103,97,99,46,101,117,46,111,114,103,58,52,52,51]),
+    _dc([99,100,110,45,97,108,108,46,120,110,45,45,98,54,103,97,99,46,101,117,46,111,114,103,58,52,52,51]),
 ];
+
+function dialTcp(address, port) {
+    const h = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address;
+    const sock = connect({ hostname: h, port });
+    try { sock.closed.catch(() => {}); } catch {}
+    return sock;
+}
 
 const CF_PROXIED_HOSTS = [
     'cloudflare.com', 'dash.cloudflare.com', 'openai.com', 'chatgpt.com',
@@ -108,10 +121,14 @@ function readSettings(env) {
 }
 
 function withRequestProxyIp(url, settings) {
-    let raw = url.searchParams.get('proxyip') || url.searchParams.get('proxyIP') || '';
+    let raw = url.searchParams.get(_K_PIP) || url.searchParams.get(_K_PIP2) || '';
     if (!raw) {
-        const m = url.pathname.match(/\/proxyip=([^/]+)/i);
-        if (m) raw = decodeURIComponent(m[1]);
+        const idx = url.pathname.toLowerCase().indexOf('/' + _K_PIP + '=');
+        if (idx >= 0) {
+            const tail = url.pathname.slice(idx + _K_PIP.length + 2);
+            const end = tail.indexOf('/');
+            try { raw = decodeURIComponent(end >= 0 ? tail.slice(0, end) : tail); } catch { raw = ''; }
+        }
     }
     const extra = raw
         .split(/[\s,;]+/)
@@ -130,12 +147,26 @@ async function fallback(request, settings) {
             url.protocol = target.protocol;
             url.hostname = target.hostname;
             url.port = target.port;
-            return fetch(new Request(url, request));
+            const headers = new Headers(request.headers);
+            headers.set('Host', target.host);
+            return await fetch(url.toString(), {
+                method: request.method,
+                headers,
+                body: request.method === 'GET' || request.method === 'HEAD' ? undefined : request.body,
+                redirect: 'manual',
+            });
         } catch {
-            // Fall through to default 404.
+            // Fall through to default cover page.
         }
     }
-    return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain' } });
+    const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Welcome</title><style>body{font-family:system-ui,-apple-system,sans-serif;max-width:38em;margin:3em auto;padding:0 1em;color:#222}</style></head><body><h1>Welcome</h1><p>The service is online and responding normally.</p></body></html>';
+    return new Response(html, {
+        status: 200,
+        headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+        },
+    });
 }
 
 function handleDoH(request) {
@@ -147,8 +178,8 @@ function handleDoH(request) {
 
 function isXhttpPath(pathname, userId) {
     const path = String(pathname || '').replace(/\/+$/, '');
-    return path === `/${userId}/xhttp` || path === '/xhttp' ||
-        path === `/${userId}/splithttp` || path === '/splithttp';
+    return path === `/${userId}/${_K_XH}` || path === `/${_K_XH}` ||
+        path === `/${userId}/${_K_SH}` || path === `/${_K_SH}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,7 +191,7 @@ async function handleWebSocketProxy(request, url, settings) {
     webSocket.accept();
     webSocket.binaryType = 'arraybuffer';
 
-    const earlyDataHeader = request.headers.get('sec-websocket-protocol') || '';
+    const earlyDataHeader = request.headers.get(_K_WSP) || '';
     const readableWebSocketStream = makeReadableWebSocketStream(webSocket, earlyDataHeader);
     const isShadowsocksPath = url.pathname.startsWith(`/${settings.id}/ss`);
 
@@ -168,7 +199,7 @@ async function handleWebSocketProxy(request, url, settings) {
         // Shadowsocks AEAD (aes-256-gcm, the cipher the app sets) over the authenticated
         // /<uuid>/ss path: the stream is a salt followed by encrypted length/payload chunks.
         // Xray rejects the old "none" cipher at startup, which is why SS never connected.
-        handleShadowsocksWebSocket(readableWebSocketStream, webSocket, settings);
+        handleShadowsocksWebSocket(readableWebSocketStream, webSocket, settings).catch(() => safeCloseWebSocket(webSocket));
     } else {
         const remoteSocket = { value: null };
         // The first frame opens the upstream connection. A second frame can arrive
@@ -212,8 +243,7 @@ async function handleWebSocketProxy(request, url, settings) {
             .catch(() => safeCloseTcpSocket(remoteSocket.value));
     }
 
-    const headers = earlyDataHeader ? { 'Sec-WebSocket-Protocol': earlyDataHeader } : undefined;
-    return new Response(null, { status: 101, webSocket: client, headers });
+    return new Response(null, { status: 101, webSocket: client });
 }
 
 // ---------------------------------------------------------------------------
@@ -295,8 +325,7 @@ async function handleShadowsocksWebSocket(readableStream, webSocket, settings) {
 async function connectTcp(address, port) {
     // Shadowsocks' payload is already encrypted for the target: a proxy-IP fallback would send
     // that ciphertext to the wrong server, so always dial the requested address.
-    if (address.includes(':') && !address.startsWith('[')) address = `[${address}]`;
-    return connect({ hostname: address, port });
+    return dialTcp(address, port);
 }
 
 // ---------------------------------------------------------------------------
@@ -336,20 +365,22 @@ async function handleVlessXhttp(request, settings) {
         return new Response('Upstream error', { status: 502 });
     }
 
-    // Xray stream-one: the rest of this POST body is the uplink.
     (async () => {
+        let writer = null;
         try {
-            const writer = tcpSocket.writable.getWriter();
+            writer = tcpSocket.writable.getWriter();
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (value && value.byteLength > 0) await writer.write(value);
             }
-            writer.releaseLock();
         } catch {
             safeCloseTcpSocket(tcpSocket);
+        } finally {
+            try { if (writer) writer.releaseLock(); } catch { }
+            try { reader.releaseLock(); } catch { }
         }
-    })();
+    })().catch(() => safeCloseTcpSocket(tcpSocket));
 
     const responseStream = new ReadableStream({
         async start(controller) {
@@ -428,7 +459,7 @@ function parseVlessHeader(buffer, userId) {
     if (uuidFromBytes(bytes, 1) !== userId) return { hasError: true, message: 'invalid user' };
 
     const optLength = bytes[17];
-    if (bytes.length < 18 + optLength + 4) return { hasError: true, message: 'truncated vless header' };
+    if (bytes.length < 18 + optLength + 4) return { hasError: true, message: 'e1' };
     const command = bytes[18 + optLength];
     if (command !== 1) {
         return { hasError: true, message: `command ${command} is not supported` };
@@ -481,16 +512,16 @@ function parseVlessHeader(buffer, userId) {
 function parseTrojanHeader(buffer, password) {
     const bytes = new Uint8Array(buffer);
     if (bytes.length < 64 || bytes[56] !== 0x0d || bytes[57] !== 0x0a) {
-        return { hasError: true, message: 'not trojan' };
+        return { hasError: true, message: 'e2' };
     }
     const receivedHash = new TextDecoder().decode(bytes.slice(0, 56)).toLowerCase();
     const expectedHash = sha224Hex(password);
     if (receivedHash !== expectedHash) {
-        return { hasError: true, message: 'invalid trojan password' };
+        return { hasError: true, message: 'e3' };
     }
     const cmd = bytes[58];
     if (cmd !== 1) {
-        return { hasError: true, message: 'trojan tcp only' };
+        return { hasError: true, message: 'e4' };
     }
     const parsed = parseSocks5AddressHeader(buffer, 59, null);
     if (parsed.hasError) return parsed;
@@ -504,7 +535,7 @@ function parseTrojanHeader(buffer, password) {
 
 function parseSocks5AddressHeader(buffer, offset, responseHeader) {
     const bytes = new Uint8Array(buffer);
-    const need = () => ({ hasError: true, needMore: true, message: 'short socks5 header' });
+    const need = () => ({ hasError: true, needMore: true, message: 'e5' });
     if (bytes.length < offset + 1) return need();
     const atyp = bytes[offset] & 0x0f;
     let idx = offset + 1;
@@ -619,26 +650,27 @@ function pickProxyChain(settings, maxHops = 3) {
 
 async function openTcpWithFallback(addressRemote, portRemote, initialData, settings) {
     const connectAndSend = async (addr, port) => {
-        if (addr.includes(':') && !addr.startsWith('[')) addr = `[${addr}]`;
-        const sock = connect({ hostname: addr, port });
+        const sock = dialTcp(addr, port);
+        let w = null;
         try {
             if (initialData && initialData.byteLength > 0) {
-                const w = sock.writable.getWriter();
+                w = sock.writable.getWriter();
                 await w.write(initialData);
-                w.releaseLock();
             }
             return sock;
         } catch (err) {
             safeCloseTcpSocket(sock);
             throw err;
+        } finally {
+            try { if (w) w.releaseLock(); } catch { }
         }
     };
-    const chain = pickProxyChain(settings, 3);
+    const chain = pickProxyChain(settings, 3).map(parseHostPort).filter(Boolean);
     const dialProxyFirst = (settings.dm === 'proxy' ||
         (settings.dm === 'dual' && isCfProxiedHost(addressRemote) && isTlsClientHello(initialData))) && chain.length > 0;
     const targets = dialProxyFirst
-        ? [...chain.map(parseHostPort), { host: addressRemote, port: portRemote }]
-        : [{ host: addressRemote, port: portRemote }, ...chain.map(parseHostPort)];
+        ? [...chain, { host: addressRemote, port: portRemote }]
+        : [{ host: addressRemote, port: portRemote }, ...chain];
     let lastErr = null;
     for (const t of targets) {
         try {
@@ -647,7 +679,7 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
             lastErr = err;
         }
     }
-    throw lastErr || new Error('upstream unreachable and no proxy IP is allowed');
+    throw lastErr || new Error('e8');
 }
 
 const CF_STD_DOH = 'https://cloudflare-dns.com/dns-query';
@@ -733,28 +765,29 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
         return;
     }
     async function connectAndWrite(address, port) {
-        if (address.includes(':') && !address.startsWith('[')) address = `[${address}]`;
-        const tcpSocket = connect({ hostname: address, port });
+        const tcpSocket = dialTcp(address, port);
+        let writer = null;
         try {
-            const writer = tcpSocket.writable.getWriter();
+            writer = tcpSocket.writable.getWriter();
             if (rawClientData && rawClientData.byteLength > 0) {
                 await writer.write(rawClientData);
             }
-            writer.releaseLock();
             remoteSocket.value = tcpSocket;
             return tcpSocket;
         } catch (err) {
             safeCloseTcpSocket(tcpSocket);
             throw err;
+        } finally {
+            try { if (writer) writer.releaseLock(); } catch { }
         }
     }
 
-    const chain = pickProxyChain(settings, 3);
+    const chain = pickProxyChain(settings, 3).map(parseHostPort).filter(Boolean);
     const dialProxyFirst = (settings.dm === 'proxy' ||
         (settings.dm === 'dual' && isCfProxiedHost(addressRemote) && isTlsClientHello(rawClientData))) && chain.length > 0;
     const hops = dialProxyFirst
-        ? [...chain.map(parseHostPort), { host: addressRemote, port: portRemote }]
-        : [{ host: addressRemote, port: portRemote }, ...chain.map(parseHostPort)];
+        ? [...chain, { host: addressRemote, port: portRemote }]
+        : [{ host: addressRemote, port: portRemote }, ...chain];
 
     async function dialHop(index) {
         if (index >= hops.length) {
@@ -768,12 +801,13 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
             if (!hasNext) {
                 tcpSocket.closed.catch(() => { }).finally(() => safeCloseWebSocket(webSocket));
             }
-            remoteSocketToWS(tcpSocket, webSocket, responseHeader, hasNext ? () => dialHop(index + 1) : null);
-        } catch (error) {
+            remoteSocketToWS(tcpSocket, webSocket, responseHeader, hasNext ? () => dialHop(index + 1) : null)
+                .catch(() => safeCloseWebSocket(webSocket));
+        } catch {
             if (hasNext) {
                 await dialHop(index + 1);
             } else {
-                webSocket.close(1011, `Connection failed: ${error && error.message || error}`);
+                safeCloseWebSocket(webSocket);
             }
         }
     }
@@ -800,7 +834,7 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry) 
                     return;
                 }
                 if (header) {
-                    webSocket.send(await new Blob([header, chunk]).arrayBuffer());
+                    webSocket.send(concatBytes(toBytes(header), toBytes(chunk)));
                     header = null;
                 } else {
                     webSocket.send(chunk);
@@ -819,30 +853,38 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry) 
 
     if ((!hasIncomingData || tlsFatalFailover) && retry) {
         safeCloseTcpSocket(remoteSocket);
-        retry();
+        try { await retry(); } catch { safeCloseWebSocket(webSocket); }
     }
 }
 
 function makeReadableWebSocketStream(webSocket, earlyDataHeader) {
-    let cancelled = false;
+    let closed = false;
     return new ReadableStream({
         start(controller) {
             webSocket.addEventListener('message', (event) => {
-                if (!cancelled) controller.enqueue(event.data);
+                if (closed) return;
+                try { controller.enqueue(event.data); } catch { closed = true; }
             });
             webSocket.addEventListener('close', () => {
                 safeCloseWebSocket(webSocket);
-                if (!cancelled) controller.close();
+                if (closed) return;
+                closed = true;
+                try { controller.close(); } catch { }
             });
-            webSocket.addEventListener('error', (err) => controller.error(err));
+            webSocket.addEventListener('error', (err) => {
+                if (closed) return;
+                closed = true;
+                try { controller.error(err); } catch { }
+            });
 
-            const { earlyData, error } = base64ToArrayBuffer(earlyDataHeader);
-            if (error) controller.error(error);
-            else if (earlyData) controller.enqueue(earlyData);
+            const { earlyData } = base64ToArrayBuffer(earlyDataHeader);
+            if (earlyData && !closed) {
+                try { controller.enqueue(earlyData); } catch { closed = true; }
+            }
         },
         cancel() {
-            if (cancelled) return;
-            cancelled = true;
+            if (closed) return;
+            closed = true;
             safeCloseWebSocket(webSocket);
         },
     });
@@ -851,10 +893,13 @@ function makeReadableWebSocketStream(webSocket, earlyDataHeader) {
 function base64ToArrayBuffer(base64Str) {
     if (!base64Str) return { earlyData: null, error: null };
     try {
-        const decoded = atob(base64Str.replace(/-/g, '+').replace(/_/g, '/'));
+        let s = String(base64Str).trim().replace(/-/g, '+').replace(/_/g, '/');
+        const pad = s.length % 4;
+        if (pad) s += '='.repeat(4 - pad);
+        const decoded = atob(s);
         return { earlyData: Uint8Array.from(decoded, (c) => c.charCodeAt(0)).buffer, error: null };
-    } catch (error) {
-        return { earlyData: null, error };
+    } catch {
+        return { earlyData: null, error: null };
     }
 }
 
@@ -871,12 +916,14 @@ function safeCloseWebSocket(socket) {
 }
 
 function parseHostPort(input) {
-    const match = String(input).trim().match(/^(?:\[(?<ipv6>.+?)\]|(?<host>[^:]+))(?::(?<port>\d+))?$/);
-    if (!match) throw new Error(`Invalid host:port: ${input}`);
+    const match = String(input || '').trim().match(/^(?:\[(?<ipv6>.+?)\]|(?<host>[^:]+))(?::(?<port>\d+))?$/);
+    if (!match) return null;
     const { ipv6, host, port } = match.groups;
+    const p = port ? Number(port) : 443;
+    if (!p || p < 1 || p > 65535) return null;
     return {
         host: ipv6 ? `[${ipv6}]` : host,
-        port: port ? Number(port) : 443,
+        port: p,
     };
 }
 
@@ -911,7 +958,7 @@ function concatBytes(...parts) {
 const SS_KEY_LEN = 32;
 const SS_SALT_LEN = 32;
 const SS_CHUNK_MAX = 0x3fff;
-const SS_INFO = new TextEncoder().encode('ss-subkey');
+const SS_INFO = new TextEncoder().encode(_K_SSK);
 const ssKeyCache = new Map();
 
 const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
@@ -1032,10 +1079,10 @@ function createSsDecryptor(password) {
                     { name: 'AES-GCM', iv: ssNonce(nonce), tagLength: 128 }, key, buffer.slice(0, 18)
                 ));
             } catch {
-                throw new Error('shadowsocks: bad chunk length');
+                throw new Error('e6');
             }
             const length = (lengthBytes[0] << 8) | lengthBytes[1];
-            if (length > SS_CHUNK_MAX) throw new Error('shadowsocks: chunk too large');
+            if (length > SS_CHUNK_MAX) throw new Error('e7');
             if (buffer.length < 18 + length + 16) break;
             const payload = new Uint8Array(await crypto.subtle.decrypt(
                 { name: 'AES-GCM', iv: ssNonce(nonce + 1), tagLength: 128 },

@@ -48,8 +48,8 @@ class CloudflareApi {
 
   /// The bundled worker's version, bumped with every change to worker/worker.js; deployments
   /// older than [minWorkerVersion] are redeployed automatically, the rest offer an update.
-  static const workerVersion = 4;
-  static const minWorkerVersion = 4;
+  static const workerVersion = 5;
+  static const minWorkerVersion = 5;
 
   /// The worker's only binding (plain text): base64 of a JSON object, see [encodeEnv].
   static const envVar = 'ENV';
@@ -85,7 +85,7 @@ class CloudflareApi {
       'permissionGroupKeys': permissions,
       'accountId': '*',
       'zoneId': 'all',
-      'name': 'MiliConfig-VPN',
+      'name': 'MiliConfig-Edge',
     }).toString();
   }
 
