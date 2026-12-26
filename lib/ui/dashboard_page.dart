@@ -1933,7 +1933,7 @@ class _ConnectionCard extends StatelessWidget {
                                     final subs = state.isConcord
                                         ? state.concordSubscriptions
                                         : state.mihomoSubscriptions;
-                                    final activeCount = subs.where((s) => s.enabled).length;
+                                    final activeCount = subs.length;
                                     final engineName = state.isConcord ? 'Concord' : 'Mihomo';
                                     if (activeCount > 0) {
                                       return MiliLocale.t(
