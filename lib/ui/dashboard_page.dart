@@ -116,14 +116,21 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
   };
 
   String _exitLabel(AppState state) {
-    if (state.mode == ConnectionMode.node && state.nodeChain != null) {
-      return state.nodeChain!.name;
+    if (state.mode == ConnectionMode.node) {
+      final active = state.selectedXraySubNode ?? state.nodeChain;
+      if (active != null) return active.name;
+      return MiliLocale.t('نود مستقیم', 'Direct node');
     }
     if (state.mode == ConnectionMode.worker && state.selected != null) {
       final deployment = state.selected!;
       return deployment.deployment.customDomain ?? deployment.deployment.host;
     }
-    return state.exitNode.name;
+    return switch (state.exitNode) {
+      ExitNode.worker => MiliLocale.t('مستقیم', 'Direct'),
+      ExitNode.chain => state.exitChain?.name ?? MiliLocale.t('زنجیره', 'Chain'),
+      ExitNode.psiphon => 'Psiphon',
+      ExitNode.tor => 'Tor',
+    };
   }
 
   void _setSize(BuildContext context, AppState state, String id) {
@@ -1916,16 +1923,29 @@ class _ConnectionCard extends StatelessWidget {
                                     'تنظیمات و پریست‌های Aether',
                                     'Aether presets & settings',
                                   )
-                                : state.isConcord
-                                ? MiliLocale.t(
-                                    'اشتراک‌ها و نودهای Concord',
-                                    'Concord subs & nodes',
-                                  )
-                                : state.isMihomo
-                                ? MiliLocale.t(
-                                    'اشتراک‌های Mihomo',
-                                    'Mihomo subscriptions',
-                                  )
+                                : state.isClashLike
+                                ? () {
+                                    final global = state.mihomoRoutes.group('global');
+                                    final picked = global.selected?.trim();
+                                    if (picked != null && picked.isNotEmpty) {
+                                      return picked;
+                                    }
+                                    final subs = state.isConcord
+                                        ? state.concordSubscriptions
+                                        : state.mihomoSubscriptions;
+                                    final activeCount = subs.where((s) => s.enabled).length;
+                                    final engineName = state.isConcord ? 'Concord' : 'Mihomo';
+                                    if (activeCount > 0) {
+                                      return MiliLocale.t(
+                                        '$engineName · $activeCount اشتراک فعال',
+                                        '$engineName · $activeCount active sub${activeCount == 1 ? '' : 's'}',
+                                      );
+                                    }
+                                    return MiliLocale.t(
+                                      'اشتراکی اضافه نشده — افزودن ساب',
+                                      'No subscription yet — add sub',
+                                    );
+                                  }()
                                 : exitLabel(state),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1979,11 +1999,34 @@ class _ConnectionCard extends StatelessWidget {
                               : AppMode.vpn,
                         ),
                 ),
-                BettboxChip(
-                  icon: Symbols.exit_to_app_rounded,
-                  label: exitLabel(state),
-                  onTap: onManageNodes,
-                ),
+                if (state.isClashLike)
+                  BettboxChip(
+                    icon: Symbols.alt_route_rounded,
+                    label: state.multiNodeRoutingEnabled
+                        ? MiliLocale.t('مسیر چندنوده: روشن', 'Multi-Node: ON')
+                        : MiliLocale.t('مسیر چندنوده: خاموش', 'Multi-Node: OFF'),
+                    active: state.multiNodeRoutingEnabled,
+                    onTap: state.isBusy
+                        ? null
+                        : () => state.setMultiNodeRoutingEnabled(
+                            !state.multiNodeRoutingEnabled,
+                          ),
+                  )
+                else
+                  BettboxChip(
+                    icon: Symbols.exit_to_app_rounded,
+                    label: state.mode == ConnectionMode.node
+                        ? (state.selectedXraySubNode != null
+                            ? MiliLocale.t('نود ساب', 'Sub node')
+                            : MiliLocale.t('نود مستقیم', 'Direct node'))
+                        : switch (state.exitNode) {
+                            ExitNode.worker => MiliLocale.t('خروجی: مستقیم', 'Exit: Direct'),
+                            ExitNode.chain => MiliLocale.t('خروجی: زنجیره', 'Exit: Chain'),
+                            ExitNode.psiphon => 'Psiphon',
+                            ExitNode.tor => 'Tor',
+                          },
+                    onTap: onManageNodes,
+                  ),
                 BettboxChip(
                   icon: Symbols.network_ping_rounded,
                   label: state.pinging
@@ -3472,27 +3515,53 @@ Future<void> _showQuickRouteSheet(
                 const SizedBox(height: 10),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.08),
+                    color: state.multiNodeRoutingEnabled
+                        ? scheme.primary.withValues(alpha: 0.08)
+                        : design.insetBg,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: scheme.primary.withValues(alpha: 0.25)),
+                    border: Border.all(
+                      color: state.multiNodeRoutingEnabled
+                          ? scheme.primary.withValues(alpha: 0.28)
+                          : design.cardBorder,
+                    ),
                   ),
                   child: Row(
                     children: [
-                      Icon(Symbols.alt_route_rounded, size: 16, color: scheme.primary),
+                      Icon(
+                        Symbols.alt_route_rounded,
+                        size: 16,
+                        color: state.multiNodeRoutingEnabled
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          MiliLocale.t(
-                            'اتصال هوشمند چندخروجی فعال است — هر دسته (AI، مدیا، Dev) نود مستقل و تعویض زنده بدون قطعی دارد.',
-                            'Multi-egress active — each category (AI, Media, Dev) routes concurrently with zero-reload live switching.',
-                          ),
+                          state.multiNodeRoutingEnabled
+                              ? MiliLocale.t(
+                                  'مسیر چندنوده فعال است — هر دسته (AI، مدیا، شبکه) نود مستقل دارد.',
+                                  'Multi-node routing is ON — each category routes through its own node.',
+                                )
+                              : MiliLocale.t(
+                                  'مسیر چندنوده خاموش است — کل ترافیک از نود سراسری عبور می‌کند.',
+                                  'Multi-node routing is OFF — all traffic uses the global node.',
+                                ),
                           style: TextStyle(
                             fontSize: 11,
                             color: scheme.onSurface.withValues(alpha: 0.85),
                           ),
                         ),
+                      ),
+                      Switch.adaptive(
+                        value: state.multiNodeRoutingEnabled,
+                        onChanged: state.isBusy
+                            ? null
+                            : (v) async {
+                                await state.setMultiNodeRoutingEnabled(v);
+                                setSheetState(() {});
+                              },
                       ),
                     ],
                   ),
@@ -3562,6 +3631,7 @@ Future<void> _showQuickRouteSheet(
                     ],
                   ),
                 ],
+                if (!state.isClashLike && state.mode != ConnectionMode.node) ...[
                 const SizedBox(height: 14),
                 Text(
                   MiliLocale.t('خروجی و زنجیره (Exit / Chain)', 'Exit & chain'),
@@ -3674,6 +3744,52 @@ Future<void> _showQuickRouteSheet(
                         ),
                     ],
                   ),
+                ],
+                ] else if (!state.isClashLike && state.mode == ConnectionMode.node) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: design.insetBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: design.cardBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Symbols.dns_rounded, size: 16, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          state.nodeChain != null
+                              ? MiliLocale.t(
+                                  'نود فعال: ${state.nodeChain!.name}',
+                                  'Active node: ${state.nodeChain!.name}',
+                                )
+                              : MiliLocale.t(
+                                  'هنوز نودی انتخاب نشده — از تب نودها یک نود انتخاب کنید.',
+                                  'No node selected yet — pick one from the Nodes tab.',
+                                ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface.withValues(alpha: 0.88),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenNodesHub();
+                        },
+                        child: Text(MiliLocale.t('انتخاب نود', 'Pick node')),
+                      ),
+                    ],
+                  ),
+                ),
                 ],
             ],
           ),

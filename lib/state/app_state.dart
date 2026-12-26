@@ -63,6 +63,8 @@ class AppState extends ChangeNotifier {
   static const _kMihomoSubs = 'mihomoSubscriptions';
   static const _kConcordSubs = 'concordSubscriptions';
   static const _kXraySubs = 'xraySubscriptions';
+  static const _kSelectedXraySubNodeId = 'selectedXraySubNodeId';
+  static const _kMultiNodeSavedGroupIds = 'multiNodeSavedGroupIds';
   static const _kMihomoRoutes = 'mihomoRoutes';
   static const _kUiStudio = 'ui_studio_prefs_v1';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
@@ -478,10 +480,14 @@ class AppState extends ChangeNotifier {
       XrayConfigBuilder.chainFor(mode, device, profile.chains);
 
   /// The proxy node used by Node mode (a standalone client connection).
-  ChainProxy? get nodeChain => exitChain;
+  /// Prefers the active Xray subscription node over fallback chain proxies.
+  ChainProxy? get nodeChain => selectedXraySubNode ?? exitChain;
 
-  void setNode(ChainProxy chain) =>
-      write('device.exit.chains.node', chain.id);
+  void setNode(ChainProxy chain) {
+    selectedXraySubNode = null;
+    if (_ready) unawaited(_prefs.remove(_kSelectedXraySubNodeId));
+    write('device.exit.chains.node', chain.id);
+  }
 
   void setExitChain(ChainProxy chain) =>
       write('device.exit.chains.${mode.name}', chain.id);
@@ -695,6 +701,7 @@ class AppState extends ChangeNotifier {
   Future<void> removeXraySubscription(String id) async {
     if (selectedXraySubNode != null && selectedXraySubNode!.id.startsWith('xsub_${id}_')) {
       selectedXraySubNode = null;
+      if (_ready) unawaited(_prefs.remove(_kSelectedXraySubNodeId));
     }
     await saveXraySubscriptions(
       xraySubscriptions.where((s) => s.id != id).toList(growable: false),
@@ -707,7 +714,13 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> selectXraySubNode(ChainProxy node) async {
+    if (selectedXraySubNode?.id != node.id) {
+      pingMs = null;
+    }
     selectedXraySubNode = node;
+    if (_ready) {
+      await _prefs.setString(_kSelectedXraySubNodeId, node.id);
+    }
     await updateDevice('connection.type', 'node');
     notifyListeners();
   }
@@ -742,6 +755,50 @@ class AppState extends ChangeNotifier {
           );
         }
       }
+    }
+  }
+
+  /// True when at least one non-global category route is enabled (Mihomo / Concord).
+  bool get multiNodeRoutingEnabled =>
+      mihomoRoutes.groups.any((g) => !g.isGlobal && g.enabled);
+
+  /// Toggles concurrent multi-node category routing ON or OFF for Mihomo / Concord,
+  /// preserving the user's previously enabled category subset across OFF -> ON toggles.
+  Future<void> setMultiNodeRoutingEnabled(bool enabled) async {
+    if (!enabled) {
+      final activeIds = [
+        for (final g in mihomoRoutes.groups)
+          if (!g.isGlobal && g.enabled) g.id,
+      ];
+      if (_ready && activeIds.isNotEmpty) {
+        await _prefs.setStringList(_kMultiNodeSavedGroupIds, activeIds);
+      }
+      final updated = MihomoRoutes([
+        for (final g in mihomoRoutes.groups)
+          g.isGlobal ? g : g.copyWith(enabled: false),
+      ]);
+      await saveMihomoRoutes(updated);
+    } else {
+      final savedIds = _ready
+          ? (_prefs.getStringList(_kMultiNodeSavedGroupIds) ?? const <String>[])
+          : const <String>[];
+      final nonGlobalIds = {
+        for (final g in mihomoRoutes.groups)
+          if (!g.isGlobal) g.id,
+      };
+      final validSaved = savedIds.where(nonGlobalIds.contains).toSet();
+      final updated = MihomoRoutes([
+        for (final g in mihomoRoutes.groups)
+          g.isGlobal
+              ? g
+              : g.copyWith(
+                  enabled: validSaved.isEmpty ? true : validSaved.contains(g.id),
+                ),
+      ]);
+      await saveMihomoRoutes(updated);
+    }
+    if (isConnected && isClashLike) {
+      unawaited(reconnect());
     }
   }
 
@@ -1233,6 +1290,18 @@ class AppState extends ChangeNotifier {
       xraySubscriptions = XraySubscription.decodeList(
         await _secrets.read(key: _kXraySubs),
       );
+      final savedSubNodeId = _prefs.getString(_kSelectedXraySubNodeId);
+      if (savedSubNodeId != null && savedSubNodeId.isNotEmpty) {
+        for (final sub in xraySubscriptions) {
+          for (final n in sub.nodes) {
+            if (n.id == savedSubNodeId) {
+              selectedXraySubNode = n;
+              break;
+            }
+          }
+          if (selectedXraySubNode != null) break;
+        }
+      }
     } catch (_) {
       // A locked keystore must not block the rest of the app.
     }
@@ -2637,7 +2706,7 @@ class AppState extends ChangeNotifier {
   /// TCP latency to the selected exit's own endpoint (a node's server, the worker's host or
   /// a WARP endpoint), measured here instead of through the Android channel.
   Future<int?> _desktopNodeDelay() async {
-    final chain = exitChain;
+    final chain = mode == ConnectionMode.node ? nodeChain : exitChain;
     if (chain != null) {
       final address = _splitEndpoint(_chainEndpoint(chain.link));
       if (address != null) return _tcpProbe(address.host, address.port);
