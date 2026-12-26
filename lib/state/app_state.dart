@@ -1897,7 +1897,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    if (status == VpnStatus.disconnecting) return;
     _connectEpoch++;
+    status = VpnStatus.disconnecting;
+    notifyListeners();
     if (!VpnChannel.isSupported) return _disconnectDesktop();
     // Stop the engine that is running AND defensively stop the alternate service
     // if it lingered in the background, so neither Mihomo/Concord nor Xray can stay stuck.

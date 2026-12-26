@@ -1775,6 +1775,11 @@ class _ConnectionCard extends StatelessWidget {
                           ? elapsed
                           : state.easyRunning
                           ? '${MiliLocale.t(state.easyStage.fa, state.easyStage.en)}${state.easyDetail.isEmpty ? '' : ' · ${state.easyDetail}'}'
+                          : state.status == VpnStatus.connecting
+                          ? MiliLocale.t(
+                              'در حال برقراری تونل — برای لغو، دکمه اتصال را لمس کنید',
+                              'Connecting — tap button to cancel',
+                            )
                           : (state.error ??
                                 MiliLocale.t(
                                   'برای اتصال، دکمه پخش را لمس کنید',
@@ -1803,6 +1808,7 @@ class _ConnectionCard extends StatelessWidget {
                   compact: compact,
                   motionEnabled: state.device.motionEnabled,
                   onTap: () {
+                    if (state.status == VpnStatus.disconnecting) return;
                     HapticFeedback.mediumImpact();
                     state.toggle();
                   },
@@ -1815,6 +1821,7 @@ class _ConnectionCard extends StatelessWidget {
             MiliSlideToConnectBar(
               connected: connected,
               busy: busy,
+              canCancel: state.status == VpnStatus.connecting,
               pingMs: state.pingMs,
               onToggle: state.toggle,
             ),

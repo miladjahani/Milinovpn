@@ -121,6 +121,7 @@ class MiliStaggeredBentoGrid extends StatelessWidget {
 class MiliSlideToConnectBar extends StatefulWidget {
   final bool connected;
   final bool busy;
+  final bool canCancel;
   final int? pingMs;
   final VoidCallback onToggle;
 
@@ -129,6 +130,7 @@ class MiliSlideToConnectBar extends StatefulWidget {
     required this.connected,
     required this.busy,
     required this.onToggle,
+    this.canCancel = false,
     this.pingMs,
   });
 
@@ -200,8 +202,8 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
     return Semantics(
       toggled: isOn,
       button: true,
-      enabled: !widget.busy,
-      label: isOn ? 'Disconnect' : 'Connect',
+      enabled: !widget.busy || widget.canCancel,
+      label: widget.canCancel ? 'Cancel' : (isOn ? 'Disconnect' : 'Connect'),
       child: LayoutBuilder(
         builder: (context, constraints) {
           const height = 56.0;
@@ -232,7 +234,7 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
           final thumbFg = isOn ? scheme.onPrimary : scheme.primary;
 
           return GestureDetector(
-            onTap: widget.busy ? null : triggerToggle,
+            onTap: (widget.busy && !widget.canCancel) ? null : triggerToggle,
             onHorizontalDragStart: widget.busy
                 ? null
                 : (_) => setState(() {
@@ -379,13 +381,24 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
                         size: thumbSize,
                         backgroundColor: thumbBg,
                         child: widget.busy
-                            ? SizedBox(
-                                width: 19,
-                                height: 19,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.4,
-                                  color: thumbFg,
-                                ),
+                            ? Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: widget.canCancel ? 24 : 19,
+                                    height: widget.canCancel ? 24 : 19,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.4,
+                                      color: thumbFg,
+                                    ),
+                                  ),
+                                  if (widget.canCancel)
+                                    Icon(
+                                      Icons.close_rounded,
+                                      size: 13,
+                                      color: thumbFg,
+                                    ),
+                                ],
                               )
                             : Icon(
                                 isOn
