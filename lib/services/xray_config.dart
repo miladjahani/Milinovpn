@@ -522,10 +522,12 @@ class XrayConfigBuilder {
     if (chain == null) {
       throw StateError('Add a node or subscription in Nodes first.');
     }
+    final outbound = _chainOutboundFor(chain, tag: 'proxy', direct: true);
+    final nodeServer = ProxyUri.parse(chain.link).server;
     final config = await _buildConfig(
-      outbounds: [_chainOutboundFor(chain, tag: 'proxy', direct: true)],
+      outbounds: [outbound],
       isBalancer: false,
-      outboundAddrs: const [],
+      outboundAddrs: [if (nodeServer.isNotEmpty) nodeServer],
     );
     return XrayBuild(config);
   }
@@ -2053,17 +2055,31 @@ class XrayConfigBuilder {
       return _hysteria2Chain(p, tag: tag, direct: direct);
     }
 
-    final type = p['type'] ?? 'raw';
+    final rawType = (p['type'] ?? 'raw').toLowerCase();
+    final type = rawType == 'splithttp' ? 'xhttp' : rawType;
     final security = p['security'];
+    final explicitAlpn = (p['alpn'] ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final tlsAlpn = explicitAlpn.isNotEmpty
+        ? explicitAlpn
+        : (type == 'ws' ? const ['http/1.1'] : null);
+    final allowInsecure =
+        p['allowInsecure'] == '1' ||
+        p['allowInsecure']?.toLowerCase() == 'true' ||
+        p['insecure'] == '1';
     final streamSettings = <String, dynamic>{
       'network': type,
       ..._transport(type, p),
       if (security != null && security.isNotEmpty) 'security': security,
       if (security == 'tls')
         'tlsSettings': {
-          'serverName': p['sni'] ?? p.server,
+          'serverName': p['sni'] ?? p['host'] ?? p.server,
           if ((p['fp'] ?? '').isNotEmpty) 'fingerprint': p['fp'],
-          if ((p['alpn'] ?? '').isNotEmpty) 'alpn': p['alpn']!.split(','),
+          if (tlsAlpn != null) 'alpn': tlsAlpn,
+          if (allowInsecure) 'allowInsecure': true,
           ..._pinning(p),
         },
       if (security == 'reality')
@@ -2081,14 +2097,18 @@ class XrayConfigBuilder {
         dialMode: _resolveChainDialMode(p, security: security),
       ),
     };
-    // BPB-VPN v1.3.4 (#20): Xray v26 removed global MUX; only VLESS (non-Vision)
-    // and VMess on TCP/RAW/WS/HTTPUpgrade support it.
+    // Never force Xray MUX on standalone/panel nodes: Cloudflare Workers/Pages
+    // (Mili Panel, BPB, edgetunnel) reject VLESS MUX (command=3 / v1.mux.cool),
+    // causing ping to pass while every real request stalls with 0 B/s.
+    // Enable MUX only when explicitly requested via URI `mux=1`/`mux=true`.
+    final explicitMux =
+        p['mux'] == '1' || p['mux']?.toLowerCase() == 'true';
     final muxProtocolOk = p.protocol == 'vless' || p.protocol == 'vmess';
     final muxTransportOk =
         type == 'tcp' || type == 'raw' || type == 'ws' || type == 'httpupgrade';
     final hasFlow = (p['flow'] ?? '').isNotEmpty;
     final enableMux =
-        muxProtocolOk && muxTransportOk && security != 'reality' && !hasFlow;
+        explicitMux && muxProtocolOk && muxTransportOk && security != 'reality' && !hasFlow;
 
     final Map<String, dynamic> settings = switch (p.protocol) {
       'socks' || 'http' => {

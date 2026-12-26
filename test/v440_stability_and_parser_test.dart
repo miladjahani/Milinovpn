@@ -193,8 +193,8 @@ proxies:
     });
   });
 
-  group('v4.4.0 BPB-VPN v1.3.4 Chain Proxy MUX Parity (#20)', () {
-    test('disables MUX on Trojan chain proxy and enables on VLESS WS without flow', () async {
+  group('v4.8.1 Node/Panel MUX & DNS Loop Protection', () {
+    test('keeps MUX off by default on VLESS/Trojan WS (Mili Panel / CF Worker safe) and opt-in via mux=1', () async {
       final trojanProfile = Profile(
         chains: const [
           ChainProxy(
@@ -216,8 +216,8 @@ proxies:
         chains: const [
           ChainProxy(
             id: 'c2',
-            name: 'VlessExit',
-            link: 'vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=/ws#VlessExit',
+            name: 'VlessPanel',
+            link: 'vless://11111111-2222-3333-4444-555555555555@panel.example.com:443?security=tls&type=ws&host=panel.example.com&path=/ws#VlessPanel',
           ),
         ],
       );
@@ -227,7 +227,32 @@ proxies:
       ).build(ConnectionMode.node);
       final vlessOut =
           ((vlessBuilt.config['outbounds'] as List).first) as Map<String, dynamic>;
-      expect(vlessOut.containsKey('mux'), isTrue);
+      expect(vlessOut.containsKey('mux'), isFalse);
+      final tls = (vlessOut['streamSettings'] as Map)['tlsSettings'] as Map;
+      expect(tls['alpn'], const ['http/1.1']);
+      expect(tls['serverName'], 'panel.example.com');
+      final dnsServers = (vlessBuilt.config['dns'] as Map)['servers'] as List;
+      final bypassServer = dnsServers.whereType<Map>().any(
+        (s) => ((s['domains'] as List?) ?? const []).contains('full:panel.example.com'),
+      );
+      expect(bypassServer, isTrue);
+
+      final muxProfile = Profile(
+        chains: const [
+          ChainProxy(
+            id: 'c3',
+            name: 'VlessMux',
+            link: 'vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws&path=/ws&mux=1#VlessMux',
+          ),
+        ],
+      );
+      final muxBuilt = await XrayConfigBuilder(
+        muxProfile,
+        const DeviceSettings(engine: 'xray', connectionType: 'node'),
+      ).build(ConnectionMode.node);
+      final muxOut =
+          ((muxBuilt.config['outbounds'] as List).first) as Map<String, dynamic>;
+      expect(muxOut.containsKey('mux'), isTrue);
     });
   });
 }

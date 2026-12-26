@@ -1934,7 +1934,14 @@ class _ConnectionCard extends StatelessWidget {
                                 ? () {
                                     final global = state.mihomoRoutes.group('global');
                                     final picked = global.selected?.trim();
-                                    if (picked != null && picked.isNotEmpty) {
+                                    final isStaleWorker = picked != null &&
+                                        ((!state.isConcord &&
+                                                picked.startsWith('CONCORD-WORKER-')) ||
+                                            (state.isConcord &&
+                                                picked.startsWith('MILI-WORKER-')));
+                                    if (picked != null &&
+                                        picked.isNotEmpty &&
+                                        !isStaleWorker) {
                                       return picked;
                                     }
                                     final subs = state.isConcord

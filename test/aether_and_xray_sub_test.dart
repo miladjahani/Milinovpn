@@ -112,7 +112,7 @@ void main() {
       expect(yaml, isNot(contains('lazy: false')));
     });
 
-    test('Concord and Mihomo subscriptions auto-enable ECH SNI-hiding on *.pages.dev & dialMode nodes', () {
+    test('Concord and Mihomo subscriptions keep ECH opt-in on *.pages.dev & preserve dialMode', () {
       const pagesUri = 'vless://11111111-2222-3333-4444-555555555555@104.16.132.229:443'
           '?type=ws&security=tls&sni=my-edge.pages.dev&host=my-edge.pages.dev&path=%2Fws#CF-Pages';
       final mihomoNodes = SubscriptionParser.parse(pagesUri, nativeConcord: false);
@@ -121,12 +121,19 @@ void main() {
       expect(concordNodes, hasLength(1));
       expect(mihomoNodes.first.proxy['ip-version'], 'dual');
       expect(mihomoNodes.first.proxy['client-fingerprint'], 'chrome');
-      final mEch = mihomoNodes.first.proxy['ech-opts'] as Map;
-      expect(mEch['enable'], isTrue);
-      expect(mEch['query-server-name'], 'cloudflare-ech.com');
+      expect(mihomoNodes.first.proxy['alpn'], const ['http/1.1']);
+      expect(mihomoNodes.first.proxy.containsKey('ech-opts'), isFalse);
       expect(mihomoNodes.first.proxy['dial-mode'], 'mili.auto.cf');
-      expect(concordNodes.first.proxy['ech'], isTrue);
+      expect(concordNodes.first.proxy.containsKey('ech'), isFalse);
       expect(concordNodes.first.proxy.containsKey('dial-mode'), isFalse);
+
+      // Explicit ech=1 in URI enables ECH opt-in.
+      const echUri = 'vless://11111111-2222-3333-4444-555555555555@104.16.132.229:443'
+          '?type=ws&security=tls&sni=my-edge.pages.dev&ech=1#CF-ECH';
+      final echMihomo = SubscriptionParser.parse(echUri, nativeConcord: false);
+      final echConcord = SubscriptionParser.parse(echUri, nativeConcord: true);
+      expect((echMihomo.first.proxy['ech-opts'] as Map)['enable'], isTrue);
+      expect(echConcord.first.proxy['ech'], isTrue);
 
       // Explicit Decoy222.* / mili.* dialMode in URI is preserved verbatim for MiLi-Mihomo.
       const decoyUri = 'vless://11111111-2222-3333-4444-555555555555@104.16.132.229:443'
@@ -134,7 +141,7 @@ void main() {
       final decoyNodes = SubscriptionParser.parse(decoyUri, nativeConcord: false);
       expect(decoyNodes.first.proxy['dial-mode'], 'Decoy222.digikala.com');
 
-      final rendered = SubscriptionParser.renderYaml(mihomoNodes);
+      final rendered = SubscriptionParser.renderYaml(echMihomo);
       expect(rendered, contains('ech-opts:'));
       expect(rendered, contains('cloudflare-ech.com'));
 

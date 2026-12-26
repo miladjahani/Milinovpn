@@ -868,8 +868,18 @@ class AppState extends ChangeNotifier {
       } else if (route.mode == MihomoRouteMode.manual) {
         final selected = route.selected;
         if (selected == null || selected.isEmpty) continue;
+        final isStaleCrossEngineWorker =
+            (!isConcord && selected.startsWith('CONCORD-WORKER-')) ||
+            (isConcord && selected.startsWith('MILI-WORKER-'));
+        final target = isStaleCrossEngineWorker
+            ? (route.isGlobal
+                  ? (isConcord
+                        ? '${MihomoRoutes.globalGroup}-SMART'
+                        : '${MihomoRoutes.globalGroup}-AUTO')
+                  : MihomoConfigBuilder.autoName(route.safeKey))
+            : selected;
         try {
-          await MihomoController.select(route.groupName, selected);
+          await MihomoController.select(route.groupName, target);
         } catch (_) {}
       }
     }
@@ -1871,7 +1881,11 @@ class AppState extends ChangeNotifier {
       final delays = <int>[
         for (final group in groups)
           for (final node in group.nodes)
-            if (node.delay != null && node.delay! > 0) node.delay!,
+            if (node.delay != null &&
+                node.delay! > 0 &&
+                node.name.toUpperCase() != 'DIRECT' &&
+                node.name.toUpperCase() != 'REJECT')
+              node.delay!,
       ];
       if (delays.isEmpty) return;
       pingMs = delays.reduce((a, b) => a < b ? a : b);

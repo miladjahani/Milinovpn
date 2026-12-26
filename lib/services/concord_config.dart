@@ -300,10 +300,7 @@ class ConcordConnection {
             continue;
           }
 
-          final isCfPagesOrWorker =
-              sni.endsWith('.pages.dev') || sni.endsWith('.workers.dev');
-          final enableEch =
-              device.concordEch || profile.vless.ech.enabled || isCfPagesOrWorker;
+          final enableEch = device.concordEch || profile.vless.ech.enabled;
           final wsPath = '${_wsPath(random)}?ed=2560$pipQuery';
           proxies.add({
             'name': nodeName,
@@ -614,6 +611,8 @@ class ConcordConnection {
           'udp': true,
           'tls': security == 'tls' || security == 'reality',
           'servername': sni,
+          if (security == 'tls' && type == 'ws')
+            'alpn': const ['http/1.1'],
           'skip-cert-verify': uri['allowInsecure'] == '1',
           if (nativeConcord && ech && security == 'tls') 'ech': true,
           if (security == 'reality') ...{

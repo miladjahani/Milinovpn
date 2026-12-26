@@ -276,9 +276,7 @@ class MihomoConnection {
             'path': '${_wsPath(random)}?ed=2560$pipQuery',
             'headers': {'Host': host},
           };
-          final enableEch = profile.vless.ech.enabled ||
-              sni.endsWith('.pages.dev') ||
-              sni.endsWith('.workers.dev');
+          final enableEch = profile.vless.ech.enabled;
           proxies.add({
             'name': nodeName,
             'server': address,
@@ -413,7 +411,7 @@ class MihomoConnection {
             : null;
 
     Map<String, Object?> transport() {
-      if (type == 'ws') {
+      if (type == 'ws' || type == 'httpupgrade') {
         return {
           'network': 'ws',
           'ws-opts': {
@@ -444,6 +442,8 @@ class MihomoConnection {
           'udp': true,
           'tls': security == 'tls' || security == 'reality',
           'servername': sni,
+          if (security == 'tls' && (type == 'ws' || type == 'httpupgrade'))
+            'alpn': const ['http/1.1'],
           'skip-cert-verify': uri['allowInsecure'] == '1',
           if (chainDialMode != null) 'dial-mode': chainDialMode,
           if (security == 'reality') ...{

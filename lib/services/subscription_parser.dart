@@ -436,20 +436,29 @@ class SubscriptionParser {
 
     // Emit native MiLi-Mihomo kernel zero-copy SNI-Spoofing `dial-mode` on
     // Mihomo (Android/Linux/Windows) and Android Concord (`!nativeConcord`).
-    // Desktop Rust Concord (`nativeConcord: true`) uses strict serde schema, so
-    // it relies on native `ech: true`.
+    // Do NOT force ECH (`ech-opts` / `ech: true`) unless the URI explicitly
+    // requests it (`ech=1` / `ech=true`), because forced ECH DNS lookup on
+    // Iran ISPs stalls TLS handshakes at 0 B/s on Cloudflare Workers/Pages.
     if (!nativeConcord) {
       proxy.putIfAbsent(
         'dial-mode',
         () => explicitDialMode ?? 'mili.auto.cf',
       );
-    } else {
-      proxy['ech'] = true;
     }
-    proxy['ech-opts'] = <String, Object?>{
-      'enable': true,
-      'query-server-name': 'cloudflare-ech.com',
-    };
+    final explicitEch = RegExp(
+      r'[?&]ech=(1|true|on)(?:&|#|$)',
+      caseSensitive: false,
+    ).hasMatch(rawUri);
+    if (explicitEch) {
+      if (nativeConcord) {
+        proxy['ech'] = true;
+      } else {
+        proxy['ech-opts'] = <String, Object?>{
+          'enable': true,
+          'query-server-name': 'cloudflare-ech.com',
+        };
+      }
+    }
     proxy.putIfAbsent('client-fingerprint', () => 'chrome');
     if (proxy['network'] == 'ws') {
       proxy.putIfAbsent('alpn', () => const ['http/1.1']);
