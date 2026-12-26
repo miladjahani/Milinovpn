@@ -312,7 +312,7 @@ class _Metric extends StatelessWidget {
       ],
     );
     if (onTap == null) {
-      return Padding(padding: const EdgeInsets.only(right: 8), child: content);
+      return Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: content);
     }
     return Tooltip(
       message: tooltip,
@@ -320,7 +320,7 @@ class _Metric extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsetsDirectional.only(end: 8),
           child: content,
         ),
       ),

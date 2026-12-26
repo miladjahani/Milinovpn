@@ -61,7 +61,10 @@ object SetupTor {
                 "UseBridges 1",
                 "ClientTransportPlugin meek_lite,obfs4,webtunnel exec $lyrebird",
                 "ClientTransportPlugin snowflake exec $lyrebird",
-            ) + bridges.map { "Bridge $it" }).joinToString("\n", postfix = "\n"),
+            ) + bridges
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.contains('\n') && !it.contains('\r') && !it.contains('\u0000') }
+                .map { "Bridge $it" }).joinToString("\n", postfix = "\n"),
         )
         // A cookie from the last run would be stale; Tor writes a new one when it starts.
         val cookie = File(dataDir, COOKIE).apply { delete() }

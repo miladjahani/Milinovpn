@@ -60,8 +60,11 @@ class MiliVpnService : VpnService() {
 
         fun stop(context: Context) {
             if (CoreManager.state == CoreManager.State.DISCONNECTED && !CoreManager.controller.isRunning) return
-            // Immediately interrupt any blocking exit process (Psiphon / Tor) before the service runs stopVpn().
-            ExitProcess.stop()
+            // Interrupt any blocking exit/Aether process off the main thread before stopVpn() runs.
+            Thread({
+                ExitProcess.stop()
+                AetherProcess.stop()
+            }, "mili-stop-preempt").apply { isDaemon = true }.start()
             try {
                 context.startService(Intent(context, MiliVpnService::class.java).setAction(ACTION_STOP))
             } catch (e: RuntimeException) {
@@ -118,13 +121,17 @@ class MiliVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
-            // Don't wait behind a blocked startVpn() on worker; tear down immediately on stopExecutor.
-            ExitProcess.stop()
+            // Don't wait behind a blocked startVpn() on worker; tear down immediately off the main thread.
             BrowserDialer.stop()
-            try {
-                stopExecutor.execute { stopVpn() }
-            } catch (_: RejectedExecutionException) {
+            val teardown = Runnable {
+                AetherProcess.stop()
+                ExitProcess.stop()
                 stopVpn()
+            }
+            try {
+                stopExecutor.execute(teardown)
+            } catch (_: RejectedExecutionException) {
+                Thread(teardown, "mili-stop-fallback").apply { isDaemon = true }.start()
             }
             return START_NOT_STICKY
         }
@@ -238,11 +245,23 @@ class MiliVpnService : VpnService() {
             }
             builder.setConfigureIntent(openAppIntent())
 
+            if (stopRequested) {
+                shutdownCore()
+                return
+            }
             val fd = builder.establish()
                 ?: throw IllegalStateException("VPN permission was not granted")
             tun = fd
 
+            if (stopRequested) {
+                shutdownCore()
+                return
+            }
             if (!aetherNeedsXrayFirst) startAether(options)
+            if (stopRequested) {
+                shutdownCore()
+                return
+            }
             CoreManager.controller.start(config, fd.fd)
             if (aetherNeedsXrayFirst) startAether(options)
             startExit(options)
@@ -474,18 +493,20 @@ class MiliVpnService : VpnService() {
         }
     }
 
+    @Synchronized
     private fun stopVerification() {
         verification.stop()
         verificationTimer?.cancel(false)
         verificationTimer = null
+        val cm = getSystemService(ConnectivityManager::class.java)
         networkCallback?.let {
-            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            networkCallback = null
+            try { cm.unregisterNetworkCallback(it) } catch (_: IllegalArgumentException) {}
         }
         physicalNetworkCallback?.let {
-            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            physicalNetworkCallback = null
+            try { cm.unregisterNetworkCallback(it) } catch (_: IllegalArgumentException) {}
         }
-        networkCallback = null
-        physicalNetworkCallback = null
         defaultNetwork = null
         defaultLinkProperties = null
     }

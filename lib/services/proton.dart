@@ -471,8 +471,9 @@ Future<List<ProtonPing>> pingProtonServers(
   final probeHost = probe ?? (host) => probeProtonLatency(host, timeout: timeout);
   final candidates = servers.take(limit).toList();
   final pings = <ProtonPing>[];
-  for (var i = 0; i < candidates.length; i += concurrency) {
-    final batch = candidates.skip(i).take(concurrency).toList();
+  final step = concurrency < 1 ? 1 : concurrency;
+  for (var i = 0; i < candidates.length; i += step) {
+    final batch = candidates.skip(i).take(step).toList();
     final results = await Future.wait(
       batch.map((server) async => ProtonPing(server, await probeHost(server.entryIp))),
     );
@@ -717,7 +718,7 @@ Future<Map<String, ProtonVerifyResult>> verifyProtonHostsBatch(
     }
   }
 
-  final workerCount = min(concurrency, total);
+  final workerCount = total == 0 ? 0 : max(1, min(concurrency, total));
   await Future.wait(List.generate(workerCount, (_) => worker()));
   return results;
 }

@@ -137,8 +137,11 @@ class SubscriptionExporter {
           'mtu': '1280',
           'reserved': reserved,
         });
+        final isBareIpv6 =
+            clean.contains(':') && !clean.startsWith('[') && clean.indexOf(':') != clean.lastIndexOf(':');
+        final epHost = isBareIpv6 ? '[$clean]' : clean;
         addUnique(
-          'wireguard://${Uri.encodeComponent(warp.privateKey)}@$clean?$query#$label',
+          'wireguard://${Uri.encodeComponent(warp.privateKey)}@$epHost?$query#$label',
         );
         idx++;
       }

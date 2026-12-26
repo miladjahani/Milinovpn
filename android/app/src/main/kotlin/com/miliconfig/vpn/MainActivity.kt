@@ -383,9 +383,17 @@ class MainActivity : FlutterActivity() {
                 SetupTor.stop()
                 null
             }
-            "saveMitmCa" -> runInBackground(result) {
-                MitmCa.save(this, call.argument<String>("cert")!!, call.argument<String>("key")!!)
-                null
+            "saveMitmCa" -> {
+                val cert = call.argument<String>("cert")
+                val key = call.argument<String>("key")
+                if (cert.isNullOrBlank() || key.isNullOrBlank()) {
+                    result.error("ARG", "Missing cert or key", null)
+                } else {
+                    runInBackground(result) {
+                        MitmCa.save(this, cert, key)
+                        null
+                    }
+                }
             }
             "installMitmCa" -> runInBackground(result) { MitmCa.install(this) }
             "openUrl" -> {
@@ -522,9 +530,13 @@ class MainActivity : FlutterActivity() {
         background.execute {
             try {
                 val value = block()
-                mainHandler.post { result.success(value) }
+                mainHandler.post {
+                    if (!activityDestroyed.get()) result.success(value)
+                }
             } catch (e: Exception) {
-                mainHandler.post { result.error("CORE", e.message ?: e.toString(), null) }
+                mainHandler.post {
+                    if (!activityDestroyed.get()) result.error("CORE", e.message ?: e.toString(), null)
+                }
             }
         }
     }

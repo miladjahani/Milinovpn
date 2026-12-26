@@ -165,7 +165,12 @@ class AetherConfigBuilder {
     // such as 104.16.0.0/12 and 172.64.0.0/13 which reject CONNECT-IP with 400).
     final peer = (injectedPeer ?? device.aetherPeer).trim();
     if (peer.isNotEmpty && !isCloudflareCdnIp(peer)) {
-      args.addAll(['--peer', peer.contains(':') ? peer : '$peer:443']);
+      final isBareIpv6 =
+          peer.contains(':') && !peer.startsWith('[') && peer.indexOf(':') != peer.lastIndexOf(':');
+      final formattedPeer = isBareIpv6
+          ? '[$peer]:443'
+          : (peer.contains(':') ? peer : '$peer:443');
+      args.addAll(['--peer', formattedPeer]);
     }
 
     // Optional MASQUE SNI override

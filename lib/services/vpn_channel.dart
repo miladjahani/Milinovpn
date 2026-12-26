@@ -61,7 +61,7 @@ class VpnChannel {
     final map = Map<String, dynamic>.from(e as Map);
     final at = (map['connectedAt'] as num?)?.toInt() ?? 0;
     return VpnStateEvent(
-      VpnStatus.values.byName(map['state'] as String),
+      VpnStatus.values.asNameMap()[map['state']] ?? VpnStatus.disconnected,
       map['error'] as String?,
       at > 0 ? DateTime.fromMillisecondsSinceEpoch(at) : null,
       map['detail'] as String?,
@@ -235,8 +235,12 @@ class VpnChannel {
     if (!isSupported) {
       // Desktop builds open the link with the system handler instead of Android's intent.
       try {
+        final parsed = Uri.tryParse(url);
+        if (parsed == null || (parsed.scheme != 'http' && parsed.scheme != 'https')) {
+          return false;
+        }
         if (io.Platform.isWindows) {
-          await io.Process.run('cmd', ['/c', 'start', '', url]);
+          await io.Process.run('rundll32', ['url.dll,FileProtocolHandler', url]);
         } else if (io.Platform.isMacOS) {
           await io.Process.run('open', [url]);
         } else {

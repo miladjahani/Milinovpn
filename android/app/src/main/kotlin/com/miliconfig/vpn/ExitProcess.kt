@@ -58,6 +58,11 @@ object ExitProcess {
      * it writes its own log and the output only goes to logcat (Tor). [onStarted] runs once the
      * process is up, e.g. to connect to Tor's control port.
      */
+    private val stateLock = Any()
+
+    @Volatile
+    private var stopFlag = false
+
     fun start(
         context: Context,
         log: String,
@@ -68,13 +73,20 @@ object ExitProcess {
         onStarted: (() -> Unit)? = null,
     ) {
         stop()
+        synchronized(stateLock) { stopFlag = false }
         val p = ProcessBuilder(command).directory(workDir).redirectErrorStream(false).start()
         val latch = CountDownLatch(1)
-        this.log = log
-        appContext = context.applicationContext
-        readyLatch = latch
-        process = p
-        var error: String? = null
+        synchronized(stateLock) {
+            if (stopFlag) {
+                p.destroyForcibly()
+                throw IllegalStateException("Exit process startup cancelled")
+            }
+            this.log = log
+            appContext = context.applicationContext
+            readyLatch = latch
+            process = p
+        }
+        val errorRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val out: Writer? = if (copyOutput) FileWriter(CoreLog.file(context, log), true) else null
 
         fun handle(line: String) {
@@ -90,7 +102,7 @@ object ExitProcess {
             when (val l = parse(line)) {
                 Line.Ready -> ready()
                 is Line.Error -> {
-                    error = l.message
+                    errorRef.set(l.message)
                     CoreLog.append(context, log, l.message)
                 }
                 is Line.Status -> CoreLog.append(context, log, l.message)
@@ -105,9 +117,14 @@ object ExitProcess {
             stderr.join(1000)
             out?.let { synchronized(it) { runCatching { it.close() } } }
             latch.countDown()
-            if (process === p) {
-                process = null
-                onExit?.invoke(error ?: "${displayName()} stopped")
+            val wasActive = synchronized(stateLock) {
+                if (process === p) {
+                    process = null
+                    true
+                } else false
+            }
+            if (wasActive) {
+                onExit?.invoke(errorRef.get() ?: "${displayName()} stopped")
             }
         }, "exit-stdout").start()
         onStarted?.let { Thread(it, "exit-control").start() }
@@ -115,7 +132,7 @@ object ExitProcess {
         latch.await()
         if (process !== p) {
             stop()
-            throw IllegalStateException(error ?: "${displayName()} could not connect")
+            throw IllegalStateException(errorRef.get() ?: "${displayName()} could not connect")
         }
     }
 
@@ -141,8 +158,14 @@ object ExitProcess {
 
     /** Stops the process (closing stdin first: Psiphon exits when it closes). */
     fun stop() {
-        val p = process ?: return
-        process = null
+        val p: Process?
+        synchronized(stateLock) {
+            stopFlag = true
+            p = process
+            process = null
+            readyLatch?.countDown()
+        }
+        if (p == null) return
         try {
             p.outputStream.close()
         } catch (e: Exception) {

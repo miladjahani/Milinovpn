@@ -30,6 +30,8 @@ object AetherProcess {
     @Volatile
     private var stopping = false
 
+    private val stateLock = Any()
+
     fun binaryFile(context: Context): File =
         File(context.applicationInfo.nativeLibraryDir, "libaether.so")
 
@@ -39,10 +41,11 @@ object AetherProcess {
      * Starts `libaether.so` with [args] and blocks until `127.0.0.1:[socksPort]`
      * accepts TCP connections, or throws on startup error/timeout.
      */
-    @Synchronized
     fun start(context: Context, socksPort: Int, args: List<String>) {
         stop()
-        stopping = false
+        synchronized(stateLock) {
+            stopping = false
+        }
 
         val bin = binaryFile(context)
         if (!bin.isFile) {
@@ -66,7 +69,13 @@ object AetherProcess {
         pb.environment()["RUST_LOG"] = "info"
 
         val started = pb.start()
-        proc = started
+        synchronized(stateLock) {
+            if (stopping) {
+                started.destroyForcibly()
+                throw IllegalStateException("Aether startup cancelled")
+            }
+            proc = started
+        }
 
         val lastLines = ArrayDeque<String>(8)
         val t = Thread({
@@ -133,11 +142,16 @@ object AetherProcess {
         throw IllegalStateException("Aether timed out waiting for 127.0.0.1:$socksPort")
     }
 
-    @Synchronized
     fun stop() {
-        stopping = true
-        val p = proc
-        proc = null
+        val p: Process?
+        val t: Thread?
+        synchronized(stateLock) {
+            stopping = true
+            p = proc
+            proc = null
+            t = readerThread
+            readerThread = null
+        }
         if (p != null) {
             try {
                 p.destroy()
@@ -147,8 +161,7 @@ object AetherProcess {
             } catch (_: Exception) {
             }
         }
-        readerThread?.interrupt()
-        readerThread = null
+        t?.interrupt()
     }
 
     private fun isPortOpen(port: Int): Boolean {

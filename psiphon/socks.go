@@ -71,6 +71,9 @@ func (t *tunnel) resolve(host string) (net.IP, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(ips) == 0 {
+		return nil, errors.New("no IP records")
+	}
 	ip := ips[0]
 	for _, candidate := range ips {
 		if candidate.To4() != nil {

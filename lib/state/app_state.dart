@@ -509,6 +509,7 @@ class AppState extends ChangeNotifier {
     if (value == engine || !const {'xray', 'mihomo', 'concord', 'aether'}.contains(value)) {
       return;
     }
+    ++_connectEpoch;
     if (status != VpnStatus.disconnected) {
       if (!VpnChannel.isSupported) {
         // Desktop: stop the running cores and proxy before the switch.
@@ -1313,7 +1314,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     // The desktop tunnel is stopped by [shutdownDesktop] before the window closes; doing the
     // async work here would run long after the widget tree is gone.
-    desktopTunnel.stop();
+    unawaited(desktopTunnel.stop().catchError((_) {}));
     _stateSub?.cancel();
     _mihomoStateSub?.cancel();
     _trafficTimer?.cancel();
@@ -1326,6 +1327,8 @@ class AppState extends ChangeNotifier {
     pageTransition.dispose();
     tabTransition.dispose();
     meshBackground.dispose();
+    uiStudio.dispose();
+    exportUnlocked.dispose();
     super.dispose();
   }
 
@@ -1609,6 +1612,7 @@ class AppState extends ChangeNotifier {
         if (!await VpnChannel.prepare(vpn: !proxyMode)) {
           throw StateError('VPN permission denied');
         }
+        if (epoch != _connectEpoch) return;
         final eff = AetherConfigBuilder.resolveProfile(device);
         final useWorkerUpstream =
             eff.upstreamWorker && worker != null && workerUuid != null;
@@ -1616,6 +1620,7 @@ class AppState extends ChangeNotifier {
           aetherPort: device.aetherPort,
           useWorkerUpstream: useWorkerUpstream,
         );
+        if (epoch != _connectEpoch) return;
         final aetherArgs = AetherConfigBuilder.buildArgs(
           device,
           bindPort: device.aetherPort,
@@ -1694,13 +1699,14 @@ class AppState extends ChangeNotifier {
           return;
         }
         final exitName = clashExit?.name;
+        final psiphonCfg = exitName == 'psiphon'
+            ? XrayConfigBuilder.psiphonConfigFor(mode, device)
+            : null;
         await MihomoChannel.start(
           engineLabel: concord ? 'Concord' : 'Mihomo',
           exit: exitName,
           exitRegion: exitName != null ? device.exitRegion : '',
-          psiphonConfig: exitName == 'psiphon'
-              ? jsonEncode(XrayConfigBuilder.psiphonConfigFor(mode, device))
-              : null,
+          psiphonConfig: psiphonCfg != null ? jsonEncode(psiphonCfg) : null,
         );
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
@@ -1721,6 +1727,7 @@ class AppState extends ChangeNotifier {
       if (!await VpnChannel.prepare(vpn: !proxyMode)) {
         throw StateError('VPN permission denied');
       }
+      if (epoch != _connectEpoch) return;
       _activeEngine = 'xray';
       // First WARP / MASQUE connection: register the account, which also gives its endpoints.
       final warp = profile.warp, masque = profile.masque;
@@ -1738,8 +1745,10 @@ class AppState extends ChangeNotifier {
           'Install the MITM certificate first: Settings → Serverless.',
         );
       }
+      if (epoch != _connectEpoch) return;
       await _start();
     } catch (e) {
+      if (epoch != _connectEpoch) return;
       _clearSession();
       error = e is StateError ? e.message : '$e';
       notifyListeners();

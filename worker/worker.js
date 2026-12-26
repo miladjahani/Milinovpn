@@ -428,6 +428,7 @@ function parseVlessHeader(buffer, userId) {
     if (uuidFromBytes(bytes, 1) !== userId) return { hasError: true, message: 'invalid user' };
 
     const optLength = bytes[17];
+    if (bytes.length < 18 + optLength + 4) return { hasError: true, message: 'truncated vless header' };
     const command = bytes[18 + optLength];
     if (command !== 1) {
         return { hasError: true, message: `command ${command} is not supported` };
@@ -443,15 +444,19 @@ function parseVlessHeader(buffer, userId) {
     switch (addressType) {
         case 1:
             addressLength = 4;
+            if (bytes.length < addressValueIndex + 4) return { hasError: true, message: 'truncated ipv4 address' };
             addressRemote = bytes.slice(addressValueIndex, addressValueIndex + 4).join('.');
             break;
         case 2:
+            if (bytes.length < addressValueIndex + 1) return { hasError: true, message: 'truncated domain length' };
             addressLength = bytes[addressValueIndex];
             addressValueIndex += 1;
+            if (bytes.length < addressValueIndex + addressLength) return { hasError: true, message: 'truncated domain' };
             addressRemote = new TextDecoder().decode(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
             break;
         case 3: {
             addressLength = 16;
+            if (bytes.length < addressValueIndex + 16) return { hasError: true, message: 'truncated ipv6 address' };
             const view = new DataView(buffer.slice(addressValueIndex, addressValueIndex + 16));
             const parts = [];
             for (let i = 0; i < 8; i++) parts.push(view.getUint16(i * 2).toString(16));
@@ -616,12 +621,17 @@ async function openTcpWithFallback(addressRemote, portRemote, initialData, setti
     const connectAndSend = async (addr, port) => {
         if (addr.includes(':') && !addr.startsWith('[')) addr = `[${addr}]`;
         const sock = connect({ hostname: addr, port });
-        if (initialData && initialData.byteLength > 0) {
-            const w = sock.writable.getWriter();
-            await w.write(initialData);
-            w.releaseLock();
+        try {
+            if (initialData && initialData.byteLength > 0) {
+                const w = sock.writable.getWriter();
+                await w.write(initialData);
+                w.releaseLock();
+            }
+            return sock;
+        } catch (err) {
+            safeCloseTcpSocket(sock);
+            throw err;
         }
-        return sock;
     };
     const chain = pickProxyChain(settings, 3);
     const dialProxyFirst = (settings.dm === 'proxy' ||
@@ -667,28 +677,33 @@ function cloudflareDoH(address, port) {
 function startDoHRelay(remoteSocket, webSocket, responseHeader, dohURL, firstChunk) {
     let pending = new Uint8Array(0);
     let headerSent = false;
-    async function resolve(query) {
-        try {
-            const resp = await fetch(dohURL, {
-                method: 'POST',
-                headers: { 'content-type': 'application/dns-message' },
-                body: query,
-                signal: AbortSignal.timeout(5000),
-            });
+    let sendChain = Promise.resolve();
+    function resolve(query) {
+        const work = fetch(dohURL, {
+            method: 'POST',
+            headers: { 'content-type': 'application/dns-message' },
+            body: query,
+            signal: AbortSignal.timeout(5000),
+        }).then(async (resp) => {
             if (!resp.ok) throw new Error(`DoH status ${resp.status}`);
-            const answer = new Uint8Array(await resp.arrayBuffer());
-            if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
-            const header = headerSent || !responseHeader ? new Uint8Array(0) : new Uint8Array(responseHeader);
-            const out = new Uint8Array(header.length + 2 + answer.length);
-            out.set(header);
-            out[header.length] = (answer.length >> 8) & 0xff;
-            out[header.length + 1] = answer.length & 0xff;
-            out.set(answer, header.length + 2);
-            webSocket.send(out);
-            headerSent = true;
-        } catch {
-            safeCloseWebSocket(webSocket);
-        }
+            return new Uint8Array(await resp.arrayBuffer());
+        });
+        sendChain = sendChain.then(async () => {
+            try {
+                const answer = await work;
+                if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
+                const header = headerSent || !responseHeader ? new Uint8Array(0) : new Uint8Array(responseHeader);
+                headerSent = true;
+                const out = new Uint8Array(header.length + 2 + answer.length);
+                out.set(header);
+                out[header.length] = (answer.length >> 8) & 0xff;
+                out[header.length + 1] = answer.length & 0xff;
+                out.set(answer, header.length + 2);
+                webSocket.send(out);
+            } catch {
+                safeCloseWebSocket(webSocket);
+            }
+        });
     }
     function feed(chunk) {
         const incoming = new Uint8Array(chunk);
@@ -720,13 +735,18 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
     async function connectAndWrite(address, port) {
         if (address.includes(':') && !address.startsWith('[')) address = `[${address}]`;
         const tcpSocket = connect({ hostname: address, port });
-        remoteSocket.value = tcpSocket;
-        const writer = tcpSocket.writable.getWriter();
-        if (rawClientData && rawClientData.byteLength > 0) {
-            await writer.write(rawClientData);
+        try {
+            const writer = tcpSocket.writable.getWriter();
+            if (rawClientData && rawClientData.byteLength > 0) {
+                await writer.write(rawClientData);
+            }
+            writer.releaseLock();
+            remoteSocket.value = tcpSocket;
+            return tcpSocket;
+        } catch (err) {
+            safeCloseTcpSocket(tcpSocket);
+            throw err;
         }
-        writer.releaseLock();
-        return tcpSocket;
     }
 
     const chain = pickProxyChain(settings, 3);

@@ -224,7 +224,10 @@ object MihomoBridge {
         } catch (e: RuntimeException) {
             Log.w(TAG, "Stop intent failed", e)
         }
-        if (MihomoStatus.state != MihomoStatus.State.DISCONNECTED) {
+        // Only force DISCONNECTED locally if no remote binder is alive to broadcast teardown.
+        if ((current == null || !current.isBinderAlive) &&
+            MihomoStatus.state != MihomoStatus.State.DISCONNECTED
+        ) {
             MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)
         }
     }

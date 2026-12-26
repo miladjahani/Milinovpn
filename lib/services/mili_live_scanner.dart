@@ -234,8 +234,9 @@ class MiliLiveScanner {
     final found = <MiliScanResult>[];
     int tested = 0;
 
-    for (var i = 0; i < total && !_cancelled; i += concurrency) {
-      final batch = targets.skip(i).take(concurrency).toList();
+    final step = concurrency < 1 ? 1 : concurrency;
+    for (var i = 0; i < total && !_cancelled; i += step) {
+      final batch = targets.skip(i).take(step).toList();
       final probes = await Future.wait(
         batch.map(
           (t) => _probeMulti(

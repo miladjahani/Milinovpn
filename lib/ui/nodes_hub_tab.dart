@@ -8,21 +8,14 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../models/mihomo_profile.dart';
 import '../models/settings.dart';
 import '../services/mihomo_controller.dart';
-import '../services/vpn_channel.dart';
-import '../services/xray_config.dart';
 import '../state/app_state.dart';
-import 'cf_accounts_page.dart';
-import 'chain_proxies_page.dart';
 import 'concord_page.dart';
 import 'country_flag.dart';
-import 'engine_capabilities.dart';
-import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'm3e_shapes.dart';
 import 'mihomo_page.dart';
 import 'mihomo_routes_page.dart';
 import 'mili_i18n.dart';
-import 'region_picker.dart';
 import 'theme.dart';
 
 /// Infers a 2-letter ISO country code from a node name (e.g. `DE-10`, `US-7`,
@@ -298,8 +291,9 @@ class CompactNodeCard extends StatelessWidget {
   }
 }
 
-/// First-class Nodes Hub tab giving fast 1-tap access to every node across
-/// Xray (Workers + Chain Proxies), Concord, and Mihomo cores.
+/// Standalone Subscription Nodes Client tab with 1-tap clipboard import,
+/// clear active-node status, per-node & batch latency test, and a floating
+/// Connect/Disconnect FAB (FlClash / v2rayNG style).
 class NodesHubTab extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   const NodesHubTab({super.key, this.onOpenSettings});
@@ -311,7 +305,6 @@ class NodesHubTab extends StatefulWidget {
 class _NodesHubTabState extends State<NodesHubTab> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
-  String _xrayFilter = 'all'; // all | workers | chains
   List<MihomoGroupInfo> _groups = const [];
   String? _selectedGroup;
   bool _loadingGroups = false;
@@ -320,6 +313,14 @@ class _NodesHubTabState extends State<NodesHubTab> {
   final Set<String> _pingingXray = {};
   final Map<String, int> _clashPings = {};
   final Set<String> _pingingClash = {};
+  String? _lastLoadedEngine;
+  bool _lastConnected = false;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<int?> _tcpPingHost(String host, int port) async {
     if (host.trim().isEmpty) return null;
@@ -349,31 +350,21 @@ class _NodesHubTabState extends State<NodesHubTab> {
     });
   }
 
-  Future<void> _pingAllXrayNodes(AppState state) async {
+  Future<void> _pingAllXraySubNodes(AppState state) async {
     if (_testingAll) return;
     setState(() => _testingAll = true);
     try {
       if (state.isConnected) {
         unawaited(state.testPing());
       }
-      final cleanIp = state.profile.vless.cleanIps.isNotEmpty
-          ? state.profile.vless.cleanIps.first.trim()
-          : '';
       final targets = <({String id, String host, int port})>[
-        for (final d in state.deployments)
-          (
-            id: AppState.deploymentKey(d.account, d.deployment),
-            host: cleanIp.isNotEmpty
-                ? cleanIp
-                : (d.deployment.customDomain ?? d.deployment.host),
-            port: 443,
-          ),
-        for (final c in state.profile.chains)
-          if (_chainEndpoint(c.link) case final ep?)
-            (id: c.id, host: ep.host, port: ep.port),
+        for (final sub in state.xraySubscriptions)
+          for (final node in sub.nodes)
+            if (_chainEndpoint(node.link) case final ep?)
+              (id: node.id, host: ep.host, port: ep.port),
       ];
-      // Batch in groups of 6 for fast, non-blocking parallel probing.
       for (int i = 0; i < targets.length; i += 6) {
+        if (!mounted) return;
         final slice = targets.sublist(
           i,
           (i + 6) > targets.length ? targets.length : (i + 6),
@@ -385,14 +376,6 @@ class _NodesHubTabState extends State<NodesHubTab> {
     } finally {
       if (mounted) setState(() => _testingAll = false);
     }
-  }
-  String? _lastLoadedEngine;
-  bool _lastConnected = false;
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
   }
 
   Future<void> _loadClashGroups({bool silent = false}) async {
@@ -443,8 +426,6 @@ class _NodesHubTabState extends State<NodesHubTab> {
           setState(() => _groups = fresh);
         }
       }
-      // Also run TCP latency fallback for any node without a live core delay
-      // (works both when disconnected and when core url-test returned 0).
       final activeGroup = _groups
           .where((g) => g.name == _selectedGroup)
           .firstOrNull;
@@ -458,6 +439,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
             n.name,
       ];
       for (var i = 0; i < toProbe.length; i += 6) {
+        if (!mounted) return;
         final slice = toProbe.sublist(
           i,
           (i + 6) > toProbe.length ? toProbe.length : (i + 6),
@@ -482,13 +464,346 @@ class _NodesHubTabState extends State<NodesHubTab> {
     }
   }
 
+  void _showHint(BuildContext context, String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// Picks the lowest-latency Xray subscription node (or first available) when
+  /// the user taps the floating Connect button without pre-selecting a node.
+  ChainProxy? _bestXraySubNode(AppState state) {
+    final all = <ChainProxy>[
+      for (final s in state.xraySubscriptions) ...s.nodes,
+    ];
+    if (all.isEmpty) return null;
+    ChainProxy? best;
+    int? bestPing;
+    for (final n in all) {
+      final p = _xrayPings[n.id];
+      if (p != null && p > 0 && (bestPing == null || p < bestPing)) {
+        bestPing = p;
+        best = n;
+      }
+    }
+    return best ?? all.first;
+  }
+
+  Future<void> _handleFloatingConnect(BuildContext context, AppState state) async {
+    if (state.isBusy) return;
+    if (state.isConnected) {
+      await state.disconnect();
+      return;
+    }
+    if (state.isAether) {
+      await state.toggle();
+      return;
+    }
+    if (!state.isClashLike) {
+      // Xray standalone subscription flow
+      var target = state.selectedXraySubNode;
+      if (target == null) {
+        target = _bestXraySubNode(state);
+        if (target == null) {
+          _showHint(
+            context,
+            MiliLocale.t(
+              'ابتدا یک لینک اشتراک اضافه کنید تا به نود متصل شوید.',
+              'Add a subscription link first to connect to a node.',
+            ),
+          );
+          await _showAddXraySubscriptionDialog(context, state);
+          return;
+        }
+        await state.selectXraySubNode(target);
+      } else if (state.device.connectionType != 'node') {
+        await state.selectXraySubNode(target);
+      }
+      await state.connect();
+      return;
+    }
+    // Mihomo / Concord flow
+    final subs = state.isConcord
+        ? state.concordSubscriptions
+        : state.mihomoSubscriptions;
+    if (subs.isEmpty && _groups.every((g) => g.nodes.isEmpty)) {
+      _showHint(
+        context,
+        MiliLocale.t(
+          'ابتدا یک لینک اشتراک اضافه کنید.',
+          'Add a subscription link first.',
+        ),
+      );
+      await _showAddClashSubscriptionDialog(context, state);
+      return;
+    }
+    await state.connect();
+  }
+
+  Future<void> _quickPasteSubscription(BuildContext context, AppState state) async {
+    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+    final url = clip?.text?.trim() ?? '';
+    if (!mounted) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      _showHint(
+        context,
+        MiliLocale.t(
+          'لینک اشتراک معتبری (http/https) در کلیپ‌بورد یافت نشد.',
+          'No valid http/https subscription link found in clipboard.',
+        ),
+      );
+      return;
+    }
+    if (state.isClashLike) {
+      final isConcord = state.isConcord;
+      final existing = isConcord ? state.concordSubscriptions : state.mihomoSubscriptions;
+      final item = MihomoSubscription(
+        id: '${isConcord ? 'c' : 'm'}_${DateTime.now().microsecondsSinceEpoch}',
+        name: uri.host,
+        url: url,
+      );
+      if (isConcord) {
+        await state.saveConcordSubscriptions([...existing, item]);
+      } else {
+        await state.saveMihomoSubscriptions([...existing, item]);
+      }
+      if (!mounted) return;
+      _showHint(
+        context,
+        MiliLocale.t('اشتراک «${uri.host}» اضافه شد؛ در حال دریافت نودها…', 'Added "${uri.host}"; fetching nodes…'),
+      );
+      await state.refreshMihomoProviderInfo();
+      await _loadClashGroups();
+    } else {
+      if (state.isAether) {
+        await state.setEngine('xray');
+      }
+      try {
+        final added = await state.addXraySubscription(name: uri.host, url: url);
+        if (!mounted) return;
+        if (state.selectedXraySubNode == null && added.nodes.isNotEmpty) {
+          await state.selectXraySubNode(added.nodes.first);
+        }
+        _showHint(
+          context,
+          MiliLocale.t(
+            'اشتراک «${added.name}» با ${added.nodes.length} نود اضافه شد.',
+            'Added "${added.name}" with ${added.nodes.length} nodes.',
+          ),
+        );
+      } catch (e) {
+        if (mounted) _showHint(context, e.toString());
+      }
+    }
+  }
+
+  Future<void> _showAddXraySubscriptionDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final nameCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(MiliLocale.t('افزودن لینک اشتراک Xray', 'Add Xray Subscription')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('لینک ساب (Base64 / URI)', 'Subscription URL'),
+                hintText: 'https://...',
+                border: const OutlineInputBorder(),
+                isDense: true,
+                suffixIcon: IconButton(
+                  tooltip: MiliLocale.t('چسباندن از کلیپ‌بورد', 'Paste from clipboard'),
+                  icon: const Icon(Symbols.content_paste_rounded, size: 19),
+                  onPressed: () async {
+                    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                    final text = clip?.text?.trim() ?? '';
+                    if (text.isNotEmpty) urlCtrl.text = text;
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('نام اشتراک (اختیاری)', 'Name (optional)'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MiliLocale.t('افزودن', 'Add')),
+          ),
+        ],
+      ),
+    );
+    final url = urlCtrl.text.trim();
+    final name = nameCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (!mounted || ok != true || url.isEmpty) return;
+    try {
+      final added = await state.addXraySubscription(name: name, url: url);
+      if (!mounted) return;
+      if (state.selectedXraySubNode == null && added.nodes.isNotEmpty) {
+        await state.selectXraySubNode(added.nodes.first);
+      }
+      _showHint(
+        context,
+        MiliLocale.t(
+          'اشتراک «${added.name}» با ${added.nodes.length} نود اضافه شد.',
+          'Added "${added.name}" with ${added.nodes.length} nodes.',
+        ),
+      );
+    } catch (e) {
+      if (mounted) _showHint(context, e.toString());
+    }
+  }
+
+  Future<void> _showAddClashSubscriptionDialog(
+    BuildContext context,
+    AppState state,
+  ) async {
+    final isConcord = state.isConcord;
+    final nameCtrl = TextEditingController();
+    final urlCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isConcord
+              ? MiliLocale.t('افزودن اشتراک Concord', 'Add Concord subscription')
+              : MiliLocale.t('افزودن اشتراک Mihomo', 'Add Mihomo subscription'),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('لینک ساب (YAML / Base64)', 'Subscription URL'),
+                hintText: 'https://...',
+                border: const OutlineInputBorder(),
+                isDense: true,
+                suffixIcon: IconButton(
+                  tooltip: MiliLocale.t('چسباندن از کلیپ‌بورد', 'Paste from clipboard'),
+                  icon: const Icon(Symbols.content_paste_rounded, size: 19),
+                  onPressed: () async {
+                    final clip = await Clipboard.getData(Clipboard.kTextPlain);
+                    final text = clip?.text?.trim() ?? '';
+                    if (text.isNotEmpty) urlCtrl.text = text;
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('نام اختیاری', 'Optional name'),
+                hintText: isConcord ? 'Concord Sub' : 'Mihomo Sub',
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(MiliLocale.t('افزودن', 'Add')),
+          ),
+        ],
+      ),
+    );
+    final url = urlCtrl.text.trim();
+    final rawName = nameCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (!mounted || ok != true || url.isEmpty) return;
+
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
+      _showHint(
+        context,
+        MiliLocale.t(
+          'لینک اشتراک معتبر نیست (باید با http یا https شروع شود).',
+          'Invalid subscription URL (must start with http/https).',
+        ),
+      );
+      return;
+    }
+
+    final existing = isConcord ? state.concordSubscriptions : state.mihomoSubscriptions;
+    final name = rawName.isNotEmpty
+        ? rawName
+        : (uri.host.isNotEmpty ? uri.host : '${isConcord ? 'Concord' : 'Mihomo'} ${existing.length + 1}');
+    final item = MihomoSubscription(
+      id: '${isConcord ? 'c' : 'm'}_${DateTime.now().microsecondsSinceEpoch}',
+      name: name,
+      url: url,
+    );
+    if (isConcord) {
+      await state.saveConcordSubscriptions([...existing, item]);
+    } else {
+      await state.saveMihomoSubscriptions([...existing, item]);
+    }
+    if (!mounted) return;
+    _showHint(
+      context,
+      MiliLocale.t('اشتراک «$name» اضافه شد؛ در حال دریافت نودها…', 'Added "$name"; fetching nodes…'),
+    );
+    await state.refreshMihomoProviderInfo();
+    await _loadClashGroups();
+  }
+
+  String? _activeNodeTitle(AppState state) {
+    if (state.isAether) return 'Aether (${state.device.aetherPreset})';
+    if (state.isClashLike) {
+      final activeGroup = _groups
+          .where((g) => g.name == _selectedGroup)
+          .firstOrNull;
+      return activeGroup?.now;
+    }
+    return state.selectedXraySubNode?.name;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final design = MiliDesignTheme.of(context);
 
-    // Refresh Clash/Concord groups automatically when switching to a clash core or connecting.
     if (state.isClashLike &&
         (_lastLoadedEngine != state.engine || _lastConnected != state.isConnected)) {
       _lastLoadedEngine = state.engine;
@@ -500,6 +815,21 @@ class _NodesHubTabState extends State<NodesHubTab> {
 
     final cols = design.nodeColumns;
     final dense = cols >= 3;
+    final totalXrayNodes = state.xraySubscriptions.fold<int>(
+      0,
+      (sum, s) => sum + s.nodes.length,
+    );
+    final activeGroup = _groups
+        .where((g) => g.name == _selectedGroup)
+        .firstOrNull;
+    final activeNode = _activeNodeTitle(state);
+
+    final isConnected = state.isConnected;
+    final isBusy = state.isBusy;
+    final connectBg = isConnected
+        ? const Color(0xFFEF4444)
+        : (isBusy ? const Color(0xFFF59E0B) : scheme.primary);
+    final connectFg = Colors.white;
 
     return Stack(
       children: [
@@ -508,10 +838,10 @@ class _NodesHubTabState extends State<NodesHubTab> {
             16,
             miliHomeTopInset(context) + 6,
             16,
-            116,
+            164,
           ),
           children: [
-            // Header row + column toggle
+            // Clean Header: Title + Add Sub button + Grid columns toggle
             Row(
               children: [
                 Expanded(
@@ -519,7 +849,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        MiliLocale.t('نودها و پروکسی‌ها', 'Nodes & Proxies'),
+                        MiliLocale.t('نودهای اشتراک', 'Subscription Nodes'),
                         style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w900,
                           letterSpacing: -0.5,
@@ -528,12 +858,19 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       const SizedBox(height: 2),
                       Text(
                         state.isAether
-                            ? MiliLocale.t('هسته Aether · MASQUE H3/H2 و ورکر ترکیبی', 'Aether core · MASQUE H3/H2 & Worker Hybrid')
-                            : state.isConcord
-                            ? MiliLocale.t('هسته Concord · انتخاب سریع نود', 'Concord core · Quick node switch')
-                            : state.isMihomo
-                            ? MiliLocale.t('هسته Mihomo · انتخاب سریع نود', 'Mihomo core · Quick node switch')
-                            : MiliLocale.t('هسته Xray · ورکرها و زنجیره پروکسی', 'Xray core · Workers & Chain proxies'),
+                            ? MiliLocale.t(
+                                'هسته فعلی Aether است · برای ساب یکی از هسته‌های زیر را بزنید',
+                                'Active core is Aether · pick Xray, Mihomo or Concord for subs',
+                              )
+                            : state.isClashLike
+                            ? MiliLocale.t(
+                                'کلاینت مستقل اشتراک · ${state.isConcord ? 'Concord' : 'Mihomo'} · ${activeGroup?.nodes.length ?? 0} نود',
+                                'Standalone sub client · ${state.isConcord ? 'Concord' : 'Mihomo'} · ${activeGroup?.nodes.length ?? 0} nodes',
+                              )
+                            : MiliLocale.t(
+                                'کلاینت مستقل اشتراک · Xray · $totalXrayNodes نود',
+                                'Standalone sub client · Xray · $totalXrayNodes nodes',
+                              ),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
@@ -542,6 +879,41 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     ],
                   ),
                 ),
+                // Prominent 1-tap + Sub button
+                if (!state.isAether) ...[
+                  Material(
+                    color: scheme.primaryContainer,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => state.isClashLike
+                          ? _showAddClashSubscriptionDialog(context, state)
+                          : _showAddXraySubscriptionDialog(context, state),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Symbols.add_rounded, size: 16, color: scheme.primary),
+                            const SizedBox(width: 4),
+                            Text(
+                              MiliLocale.t('ساب', 'Sub'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                ],
                 // Column grid toggle (1 / 2 / 3)
                 Material(
                   color: design.cardBg,
@@ -556,10 +928,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       _cycleColumns(state);
                     },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -590,7 +959,11 @@ class _NodesHubTabState extends State<NodesHubTab> {
             ),
             const SizedBox(height: 12),
 
-            // Core selector pill bar (Xray / Concord / Mihomo)
+            // Active node & live status strip so user always knows what Connect does
+            _buildActiveNodeStatusStrip(context, state, activeNode),
+            const SizedBox(height: 10),
+
+            // Clean 3-Core Subscription Switcher (Xray / Mihomo / Concord)
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
@@ -602,9 +975,8 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 children: [
                   for (final entry in const [
                     ('xray', 'Xray', Symbols.bolt_rounded),
-                    ('concord', 'Concord', Symbols.hub_rounded),
                     ('mihomo', 'Mihomo', Symbols.route_rounded),
-                    ('aether', 'Aether', Symbols.auto_awesome_rounded),
+                    ('concord', 'Concord', Symbols.hub_rounded),
                   ])
                     Expanded(
                       child: GestureDetector(
@@ -615,7 +987,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 200),
                           curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                           decoration: BoxDecoration(
                             color: state.engine == entry.$1
                                 ? scheme.primaryContainer
@@ -627,19 +999,19 @@ class _NodesHubTabState extends State<NodesHubTab> {
                             children: [
                               Icon(
                                 entry.$3,
-                                size: 14,
+                                size: 15,
                                 color: state.engine == entry.$1
                                     ? scheme.primary
                                     : scheme.onSurfaceVariant,
                               ),
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 5),
                               Flexible(
                                 child: Text(
                                   entry.$2,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 11.5,
                                     fontWeight: state.engine == entry.$1
                                         ? FontWeight.w800
                                         : FontWeight.w600,
@@ -659,495 +1031,205 @@ class _NodesHubTabState extends State<NodesHubTab> {
             ),
             const SizedBox(height: 10),
 
-            // Search bar
-            BentoSearchField(
-              hint: MiliLocale.t('جستجوی نام نود، کشور یا پروتکل…', 'Search node, country or protocol…'),
-              value: _query,
-              controller: _search,
-              onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
-              onClear: () {
-                _search.clear();
-                setState(() => _query = '');
-              },
-            ),
-            const SizedBox(height: 12),
+            if (state.isAether)
+              _buildAetherNoticeCard(context, state)
+            else ...[
+              // Search bar
+              BentoSearchField(
+                hint: MiliLocale.t(
+                  'جستجوی نام نود، کشور یا پروتکل…',
+                  'Search node, country or protocol…',
+                ),
+                value: _query,
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                onClear: () {
+                  _search.clear();
+                  setState(() => _query = '');
+                },
+              ),
+              const SizedBox(height: 10),
 
-            _buildCombinationBar(context, state),
-            const SizedBox(height: 10),
-
-            if (state.isClashLike)
-              ..._buildClashBody(context, state, cols, dense)
-            else
-              ..._buildXrayBody(context, state, cols, dense),
+              if (state.isClashLike)
+                ..._buildClashBody(context, state, cols, dense)
+              else
+                ..._buildXraySubscriptionBody(context, state, cols, dense),
+            ],
           ],
         ),
 
-        // Floating Latency Test FAB (matches Bettbox/FlClash UX)
+        // Stacked Floating Action Buttons: Mini Latency Test + Primary Connect FAB
         PositionedDirectional(
-          end: 18,
-          bottom: 100,
-          child: FloatingActionButton.extended(
-            heroTag: 'nodes-hub-ping-fab',
-            onPressed: state.isClashLike
-                ? (_testingAll ? null : _testActiveGroup)
-                : (_testingAll ? null : () => _pingAllXrayNodes(state)),
-            backgroundColor: design.cardBg,
-            foregroundColor: scheme.primary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: scheme.primary.withValues(alpha: 0.35)),
-            ),
-            icon: (_testingAll || state.pinging)
-                ? SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: scheme.primary,
-                    ),
-                  )
-                : const Icon(Symbols.monitor_heart_rounded, size: 19),
-            label: Text(
-              MiliLocale.t('تست تأخیر', 'Test latency'),
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-            ),
+          end: 16,
+          bottom: 96,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (!state.isAether) ...[
+                FloatingActionButton.small(
+                  heroTag: 'nodes-hub-ping-fab',
+                  tooltip: MiliLocale.t('تست پینگ نودها', 'Test node latency'),
+                  onPressed: state.isClashLike
+                      ? (_testingAll ? null : _testActiveGroup)
+                      : (_testingAll ? null : () => _pingAllXraySubNodes(state)),
+                  backgroundColor: design.cardBg,
+                  foregroundColor: scheme.primary,
+                  elevation: 2,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: scheme.primary.withValues(alpha: 0.35)),
+                  ),
+                  child: (_testingAll || state.pinging)
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: scheme.primary,
+                          ),
+                        )
+                      : const Icon(Symbols.monitor_heart_rounded, size: 19),
+                ),
+                const SizedBox(height: 10),
+              ],
+              FloatingActionButton.extended(
+                heroTag: 'nodes-hub-connect-fab',
+                onPressed: isBusy
+                    ? null
+                    : () {
+                        if (design.haptics) HapticFeedback.mediumImpact();
+                        _handleFloatingConnect(context, state);
+                      },
+                backgroundColor: connectBg,
+                foregroundColor: connectFg,
+                elevation: 4,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                icon: isBusy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(
+                        isConnected
+                            ? Symbols.stop_rounded
+                            : Symbols.power_settings_new_rounded,
+                        size: 20,
+                      ),
+                label: Text(
+                  isBusy
+                      ? MiliLocale.t('در حال اتصال…', 'Connecting…')
+                      : isConnected
+                      ? MiliLocale.t('قطع اتصال', 'Disconnect')
+                      : MiliLocale.t('اتصال', 'Connect'),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
   }
 
-  void _showEngineHint(BuildContext context, String msg) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
-  }
-
-  Future<void> _showAddXraySubscriptionDialog(
+  Widget _buildActiveNodeStatusStrip(
     BuildContext context,
     AppState state,
-  ) async {
-    final nameCtrl = TextEditingController();
-    final urlCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(MiliLocale.t('افزودن لینک اشتراک Xray', 'Add Xray Subscription')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: InputDecoration(
-                labelText: MiliLocale.t('نام اشتراک (اختیاری)', 'Name (optional)'),
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: urlCtrl,
-              decoration: InputDecoration(
-                labelText: MiliLocale.t('لینک ساب (Base64 / URI)', 'Subscription URL'),
-                hintText: 'https://...',
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(MiliLocale.t('انصراف', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(MiliLocale.t('افزودن', 'Add')),
-          ),
-        ],
-      ),
-    );
-    final url = urlCtrl.text.trim();
-    final name = nameCtrl.text.trim();
-    nameCtrl.dispose();
-    urlCtrl.dispose();
-    if (ok != true || url.isEmpty) return;
-    try {
-      final added = await state.addXraySubscription(name: name, url: url);
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              MiliLocale.t(
-                'اشتراک «${added.name}» با ${added.nodes.length} نود اضافه شد.',
-                'Added "${added.name}" with ${added.nodes.length} nodes.',
-              ),
-            ),
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
-      }
-    }
-  }
-
-  Future<void> _showAddSubscriptionDialog(
-    BuildContext context,
-    AppState state,
-  ) async {
-    final isConcord = state.isConcord;
-    final nameCtrl = TextEditingController();
-    final urlCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isConcord
-              ? MiliLocale.t('افزودن اشتراک Concord', 'Add Concord subscription')
-              : MiliLocale.t('افزودن اشتراک Mihomo', 'Add Mihomo subscription'),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: urlCtrl,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(
-                labelText: MiliLocale.t('لینک ساب (YAML / Base64)', 'Subscription URL'),
-                hintText: 'https://...',
-                suffixIcon: IconButton(
-                  tooltip: MiliLocale.t('چسباندن از کلیپ‌بورد', 'Paste from clipboard'),
-                  icon: const Icon(Symbols.content_paste_rounded, size: 19),
-                  onPressed: () async {
-                    final clip = await Clipboard.getData(Clipboard.kTextPlain);
-                    final text = clip?.text?.trim() ?? '';
-                    if (text.isNotEmpty) {
-                      urlCtrl.text = text;
-                    }
-                  },
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: nameCtrl,
-              decoration: InputDecoration(
-                labelText: MiliLocale.t('نام اختیاری', 'Optional name'),
-                hintText: isConcord ? 'Concord Sub' : 'Mihomo Sub',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(MiliLocale.t('انصراف', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(MiliLocale.t('افزودن', 'Add')),
-          ),
-        ],
-      ),
-    );
-    final url = urlCtrl.text.trim();
-    final rawName = nameCtrl.text.trim();
-    nameCtrl.dispose();
-    urlCtrl.dispose();
-    if (ok != true || url.isEmpty) return;
-
-    final uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
-      if (mounted) {
-        _showEngineHint(
-          context,
-          MiliLocale.t('لینک اشتراک معتبر نیست (باید با http یا https شروع شود).', 'Invalid subscription URL (must start with http/https).'),
-        );
-      }
-      return;
-    }
-
-    final existing = isConcord ? state.concordSubscriptions : state.mihomoSubscriptions;
-    final name = rawName.isNotEmpty
-        ? rawName
-        : (uri.host.isNotEmpty ? uri.host : '${isConcord ? 'Concord' : 'Mihomo'} ${existing.length + 1}');
-    final item = MihomoSubscription(
-      id: '${isConcord ? 'c' : 'm'}_${DateTime.now().microsecondsSinceEpoch}',
-      name: name,
-      url: url,
-    );
-    if (isConcord) {
-      await state.saveConcordSubscriptions([...existing, item]);
-    } else {
-      await state.saveMihomoSubscriptions([...existing, item]);
-    }
-    if (!mounted) return;
-    _showEngineHint(
-      context,
-      MiliLocale.t('اشتراک «$name» اضافه شد؛ در حال دریافت نودها…', 'Added "$name"; fetching nodes…'),
-    );
-    await state.refreshMihomoProviderInfo();
-    await _loadClashGroups();
-  }
-
-  /// Unified Mode + Exit + Worker Protocol combination bar for Xray, Concord & Mihomo.
-  Widget _buildCombinationBar(BuildContext context, AppState state) {
+    String? activeNode,
+  ) {
     final scheme = Theme.of(context).colorScheme;
-    final isAndroid = VpnChannel.isSupported;
-    final engine = state.engine;
-    final activeMode = state.mode;
+    final statusColor = state.isConnected
+        ? const Color(0xFF10B981)
+        : (state.isBusy ? const Color(0xFFF59E0B) : scheme.onSurfaceVariant);
+    final code = activeNode != null ? inferCountryFromNodeName(activeNode) : null;
 
     return BentoSurface(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
         children: [
-          Row(
-            children: [
-              SizedBox(
-                width: 48,
-                child: Text(
-                  MiliLocale.t('حالت:', 'Mode:'),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                if (engine == 'aether')
-                  for (final (presetId, label) in [
-                    ('smart', MiliLocale.t('هوشمند', 'Smart')),
-                    ('h3_turbo', 'H3 QUIC'),
-                    ('stealth', MiliLocale.t('ضدفیلتر H2', 'Stealth H2')),
-                    ('double_hop', MiliLocale.t('دوپله Gool', 'Double-Hop')),
-                    ('worker_hybrid', MiliLocale.t('ورکر ترکیبی', 'Worker Hybrid')),
-                  ]) ...[
-                    _FilterPill(
-                      label: label,
-                      selected: state.device.aetherPreset == presetId,
-                      onTap: () => state.updateDevice('aether.preset', presetId),
-                    ),
-                    const SizedBox(width: 6),
-                  ]
-                else
-                for (final (mode, id, label) in const [
-                  (ConnectionMode.worker, 'worker', 'Worker'),
-                  (ConnectionMode.warp, 'warp', 'WARP'),
-                  (ConnectionMode.masque, 'masque', 'MASQUE'),
-                  (ConnectionMode.node, 'node', 'Node'),
-                  (ConnectionMode.serverless, 'serverless', 'Serverless'),
-                  (ConnectionMode.tor, 'tor', 'Tor'),
-                ]) ...[
-                  Builder(
-                    builder: (_) {
-                      final supported = EngineCapabilities.supportsMode(
-                        engine,
-                        mode,
-                        isAndroid: isAndroid,
-                      );
-                      final badge = EngineCapabilities.modeDisabledBadge(
-                        engine,
-                        mode,
-                        isAndroid: isAndroid,
-                      );
-                      return _FilterPill(
-                        label: label,
-                        selected: supported && state.device.connectionType == id,
-                        disabled: !supported,
-                        onTap: () {
-                          if (!supported) {
-                            _showEngineHint(
-                              context,
-                              MiliLocale.t(
-                                'حالت $label در هسته ${EngineCapabilities.displayName(engine)} پشتیبانی نمی‌شود (${badge ?? 'فقط Xray'}).',
-                                '$label mode is not supported on ${EngineCapabilities.displayName(engine)} (${badge ?? 'Xray only'}).',
-                              ),
-                            );
-                            return;
-                          }
-                          state.write('device.connection.type', id);
-                          if (state.isClashLike) {
-                            _loadClashGroups(silent: true);
-                          }
-                        },
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-              ],
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: statusColor,
+              shape: BoxShape.circle,
             ),
           ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              SizedBox(
-                width: 48,
-                child: Text(
-                  MiliLocale.t('خروجی:', 'Exit:'),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w800,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                for (final (exit, label) in [
-                  (ExitNode.worker, MiliLocale.t('مستقیم', 'Direct')),
-                  (ExitNode.chain, MiliLocale.t('زنجیره', 'Chain')),
-                  (ExitNode.psiphon, 'Psiphon'),
-                  (ExitNode.tor, 'Tor'),
-                ]) ...[
-                  Builder(
-                    builder: (_) {
-                      final supported = EngineCapabilities.supportsExit(engine, exit);
-                      return _FilterPill(
-                        label: label,
-                        selected: supported && state.exitNode == exit,
-                        disabled: !supported,
-                        onTap: () {
-                          if (!supported) {
-                            _showEngineHint(
-                              context,
-                              MiliLocale.t(
-                                'خروجی $label فقط در هسته Xray فعال است.',
-                                '$label exit is available on the Xray core only.',
-                              ),
-                            );
-                            return;
-                          }
-                          state.setExitNode(exit);
-                          if (state.isClashLike) {
-                            _loadClashGroups(silent: true);
-                          }
-                        },
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (state.exitNode == ExitNode.psiphon ||
-                    state.exitNode == ExitNode.tor ||
-                    activeMode == ConnectionMode.tor) ...[
-                  _FilterPill(
-                    label: '${MiliLocale.t('کشور خروج', 'Region')}: ${exitRegionLabel(state.device.exitRegion)}',
-                    selected: state.device.exitRegion.isNotEmpty,
-                    onTap: () async {
-                      final picked = await showExitRegionPicker(
-                        context,
-                        selected: state.device.exitRegion,
-                      );
-                      if (picked != null) {
-                        state.write('device.connection.exitRegion', picked);
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                _FilterPill(
-                  label: MiliLocale.t('پروتون و مکان‌ها', 'Proton & Exits'),
-                  selected: false,
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ExitLocationsPage(),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-              ),
-            ],
-          ),
-          if (EngineCapabilities.supportsWorkerProtocolSection(
-            engine,
-            state.device,
-          )) ...[
-            const SizedBox(height: 8),
-            Row(
+          const SizedBox(width: 9),
+          if (code != null) ...[
+            CountryFlagBadge.small(countryCode: code),
+            const SizedBox(width: 7),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SizedBox(
-                  width: 48,
-                  child: Text(
-                    MiliLocale.t('پروتکل:', 'Proto:'),
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      color: scheme.onSurfaceVariant,
-                    ),
+                Text(
+                  activeNode != null
+                      ? (state.isConnected
+                          ? MiliLocale.t('متصل به $activeNode', 'Connected to $activeNode')
+                          : MiliLocale.t('نود انتخابی: $activeNode', 'Selected: $activeNode'))
+                      : MiliLocale.t('نودی انتخاب نشده است', 'No node selected yet'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.onSurface,
                   ),
                 ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                  for (final (id, label) in const [
-                    ('vless_ws', 'VLESS WS'),
-                    ('vless_xhttp', 'VLESS XHTTP'),
-                    ('trojan_ws', 'Trojan WS'),
-                    ('shadowsocks_ws', 'Shadowsocks'),
-                  ]) ...[
-                    Builder(
-                      builder: (_) {
-                        final protoOk = EngineCapabilities.supportsWorkerProtocol(
-                          engine,
-                          id,
-                        );
-                        final badge = EngineCapabilities.workerProtocolDisabledBadge(
-                          engine,
-                          id,
-                        );
-                        return _FilterPill(
-                          label: label,
-                          selected: protoOk && state.device.workerProtocol == id,
-                          disabled: !protoOk,
-                          onTap: () {
-                            if (!protoOk) {
-                              _showEngineHint(
-                                context,
-                                MiliLocale.t(
-                                  'پروتکل $label در هسته ${EngineCapabilities.displayName(engine)} پشتیبانی نمی‌شود ($badge).',
-                                  '$label is not supported on ${EngineCapabilities.displayName(engine)} ($badge).',
-                                ),
-                              );
-                              return;
-                            }
-                            state.write('device.connection.workerProtocol', id);
-                            if (state.isClashLike) {
-                              _loadClashGroups(silent: true);
-                            }
-                          },
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                ],
-              ),
-            ),
+                const SizedBox(height: 1),
+                Text(
+                  state.isConnected
+                      ? MiliLocale.t(
+                          'برای تغییر سرور، روی هر نود بزنید یا دکمه قطع اتصال را لمس کنید',
+                          'Tap any node to switch or press Disconnect below',
+                        )
+                      : activeNode != null
+                      ? MiliLocale.t(
+                          'دکمه اتصال شناور پایین صفحه را بزنید',
+                          'Tap the floating Connect button below',
+                        )
+                      : MiliLocale.t(
+                          '۱) ساب اضافه کنید  ۲) نود را انتخاب کنید  ۳) اتصال بزنید',
+                          '1) Add a sub  2) Pick a node  3) Tap Connect',
+                        ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
+            ),
+          ),
+          if (state.isConnected && state.pingMs != null && state.pingMs! > 0) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '${state.pingMs} ms',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF10B981),
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
             ),
           ],
         ],
@@ -1155,259 +1237,295 @@ class _NodesHubTabState extends State<NodesHubTab> {
     );
   }
 
-  List<Widget> _buildXrayBody(
+  Widget _buildAetherNoticeCard(BuildContext context, AppState state) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    return BentoSurface(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        children: [
+          M3eShapeBadge(
+            shape: design.iconShape,
+            size: 52,
+            backgroundColor: scheme.primary.withValues(alpha: 0.12),
+            child: Icon(Symbols.auto_awesome_rounded, color: scheme.primary),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            MiliLocale.t(
+              'هسته Aether مستقل است و به لینک ساب نیاز ندارد',
+              'Aether is a standalone core and does not use subscriptions',
+            ),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            MiliLocale.t(
+              'برای مدیریت و اتصال به نودهای لینک اشتراک، یکی از هسته‌های زیر را انتخاب کنید:',
+              'To import and connect to subscription nodes, switch to one of these cores:',
+            ),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: () => state.setEngine('xray'),
+                icon: const Icon(Symbols.bolt_rounded, size: 17),
+                label: const Text('Xray'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => state.setEngine('mihomo'),
+                icon: const Icon(Symbols.route_rounded, size: 17),
+                label: const Text('Mihomo'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => state.setEngine('concord'),
+                icon: const Icon(Symbols.hub_rounded, size: 17),
+                label: const Text('Concord'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuidedEmptyState(
+    BuildContext context,
+    AppState state, {
+    required String engineLabel,
+    required VoidCallback onAdd,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    return BentoSurface(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        children: [
+          M3eShapeBadge(
+            shape: design.iconShape,
+            size: 54,
+            backgroundColor: scheme.primary.withValues(alpha: 0.12),
+            child: Icon(Symbols.rss_feed_rounded, color: scheme.primary),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            MiliLocale.t(
+              'هنوز اشتراکی برای $engineLabel اضافه نشده',
+              'No $engineLabel subscriptions yet',
+            ),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            MiliLocale.t(
+              '۱. لینک ساب خود را اضافه یا از کلیپ‌بورد پیست کنید\n'
+              '۲. نود دلخواه را لمس کنید (یا تست پینگ بگیرید)\n'
+              '۳. دکمه اتصال شناور پایین صفحه را بزنید',
+              '1. Add or paste your subscription link\n'
+              '2. Tap a node (or run latency test)\n'
+              '3. Press the floating Connect button below',
+            ),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.55,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              FilledButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Symbols.add_link_rounded, size: 18),
+                label: Text(MiliLocale.t('افزودن لینک اشتراک', 'Add Subscription')),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _quickPasteSubscription(context, state),
+                icon: const Icon(Symbols.content_paste_rounded, size: 17),
+                label: Text(MiliLocale.t('چسباندن از کلیپ‌بورد', 'Paste Clipboard')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildXraySubscriptionBody(
     BuildContext context,
     AppState state,
     int cols,
     bool dense,
   ) {
     final scheme = Theme.of(context).colorScheme;
-    final design = MiliDesignTheme.of(context);
-    final deployments = state.deployments;
-    final chains = state.profile.chains;
-    final selectedKey = state.selected == null
-        ? null
-        : AppState.deploymentKey(
-            state.selected!.account,
-            state.selected!.deployment,
-          );
-    final activeChainId =
-        state.exitNode == ExitNode.chain ? state.exitChain?.id : null;
-
-    final filteredDeployments = deployments.where((e) {
-      if (_xrayFilter == 'chains') return false;
-      if (_query.isEmpty) return true;
-      final hay = '${e.deployment.host} ${e.account.name} ${e.deployment.type.name}'.toLowerCase();
-      return hay.contains(_query);
-    }).toList();
-
-    final filteredChains = chains.where((c) {
-      if (_xrayFilter == 'workers') return false;
-      if (_query.isEmpty) return true;
-      final hay = '${c.name} ${_chainProtocol(c.link)}'.toLowerCase();
-      return hay.contains(_query);
-    }).toList();
+    final subs = state.xraySubscriptions;
 
     return [
-      // Filter chips + Quick actions
+      // Focused Subscription Action Strip
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            _FilterPill(
-              label: '${MiliLocale.t('همه', 'All')} (${deployments.length + chains.length})',
-              selected: _xrayFilter == 'all',
-              onTap: () => setState(() => _xrayFilter = 'all'),
-            ),
-            const SizedBox(width: 7),
-            _FilterPill(
-              label: '${MiliLocale.t('ورکرها', 'Workers')} (${deployments.length})',
-              selected: _xrayFilter == 'workers',
-              onTap: () => setState(() => _xrayFilter = 'workers'),
-            ),
-            const SizedBox(width: 7),
-            _FilterPill(
-              label: '${MiliLocale.t('زنجیره پروکسی', 'Chain Proxies')} (${chains.length})',
-              selected: _xrayFilter == 'chains',
-              onTap: () => setState(() => _xrayFilter = 'chains'),
-            ),
-            const SizedBox(width: 7),
             ActionChip(
-              avatar: Icon(Symbols.rss_feed_rounded, size: 15, color: scheme.primary),
+              backgroundColor: scheme.primaryContainer,
+              side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+              avatar: Icon(Symbols.add_link_rounded, size: 16, color: scheme.primary),
               label: Text(
-                MiliLocale.t('افزودن ساب‌لینک Xray', 'Add Xray Sub'),
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                MiliLocale.t('افزودن ساب', 'Add Sub'),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.primary,
+                ),
               ),
               onPressed: () => _showAddXraySubscriptionDialog(context, state),
             ),
-            if (state.xraySubscriptions.isNotEmpty) ...[
-              const SizedBox(width: 7),
-              ActionChip(
-                avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.primary),
-                label: Text(
-                  MiliLocale.t('بروزرسانی ساب‌ها', 'Refresh Subs'),
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                ),
-                onPressed: () => state.refreshXraySubscriptions(),
-              ),
-            ],
             const SizedBox(width: 7),
             ActionChip(
-              avatar: Icon(Symbols.add_rounded, size: 15, color: scheme.primary),
+              avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
               label: Text(
-                MiliLocale.t('مدیریت زنجیره‌ها', 'Manage chains'),
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                MiliLocale.t('چسباندن سریع', 'Quick Paste'),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ChainProxiesPage()),
-              ),
+              onPressed: () => _quickPasteSubscription(context, state),
             ),
+            if (subs.isNotEmpty) ...[
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
+                label: Text(
+                  MiliLocale.t('بروزرسانی همه', 'Refresh All'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () async {
+                  await state.refreshXraySubscriptions();
+                  if (mounted) {
+                    _showHint(
+                      context,
+                      MiliLocale.t('اشتراک‌ها بروزرسانی شدند.', 'Subscriptions refreshed.'),
+                    );
+                  }
+                },
+              ),
+            ],
           ],
         ),
       ),
       const SizedBox(height: 12),
 
-      if (filteredDeployments.isNotEmpty) ...[
-        BentoSectionLabel(
-          MiliLocale.t('ورکرها و دامنه‌های کلودفلر', 'Cloudflare Workers & Pages'),
-          icon: Symbols.cloud_done_rounded,
-          trailing: TextButton(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const CfAccountsPage()),
-            ),
-            child: Text(MiliLocale.t('اکانت‌ها', 'Accounts')),
-          ),
-        ),
-        _buildResponsiveGrid(
-          cols: cols,
-          children: [
-            for (final item in filteredDeployments)
-              Builder(
-                builder: (_) {
-                  final key = AppState.deploymentKey(item.account, item.deployment);
-                  final host = item.deployment.customDomain ?? item.deployment.host;
-                  final ms = _xrayPings[key] ??
-                      (key == selectedKey ? state.pingMs : null);
-                  return CompactNodeCard(
-                    title: item.deployment.host,
-                    protocol: state.device.workerProtocol.toUpperCase(),
-                    selected: key == selectedKey && state.exitNode != ExitNode.chain,
-                    pingMs: ms,
-                    testing: _pingingXray.contains(key),
-                    dense: dense,
-                    onTap: () {
-                      state.selectDeployment(item.account, item.deployment);
-                      if (state.exitNode == ExitNode.chain) {
-                        state.setExitNode(ExitNode.worker);
-                      }
-                    },
-                    onPingTap: () {
-                      final target = state.profile.vless.cleanIps.isNotEmpty
-                          ? state.profile.vless.cleanIps.first.trim()
-                          : host;
-                      _pingXrayKey(key, target, 443);
-                    },
-                  );
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 14),
-      ],
-
-      if (filteredChains.isNotEmpty) ...[
-        BentoSectionLabel(
-          MiliLocale.t('زنجیره پروکسی (خروجی)', 'Chain Proxies (Exit)'),
-          icon: Symbols.link_rounded,
-        ),
-        _buildResponsiveGrid(
-          cols: cols,
-          children: [
-            for (final chain in filteredChains)
-              CompactNodeCard(
-                title: chain.name,
-                protocol: _chainProtocol(chain.link),
-                selected: chain.id == activeChainId,
-                pingMs: _xrayPings[chain.id] ??
-                    (chain.id == activeChainId ? state.pingMs : null),
-                testing: _pingingXray.contains(chain.id),
-                dense: dense,
-                onTap: () {
-                  state.setExitChain(chain);
-                  state.setExitNode(ExitNode.chain);
-                },
-                onPingTap: () {
-                  final ep = _chainEndpoint(chain.link);
-                  if (ep != null) _pingXrayKey(chain.id, ep.host, ep.port);
-                },
-              ),
-          ],
-        ),
-      ],
-
-      for (final xsub in state.xraySubscriptions) ...[
-        BentoSectionLabel(
-          '${xsub.name} (${xsub.nodes.length})',
-          icon: Symbols.rss_feed_rounded,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: MiliLocale.t('بروزرسانی', 'Refresh'),
-                icon: const Icon(Symbols.refresh_rounded, size: 18),
-                onPressed: () => state.refreshXraySubscriptions(id: xsub.id),
-              ),
-              IconButton(
-                tooltip: MiliLocale.t('حذف', 'Delete'),
-                icon: Icon(Symbols.delete_outline_rounded, size: 18, color: scheme.error),
-                onPressed: () => state.removeXraySubscription(xsub.id),
-              ),
-            ],
-          ),
-        ),
-        if (xsub.usageFraction != null) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: xsub.usageFraction,
-                minHeight: 5,
-              ),
-            ),
-          ),
-        ],
-        _buildResponsiveGrid(
-          cols: cols,
-          children: [
-            for (final node in xsub.nodes.where((n) => _query.isEmpty || n.name.toLowerCase().contains(_query)))
-              CompactNodeCard(
-                title: node.name,
-                protocol: _chainProtocol(node.link),
-                selected: state.selectedXraySubNode?.id == node.id,
-                pingMs: _xrayPings[node.id] ??
-                    (state.selectedXraySubNode?.id == node.id ? state.pingMs : null),
-                testing: _pingingXray.contains(node.id),
-                dense: dense,
-                onTap: () => state.selectXraySubNode(node),
-                onPingTap: () {
-                  final ep = _chainEndpoint(node.link);
-                  if (ep != null) _pingXrayKey(node.id, ep.host, ep.port);
-                },
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-      ],
-
-      if (filteredDeployments.isEmpty && filteredChains.isEmpty && state.xraySubscriptions.isEmpty)
-        BentoSurface(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            children: [
-              M3eShapeBadge(
-                shape: design.iconShape,
-                size: 52,
-                backgroundColor: scheme.primary.withValues(alpha: 0.12),
-                child: Icon(Symbols.dns_rounded, color: scheme.primary),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                MiliLocale.t('نودی یافت نشد', 'No nodes found'),
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                MiliLocale.t(
-                  'از بخش اکانت‌های کلودفلر یا زنجیره پروکسی نود اضافه کنید.',
-                  'Add a worker or chain proxy to see nodes here.',
+      if (subs.isEmpty)
+        _buildGuidedEmptyState(
+          context,
+          state,
+          engineLabel: 'Xray',
+          onAdd: () => _showAddXraySubscriptionDialog(context, state),
+        )
+      else
+        for (final xsub in subs) ...[
+          BentoSectionLabel(
+            '${xsub.name} (${xsub.nodes.length})',
+            icon: Symbols.rss_feed_rounded,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: MiliLocale.t('بروزرسانی', 'Refresh'),
+                  icon: const Icon(Symbols.refresh_rounded, size: 18),
+                  onPressed: () => state.refreshXraySubscriptions(id: xsub.id),
                 ),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
-              ),
-            ],
+                IconButton(
+                  tooltip: MiliLocale.t('حذف', 'Delete'),
+                  icon: Icon(Symbols.delete_outline_rounded, size: 18, color: scheme.error),
+                  onPressed: () => state.removeXraySubscription(xsub.id),
+                ),
+              ],
+            ),
           ),
-        ),
+          if (xsub.usageFraction != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: xsub.usageFraction,
+                  minHeight: 5,
+                ),
+              ),
+            ),
+          ],
+          Builder(
+            builder: (_) {
+              final visibleNodes = xsub.nodes.where((n) {
+                if (_query.isEmpty) return true;
+                final hay = '${n.name} ${_chainProtocol(n.link)}'.toLowerCase();
+                return hay.contains(_query);
+              }).toList();
+              if (visibleNodes.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    MiliLocale.t('نودی با این جستجو یافت نشد.', 'No matching nodes.'),
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                  ),
+                );
+              }
+              return _buildResponsiveGrid(
+                cols: cols,
+                children: [
+                  for (final node in visibleNodes)
+                    CompactNodeCard(
+                      title: node.name,
+                      protocol: _chainProtocol(node.link),
+                      selected: state.selectedXraySubNode?.id == node.id,
+                      pingMs: _xrayPings[node.id] ??
+                          (state.selectedXraySubNode?.id == node.id ? state.pingMs : null),
+                      testing: _pingingXray.contains(node.id),
+                      dense: dense,
+                      onTap: () async {
+                        await state.selectXraySubNode(node);
+                        if (!mounted) return;
+                        if (state.isConnected && !state.isClashLike && !state.isAether) {
+                          _showHint(
+                            context,
+                            MiliLocale.t(
+                              'در حال جابه‌جایی به «${node.name}»…',
+                              'Switching to "${node.name}"…',
+                            ),
+                          );
+                          await state.reconnect();
+                        } else {
+                          _showHint(
+                            context,
+                            MiliLocale.t(
+                              'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+                              'Selected "${node.name}" — tap Connect',
+                            ),
+                          );
+                        }
+                      },
+                      onPingTap: () {
+                        final ep = _chainEndpoint(node.link);
+                        if (ep != null) _pingXrayKey(node.id, ep.host, ep.port);
+                      },
+                    ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+        ],
     ];
   }
 
@@ -1433,7 +1551,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
     }).toList();
 
     return [
-      // Quick bar: Subscriptions + Multi-Node Category Routing + Refresh
+      // Focused Subscription & Routing Action Strip
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -1445,19 +1563,28 @@ class _NodesHubTabState extends State<NodesHubTab> {
               label: Text(
                 MiliLocale.t('افزودن ساب', 'Add Sub'),
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w800,
                   color: scheme.primary,
                 ),
               ),
-              onPressed: () => _showAddSubscriptionDialog(context, state),
+              onPressed: () => _showAddClashSubscriptionDialog(context, state),
+            ),
+            const SizedBox(width: 7),
+            ActionChip(
+              avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
+              label: Text(
+                MiliLocale.t('چسباندن سریع', 'Quick Paste'),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+              onPressed: () => _quickPasteSubscription(context, state),
             ),
             const SizedBox(width: 7),
             ActionChip(
               avatar: Icon(Symbols.subscriptions_rounded, size: 15, color: scheme.primary),
               label: Text(
-                '${MiliLocale.t('اشتراک‌ها', 'Subscriptions')} ($subsCount)',
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                '${MiliLocale.t('اشتراک‌ها', 'Subs')} ($subsCount)',
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
@@ -1472,7 +1599,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
               avatar: Icon(Symbols.alt_route_rounded, size: 15, color: design.toneTeal),
               label: Text(
                 MiliLocale.t('مسیریابی چندنوده', 'Multi-Node Routes'),
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const MihomoRoutesPage()),
@@ -1483,7 +1610,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
               avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
               label: Text(
                 MiliLocale.t('بروزرسانی', 'Refresh'),
-                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
               ),
               onPressed: _loadingGroups
                   ? null
@@ -1522,6 +1649,13 @@ class _NodesHubTabState extends State<NodesHubTab> {
           padding: EdgeInsets.symmetric(vertical: 42),
           child: Center(child: CircularProgressIndicator()),
         )
+      else if (subsCount == 0 && nodes.isEmpty)
+        _buildGuidedEmptyState(
+          context,
+          state,
+          engineLabel: engineName,
+          onAdd: () => _showAddClashSubscriptionDialog(context, state),
+        )
       else if (nodes.isEmpty)
         BentoSurface(
           padding: const EdgeInsets.all(20),
@@ -1538,19 +1672,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 state.isConnected
                     ? MiliLocale.t('نودی در این گروه یافت نشد', 'No nodes in this group')
                     : MiliLocale.t(
-                        'برای مشاهده و تست نودهای $engineName ابتدا متصل شوید',
-                        'Connect to load and switch $engineName nodes',
+                        'برای بارگذاری کامل نودهای $engineName دکمه اتصال شناور را بزنید',
+                        'Press the floating Connect button to load $engineName nodes',
                       ),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
               ),
-              const SizedBox(height: 12),
-              if (!state.isConnected)
-                FilledButton.icon(
-                  onPressed: state.isBusy ? null : state.toggle,
-                  icon: const Icon(Symbols.play_arrow_rounded, size: 18),
-                  label: Text(MiliLocale.t('اتصال با $engineName', 'Connect with $engineName')),
-                ),
             ],
           ),
         )
@@ -1581,6 +1708,10 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     );
                     if (ok && mounted) {
                       await _loadClashGroups(silent: true);
+                      _showHint(
+                        context,
+                        MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
+                      );
                     }
                   } else {
                     final matchingRoute = state.mihomoRoutes.groups
@@ -1593,6 +1724,15 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       );
                       await state.saveMihomoRoutes(updated);
                       await _loadClashGroups(silent: true);
+                      if (mounted) {
+                        _showHint(
+                          context,
+                          MiliLocale.t(
+                            'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+                            'Selected "${node.name}" — tap Connect',
+                          ),
+                        );
+                      }
                     }
                   }
                 },
@@ -1636,13 +1776,11 @@ class _NodesHubTabState extends State<NodesHubTab> {
 class _FilterPill extends StatelessWidget {
   final String label;
   final bool selected;
-  final bool disabled;
   final VoidCallback onTap;
 
   const _FilterPill({
     required this.label,
     required this.selected,
-    this.disabled = false,
     required this.onTap,
   });
 
@@ -1650,35 +1788,30 @@ class _FilterPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final design = MiliDesignTheme.of(context);
-    return Opacity(
-      opacity: disabled ? 0.42 : 1.0,
-      child: Material(
-        color: selected ? scheme.primaryContainer : design.cardBg,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: selected
-                ? scheme.primary.withValues(alpha: 0.48)
-                : design.cardBorder,
-          ),
+    return Material(
+      color: selected ? scheme.primaryContainer : design.cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.48)
+              : design.cardBorder,
         ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (design.haptics) HapticFeedback.selectionClick();
-            onTap();
-          },
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected
-                    ? scheme.primary
-                    : (disabled ? scheme.onSurfaceVariant : scheme.onSurface),
-              ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          if (design.haptics) HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+              color: selected ? scheme.primary : scheme.onSurface,
             ),
           ),
         ),

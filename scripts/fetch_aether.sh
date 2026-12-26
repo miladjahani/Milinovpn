@@ -29,7 +29,7 @@ fetch_abi() {
   local expected actual
   expected="$(awk '{print $1}' "${TMP}/${archive}.sha256" | tr -d '\r\n')"
   actual="$(sha256sum "${TMP}/${archive}" | awk '{print $1}')"
-  if [[ -n "${expected}" && "${expected}" != "${actual}" ]]; then
+  if [[ -z "${expected}" || "${expected}" != "${actual}" ]]; then
     echo "ERROR: SHA-256 mismatch for ${archive}: expected ${expected}, got ${actual}" >&2
     exit 1
   fi

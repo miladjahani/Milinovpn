@@ -228,7 +228,8 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
         ),
       ),
     );
-    if (result != null) setState(() => _selectedCidrs = result);
+    if (!mounted || result == null) return;
+    setState(() => _selectedCidrs = result);
   }
 
   Future<void> _start(AppState state) async {

@@ -672,6 +672,7 @@ class _TokenStepState extends State<_TokenStep> {
   Future<void> _paste() async {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
+    if (!mounted) return;
     if (text.isNotEmpty) setState(() => _token.text = text);
   }
 
@@ -1003,6 +1004,7 @@ class _InstallStepState extends State<_InstallStep> {
         await Future<void>.delayed(const Duration(seconds: 1));
         if (!mounted) return;
         final status = await VpnChannel.setupTorStatus();
+        if (!mounted) return;
         if (!status.running) {
           throw StateError(status.error ?? MiliLocale.t('تور متوقف شد', 'Tor stopped'));
         }

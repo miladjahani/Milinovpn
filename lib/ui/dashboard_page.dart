@@ -1715,7 +1715,7 @@ class _ConnectionCard extends StatelessWidget {
             ),
             if (defaultTargetPlatform == TargetPlatform.windows)
               Align(
-                alignment: Alignment.centerRight,
+                alignment: AlignmentDirectional.centerEnd,
                 child: TextButton.icon(
                   onPressed: () => showWindowsTunnelPage(context),
                   icon: const Icon(Symbols.monitor_heart_rounded, size: 18),

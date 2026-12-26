@@ -253,7 +253,7 @@ class MihomoVpnService : VpnService() {
             try {
                 stopExecutor.execute { stopVpn() }
             } catch (_: RejectedExecutionException) {
-                stopVpn()
+                Thread({ stopVpn() }, "mihomo-stop-fallback").apply { isDaemon = true }.start()
             }
             return START_NOT_STICKY
         }
@@ -343,6 +343,7 @@ class MihomoVpnService : VpnService() {
             tun = null
             val tunError = MihomoCore.startTun(this, rawFd, tunCallback)
             if (tunError.isNotEmpty()) {
+                runCatching { ParcelFileDescriptor.adoptFd(rawFd).close() }
                 fail(tunError)
                 return
             }
@@ -354,7 +355,10 @@ class MihomoVpnService : VpnService() {
             val exit = currentExit
             if (exit == "psiphon" || exit == "tor") {
                 // Ensure the upstream listener (127.0.0.1:10828) is bound before starting the exit.
-                waitForLocalPort(EXIT_UPSTREAM_PORT, 3_500)
+                if (!waitForLocalPort(EXIT_UPSTREAM_PORT, 3_500)) {
+                    fail("Mihomo upstream listener did not start on 127.0.0.1:$EXIT_UPSTREAM_PORT")
+                    return
+                }
                 if (stopRequested) {
                     stopVpn()
                     return

@@ -188,7 +188,7 @@ class SystemProxy {
   }
 
   static Future<String> _reg(List<String> args) async {
-    final result = await Process.run('reg', args, runInShell: true);
+    final result = await Process.run('reg', args);
     if (result.exitCode != 0) {
       throw StateError('${result.stderr}'.trim());
     }

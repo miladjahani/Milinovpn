@@ -14,6 +14,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Worker protocol tests
+        run: node scripts/test_worker_protocol.mjs
+
+      - name: Version consistency check
+        run: |
+          PUB_VER="$(awk '/^version:/ {split($2,a,"+"); print a[1]}' pubspec.yaml)"
+          DART_VER="$(sed -n "s/^const String kAppVersion = '\([^']*\)';/\1/p" lib/version.dart)"
+          test "$PUB_VER" = "$DART_VER"
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.47.7

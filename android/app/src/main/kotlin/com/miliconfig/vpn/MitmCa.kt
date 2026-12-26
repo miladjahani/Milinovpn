@@ -27,7 +27,21 @@ object MitmCa {
         File(activity.filesDir, CERT).isFile && File(activity.filesDir, KEY).isFile
 
     fun save(activity: Activity, cert: String, key: String) {
-        File(activity.filesDir, KEY).writeText(key)
+        val keyTmp = File(activity.filesDir, "$KEY.tmp")
+        keyTmp.writeText(key)
+        keyTmp.setReadable(false, false)
+        keyTmp.setWritable(false, false)
+        keyTmp.setReadable(true, true)
+        keyTmp.setWritable(true, true)
+        val keyFile = File(activity.filesDir, KEY)
+        if (!keyTmp.renameTo(keyFile)) {
+            keyFile.writeText(key)
+            keyFile.setReadable(false, false)
+            keyFile.setWritable(false, false)
+            keyFile.setReadable(true, true)
+            keyFile.setWritable(true, true)
+            keyTmp.delete()
+        }
         File(activity.filesDir, CERT).writeText(cert)
     }
 

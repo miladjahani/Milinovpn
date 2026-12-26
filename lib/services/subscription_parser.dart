@@ -443,13 +443,13 @@ class SubscriptionParser {
         'dial-mode',
         () => explicitDialMode ?? 'mili.auto.cf',
       );
+      proxy['ech-opts'] = <String, Object?>{
+        'enable': true,
+        'query-server-name': 'cloudflare-ech.com',
+      };
     } else {
       proxy['ech'] = true;
     }
-    proxy['ech-opts'] = <String, Object?>{
-      'enable': true,
-      'query-server-name': 'cloudflare-ech.com',
-    };
     proxy.putIfAbsent('client-fingerprint', () => 'chrome');
     if (proxy['network'] == 'ws') {
       proxy.putIfAbsent('alpn', () => const ['http/1.1']);

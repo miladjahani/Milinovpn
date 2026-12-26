@@ -114,7 +114,7 @@ class _MihomoPageState extends State<MihomoPage> {
     );
     url.dispose();
     name.dispose();
-    if (result == null) return;
+    if (!mounted || result == null) return;
     setState(() => _busy = true);
     await state.saveMihomoSubscriptions([
       ...state.mihomoSubscriptions,
@@ -145,7 +145,7 @@ class _MihomoPageState extends State<MihomoPage> {
         ],
       ),
     );
-    if (remove != true) return;
+    if (!mounted || remove != true) return;
     setState(() => _busy = true);
     await state.saveMihomoSubscriptions([
       for (final current in state.mihomoSubscriptions)
