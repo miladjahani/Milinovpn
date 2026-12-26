@@ -62,6 +62,7 @@ object MihomoCore {
     private const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
 
     private val lock = Any()
+    private val tunLock = Any()
 
     @Volatile
     private var loaded = false
@@ -200,7 +201,7 @@ object MihomoCore {
         }
     }
 
-    fun stopTun() = synchronized(lock) {
+    fun stopTun() = synchronized(tunLock) {
         if (!loaded) {
             tunRunning = false
             return

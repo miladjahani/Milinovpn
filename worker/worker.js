@@ -11,8 +11,9 @@ const _K_WSP = _dc([115,101,99,45,119,101,98,115,111,99,107,101,116,45,112,114,1
 const _K_SSK = _dc([115,115,45,115,117,98,107,101,121]);
 const DEFAULT_PROXY_IPS = [
     _dc([98,112,98,46,121,111,117,115,101,102,46,105,115,101,103,97,114,111,46,99,111,109,58,52,52,51]),
-    _dc([99,100,110,46,120,110,45,45,98,54,103,97,99,46,101,117,46,111,114,103,58,52,52,51]),
-    _dc([99,100,110,45,97,108,108,46,120,110,45,45,98,54,103,97,99,46,101,117,46,111,114,103,58,52,52,51]),
+    _dc([80,114,111,120,121,73,80,46,68,69,46,67,77,76,105,117,115,115,115,115,46,110,101,116,58,52,52,51]),
+    _dc([80,114,111,120,121,73,80,46,78,76,46,67,77,76,105,117,115,115,115,115,46,110,101,116,58,52,52,51]),
+    _dc([80,114,111,120,121,73,80,46,85,83,46,67,77,76,105,117,115,115,115,115,46,110,101,116,58,52,52,51]),
 ];
 
 function dialTcp(address, port) {
@@ -243,7 +244,8 @@ async function handleWebSocketProxy(request, url, settings) {
             .catch(() => safeCloseTcpSocket(remoteSocket.value));
     }
 
-    return new Response(null, { status: 101, webSocket: client });
+    const headers = earlyDataHeader ? { 'Sec-WebSocket-Protocol': earlyDataHeader } : undefined;
+    return new Response(null, { status: 101, webSocket: client, headers });
 }
 
 // ---------------------------------------------------------------------------
@@ -365,22 +367,20 @@ async function handleVlessXhttp(request, settings) {
         return new Response('Upstream error', { status: 502 });
     }
 
+    // Xray stream-one: the rest of this POST body is the uplink.
     (async () => {
-        let writer = null;
         try {
-            writer = tcpSocket.writable.getWriter();
+            const writer = tcpSocket.writable.getWriter();
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (value && value.byteLength > 0) await writer.write(value);
             }
+            writer.releaseLock();
         } catch {
             safeCloseTcpSocket(tcpSocket);
-        } finally {
-            try { if (writer) writer.releaseLock(); } catch { }
-            try { reader.releaseLock(); } catch { }
         }
-    })().catch(() => safeCloseTcpSocket(tcpSocket));
+    })();
 
     const responseStream = new ReadableStream({
         async start(controller) {
@@ -459,7 +459,6 @@ function parseVlessHeader(buffer, userId) {
     if (uuidFromBytes(bytes, 1) !== userId) return { hasError: true, message: 'invalid user' };
 
     const optLength = bytes[17];
-    if (bytes.length < 18 + optLength + 4) return { hasError: true, message: 'e1' };
     const command = bytes[18 + optLength];
     if (command !== 1) {
         return { hasError: true, message: `command ${command} is not supported` };
@@ -475,19 +474,15 @@ function parseVlessHeader(buffer, userId) {
     switch (addressType) {
         case 1:
             addressLength = 4;
-            if (bytes.length < addressValueIndex + 4) return { hasError: true, message: 'truncated ipv4 address' };
             addressRemote = bytes.slice(addressValueIndex, addressValueIndex + 4).join('.');
             break;
         case 2:
-            if (bytes.length < addressValueIndex + 1) return { hasError: true, message: 'truncated domain length' };
             addressLength = bytes[addressValueIndex];
             addressValueIndex += 1;
-            if (bytes.length < addressValueIndex + addressLength) return { hasError: true, message: 'truncated domain' };
             addressRemote = new TextDecoder().decode(buffer.slice(addressValueIndex, addressValueIndex + addressLength));
             break;
         case 3: {
             addressLength = 16;
-            if (bytes.length < addressValueIndex + 16) return { hasError: true, message: 'truncated ipv6 address' };
             const view = new DataView(buffer.slice(addressValueIndex, addressValueIndex + 16));
             const parts = [];
             for (let i = 0; i < 8; i++) parts.push(view.getUint16(i * 2).toString(16));
@@ -651,19 +646,12 @@ function pickProxyChain(settings, maxHops = 3) {
 async function openTcpWithFallback(addressRemote, portRemote, initialData, settings) {
     const connectAndSend = async (addr, port) => {
         const sock = dialTcp(addr, port);
-        let w = null;
-        try {
-            if (initialData && initialData.byteLength > 0) {
-                w = sock.writable.getWriter();
-                await w.write(initialData);
-            }
-            return sock;
-        } catch (err) {
-            safeCloseTcpSocket(sock);
-            throw err;
-        } finally {
-            try { if (w) w.releaseLock(); } catch { }
+        if (initialData && initialData.byteLength > 0) {
+            const w = sock.writable.getWriter();
+            await w.write(initialData);
+            w.releaseLock();
         }
+        return sock;
     };
     const chain = pickProxyChain(settings, 3).map(parseHostPort).filter(Boolean);
     const dialProxyFirst = (settings.dm === 'proxy' ||
@@ -709,33 +697,28 @@ function cloudflareDoH(address, port) {
 function startDoHRelay(remoteSocket, webSocket, responseHeader, dohURL, firstChunk) {
     let pending = new Uint8Array(0);
     let headerSent = false;
-    let sendChain = Promise.resolve();
-    function resolve(query) {
-        const work = fetch(dohURL, {
-            method: 'POST',
-            headers: { 'content-type': 'application/dns-message' },
-            body: query,
-            signal: AbortSignal.timeout(5000),
-        }).then(async (resp) => {
+    async function resolve(query) {
+        try {
+            const resp = await fetch(dohURL, {
+                method: 'POST',
+                headers: { 'content-type': 'application/dns-message' },
+                body: query,
+                signal: AbortSignal.timeout(5000),
+            });
             if (!resp.ok) throw new Error(`DoH status ${resp.status}`);
-            return new Uint8Array(await resp.arrayBuffer());
-        });
-        sendChain = sendChain.then(async () => {
-            try {
-                const answer = await work;
-                if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
-                const header = headerSent || !responseHeader ? new Uint8Array(0) : new Uint8Array(responseHeader);
-                headerSent = true;
-                const out = new Uint8Array(header.length + 2 + answer.length);
-                out.set(header);
-                out[header.length] = (answer.length >> 8) & 0xff;
-                out[header.length + 1] = answer.length & 0xff;
-                out.set(answer, header.length + 2);
-                webSocket.send(out);
-            } catch {
-                safeCloseWebSocket(webSocket);
-            }
-        });
+            const answer = new Uint8Array(await resp.arrayBuffer());
+            if (webSocket.readyState !== WS_READY_STATE_OPEN) return;
+            const header = headerSent || !responseHeader ? new Uint8Array(0) : new Uint8Array(responseHeader);
+            const out = new Uint8Array(header.length + 2 + answer.length);
+            out.set(header);
+            out[header.length] = (answer.length >> 8) & 0xff;
+            out[header.length + 1] = answer.length & 0xff;
+            out.set(answer, header.length + 2);
+            webSocket.send(out);
+            headerSent = true;
+        } catch {
+            safeCloseWebSocket(webSocket);
+        }
     }
     function feed(chunk) {
         const incoming = new Uint8Array(chunk);
@@ -766,20 +749,13 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
     }
     async function connectAndWrite(address, port) {
         const tcpSocket = dialTcp(address, port);
-        let writer = null;
-        try {
-            writer = tcpSocket.writable.getWriter();
-            if (rawClientData && rawClientData.byteLength > 0) {
-                await writer.write(rawClientData);
-            }
-            remoteSocket.value = tcpSocket;
-            return tcpSocket;
-        } catch (err) {
-            safeCloseTcpSocket(tcpSocket);
-            throw err;
-        } finally {
-            try { if (writer) writer.releaseLock(); } catch { }
+        remoteSocket.value = tcpSocket;
+        const writer = tcpSocket.writable.getWriter();
+        if (rawClientData && rawClientData.byteLength > 0) {
+            await writer.write(rawClientData);
         }
+        writer.releaseLock();
+        return tcpSocket;
     }
 
     const chain = pickProxyChain(settings, 3).map(parseHostPort).filter(Boolean);
@@ -801,9 +777,8 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
             if (!hasNext) {
                 tcpSocket.closed.catch(() => { }).finally(() => safeCloseWebSocket(webSocket));
             }
-            remoteSocketToWS(tcpSocket, webSocket, responseHeader, hasNext ? () => dialHop(index + 1) : null)
-                .catch(() => safeCloseWebSocket(webSocket));
-        } catch {
+            remoteSocketToWS(tcpSocket, webSocket, responseHeader, hasNext ? () => dialHop(index + 1) : null).catch(() => safeCloseWebSocket(webSocket));
+        } catch (error) {
             if (hasNext) {
                 await dialHop(index + 1);
             } else {
@@ -834,7 +809,7 @@ async function remoteSocketToWS(remoteSocket, webSocket, responseHeader, retry) 
                     return;
                 }
                 if (header) {
-                    webSocket.send(concatBytes(toBytes(header), toBytes(chunk)));
+                    webSocket.send(await new Blob([header, chunk]).arrayBuffer());
                     header = null;
                 } else {
                     webSocket.send(chunk);

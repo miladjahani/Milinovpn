@@ -661,9 +661,14 @@ class XrayConfigBuilder {
     var index = 1;
 
     final domain = p.customDomain ?? p.host;
-    final addresses = List<String>.of(_addressesFor(domain, isFragment));
-    final ports = List<int>.of(_vless.ports);
+    final addresses = _addressesFor(domain, isFragment);
+    final ports = _vless.ports;
     final upstream = isFragment ? null : _upstream;
+
+    if (upstream != null) {
+      addresses.add(upstream.host);
+      ports.add(upstream.port);
+    }
 
     final proxyIpSlots = _vless.proxyIps.isEmpty
         ? const <String?>[null]
@@ -679,6 +684,7 @@ class XrayConfigBuilder {
         for (var addrIdx = 0; addrIdx < addresses.length; addrIdx++) {
           if (proxies.length >= maxNodes) break outer;
           final address = addresses[addrIdx];
+          if ((port == upstream?.port) ^ (address == upstream?.host)) continue;
           final pip = effectivePips[(addrIdx + pass) % effectivePips.length];
           proxies.add(
             _wsOutbound(
@@ -693,19 +699,6 @@ class XrayConfigBuilder {
           index++;
         }
       }
-    }
-    if (upstream != null && proxies.length < maxNodes) {
-      proxies.add(
-        _wsOutbound(
-          'proxy-$index',
-          upstream.host,
-          upstream.port,
-          domain,
-          isFragment,
-          proxyIp: effectivePips.first,
-        ),
-      );
-      index++;
     }
 
     if (proxies.isEmpty) {
@@ -1828,7 +1821,7 @@ class XrayConfigBuilder {
       },
       if (obfuscation || isDomainAddr)
         'streamSettings': {
-          if (obfuscation)
+          if (obfuscation || isDomainAddr)
             'finalmask': _finalMask(udpNoise: true, noises: noises),
           if (isDomainAddr) 'sockopt': _sockopt(domainStrategy: 'UseIP'),
         },
@@ -1871,11 +1864,11 @@ class XrayConfigBuilder {
         },
         if (isDomainAddr)
           'sockopt': _sockopt(happyEyeballs: !h3, domainStrategy: 'UseIP'),
-        if (fragment || noises != null)
+        if (fragment)
+          'finalmask': _finalMask(fragment: true, fragments: _masque.fragments),
+        if (noises != null)
           'finalmask': _finalMask(
-            fragment: fragment,
-            fragments: _masque.fragments,
-            udpNoise: noises != null,
+            udpNoise: true,
             noises: noises,
             noiseReset: _masque.udpNoiseReset,
           ),
