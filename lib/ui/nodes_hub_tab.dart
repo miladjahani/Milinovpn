@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/mihomo_profile.dart';
+import '../models/mihomo_routes.dart';
 import '../models/settings.dart';
 import '../services/mihomo_controller.dart';
 import '../state/app_state.dart';
