@@ -37,12 +37,17 @@ class MihomoConnection {
   /// Optional external exit process (`psiphon` or `tor`) chained over [entryGroup].
   final ExitNode? exitType;
 
+  /// True when the user explicitly chose a specific node (e.g. Node mode with
+  /// [overrideNode]) so `MILI-GLOBAL` binds directly to `activeNames.first`.
+  final bool preferFirstActive;
+
   const MihomoConnection({
     required this.entries,
     this.exits = const [],
     required this.label,
     this.notes = const [],
     this.exitType,
+    this.preferFirstActive = false,
   });
 
   bool get isEmpty => entries.isEmpty;
@@ -65,6 +70,7 @@ class MihomoConnection {
     ActiveWorker? worker,
     List<ActiveWorker> extraWorkers = const [],
     String? uuid,
+    ChainProxy? overrideNode,
     Random? random,
   }) {
     final rnd = random ?? Random();
@@ -79,7 +85,12 @@ class MihomoConnection {
       case ConnectionMode.warp:
         entries = _warp(profile, device);
       case ConnectionMode.node:
-        final chains = _chains(profile.chains, 'NODE');
+        final orderedChains = <ChainProxy>[
+          if (overrideNode != null) overrideNode,
+          for (final c in profile.chains)
+            if (overrideNode == null || c.id != overrideNode.id) c,
+        ];
+        final chains = _chains(orderedChains, 'NODE');
         if (chains.isEmpty) {
           throw StateError(
             'Add a node in Nodes → Chain proxies first, or pick another '
@@ -90,6 +101,7 @@ class MihomoConnection {
           entries: chains,
           label: 'Node',
           notes: const [],
+          preferFirstActive: overrideNode != null,
         );
       case ConnectionMode.masque:
         throw StateError(
@@ -238,8 +250,17 @@ class MihomoConnection {
           if (proxies.length >= maxNodes) break outer;
           final address = addresses[addrIdx];
           final isCdn = cdn.enabled && cdn.addresses.contains(address);
-          final host = isCdn ? (cdn.host ?? domain) : domain;
-          final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
+          ActiveWorker? matchedWorker;
+          for (final w in allWorkers) {
+            if ((w.customDomain ?? w.host) == address) {
+              matchedWorker = w;
+              break;
+            }
+          }
+          final effectiveDomain =
+              matchedWorker != null ? (matchedWorker.customDomain ?? matchedWorker.host) : domain;
+          final host = isCdn ? (cdn.host ?? effectiveDomain) : effectiveDomain;
+          final sni = isCdn ? (cdn.sni ?? effectiveDomain) : effectiveDomain.toLowerCase();
           final pipIdx = (addrIdx + pass) % effectivePips.length;
           final pip = effectivePips[pipIdx];
           final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';

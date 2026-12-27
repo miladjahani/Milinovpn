@@ -21,6 +21,7 @@ dependencies:
   pointycastle: ^4.0.0
   qr_flutter: ^4.1.0
   shared_preferences: ^2.3.2
+  shared_preferences_platform_interface: ^2.4.1
   window_manager: ^0.5.2
 
 dev_dependencies:

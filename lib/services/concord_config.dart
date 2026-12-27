@@ -24,6 +24,7 @@ class ConcordConnection {
   final String label;
   final List<String> notes;
   final ExitNode? exitType;
+  final bool preferFirstActive;
 
   const ConcordConnection({
     required this.entries,
@@ -31,6 +32,7 @@ class ConcordConnection {
     required this.label,
     this.notes = const [],
     this.exitType,
+    this.preferFirstActive = false,
   });
 
   bool get isEmpty => entries.isEmpty;
@@ -56,6 +58,7 @@ class ConcordConnection {
     ActiveWorker? worker,
     List<ActiveWorker> extraWorkers = const [],
     String? uuid,
+    ChainProxy? overrideNode,
     bool nativeConcord = true,
     Random? random,
   }) {
@@ -94,24 +97,29 @@ class ConcordConnection {
         }
         entries = _masque(profile, device);
       case ConnectionMode.node:
+        final orderedChains = <ChainProxy>[
+          if (overrideNode != null) overrideNode,
+          for (final c in profile.chains)
+            if (overrideNode == null || c.id != overrideNode.id) c,
+        ];
         final chains = _chains(
-          profile.chains,
+          orderedChains,
           'NODE',
           nativeConcord: nativeConcord,
-          ech: device.concordEch,
+          ech: device.concordEch && profile.vless.ech.enabled,
         );
         if (chains.isEmpty) {
           throw StateError(
             'Add a node in Nodes → Chain proxies first, or add a Concord subscription.',
           );
         }
-        if (profile.chains.any(_hasDialMode)) {
+        if (orderedChains.any(_hasDialMode)) {
           notes.add(
             'Kernel SNI-Spoofing (dialMode) is an Xray MiLi-Core feature; '
             'Concord connects directly with TLS/REALITY/ECH.',
           );
         }
-        return ConcordConnection(entries: chains, label: 'Node', notes: notes);
+        return ConcordConnection(entries: chains, label: 'Node', notes: notes, preferFirstActive: overrideNode != null);
       case ConnectionMode.serverless:
         throw StateError(
           'Serverless obfuscation runs on the Xray (MiLi-Core) engine. '
@@ -239,10 +247,19 @@ class ConcordConnection {
           if (proxies.length >= maxNodes) break outer;
           final address = addresses[addrIdx];
           final isCdn = cdn.enabled && cdn.addresses.contains(address);
-          final host = isCdn ? (cdn.host ?? domain) : domain;
+          ActiveWorker? matchedWorker;
+          for (final w in allWorkers) {
+            if ((w.customDomain ?? w.host) == address) {
+              matchedWorker = w;
+              break;
+            }
+          }
+          final effectiveDomain =
+              matchedWorker != null ? (matchedWorker.customDomain ?? matchedWorker.host) : domain;
+          final host = isCdn ? (cdn.host ?? effectiveDomain) : effectiveDomain;
           // Canonical lowercase SNI avoids rustls / Go TLS SAN handshake mismatches
           // on pages.dev and custom domains.
-          final sni = isCdn ? (cdn.sni ?? domain) : domain.toLowerCase();
+          final sni = isCdn ? (cdn.sni ?? effectiveDomain) : effectiveDomain.toLowerCase();
           final pipIdx = (addrIdx + pass) % effectivePips.length;
           final pip = effectivePips[pipIdx];
           final pipQuery = pip == null ? '' : '&proxyip=${Uri.encodeQueryComponent(pip)}';
@@ -1100,7 +1117,11 @@ class ConcordConfigBuilder {
     final globalLocked = plan.group('global').locked;
 
     final hasProcessExit = connection != null && connection.exitType != null;
-    // Primary global selector group.
+    final hasActiveConnection =
+        connection != null && !connection.isEmpty && !hasProcessExit;
+    final activeConnGroup = '$groupName-ACTIVE';
+    // Primary global selector group: prioritize the user's selected Worker/Node
+    // ahead of subscription pools so switching Worker/Node always syncs cleanly.
     groups
       ..writeln('  - name: $groupName')
       ..writeln('    type: select');
@@ -1110,12 +1131,23 @@ class ConcordConfigBuilder {
         for (final name in connection.activeNames) {
           groups.writeln('      - ${_yaml(name)}');
         }
+      } else if (hasActiveConnection) {
+        if (connection.activeNames.length == 1 || connection.preferFirstActive) {
+          groups.writeln('      - ${_yaml(connection.activeNames.first)}');
+        } else {
+          groups.writeln('      - ${_yaml(activeConnGroup)}');
+        }
       }
       if (hasNodes) {
         groups.writeln('      - ${_yaml('$groupName-SMART')}');
       }
       for (final name in ownNames) {
         if (hasProcessExit && connection.activeNames.contains(name)) continue;
+        if (hasActiveConnection &&
+            (connection.activeNames.length == 1 || connection.preferFirstActive) &&
+            name == connection.activeNames.first) {
+          continue;
+        }
         groups.writeln('      - ${_yaml(name)}');
       }
       if (!globalLocked || !hasNodes) {
@@ -1126,6 +1158,25 @@ class ConcordConfigBuilder {
       groups
         ..writeln('    use:')
         ..writeln(useList);
+    }
+
+    // Dedicated auto-best group for the active Worker / Node / WARP / MASQUE
+    // connection so it stays synced even when Concord subscriptions exist.
+    if (hasActiveConnection && connection.activeNames.length > 1 && !connection.preferFirstActive) {
+      groups
+        ..writeln('  - name: $activeConnGroup')
+        ..writeln('    type: $autoGroupType')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: $healthInterval');
+      if (autoGroupType == 'url-test') {
+        groups
+          ..writeln('    lazy: true')
+          ..writeln('    tolerance: 50');
+      }
+      groups.writeln('    proxies:');
+      for (final name in connection.activeNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
     }
 
     // Smart / auto-best companion group across all nodes & providers.

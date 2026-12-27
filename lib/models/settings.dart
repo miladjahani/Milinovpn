@@ -1407,7 +1407,7 @@ class DeviceSettings {
     this.concordUnifiedDelay = true,
     this.concordTcpConcurrent = false,
     this.concordAllowLan = false,
-    this.concordEch = true,
+    this.concordEch = false,
     this.concordInheritXray = true,
     this.concordMixedPort = 7898,
     this.concordTestUrl = 'https://www.gstatic.com/generate_204',

@@ -1785,7 +1785,7 @@ class _ConnectionCard extends StatelessWidget {
                                   'برای اتصال، دکمه پخش را لمس کنید',
                                   'Tap play to start your tunnel',
                                 )),
-                      maxLines: 2,
+                      maxLines: state.error != null ? 8 : 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 10.5,
@@ -1836,9 +1836,9 @@ class _ConnectionCard extends StatelessWidget {
                 final ms = state.pingMs;
                 final waveColor = !design.pingColoredWave || ms == null || ms <= 0
                     ? scheme.primary
-                    : (ms < 250
+                    : (ms < 500
                           ? const Color(0xFF34C77B)
-                          : (ms < 550
+                          : (ms < 1000
                                 ? const Color(0xFFE8A838)
                                 : const Color(0xFFE0645C)));
                 return Container(
@@ -3714,7 +3714,7 @@ Future<void> _showQuickRouteSheet(
                             selected: state.device.exitRegion,
                           );
                           if (picked != null) {
-                            state.write('device.connection.exitRegion', picked);
+                            state.setExitRegion(picked);
                             setSheetState(() {});
                           }
                         },

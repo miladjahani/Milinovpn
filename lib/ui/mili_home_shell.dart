@@ -2069,10 +2069,10 @@ class _MiliScannerTabState extends State<_MiliScannerTab> {
                                         style: _tabular.copyWith(
                                           fontWeight: FontWeight.w800,
                                           fontSize: 12,
-                                          color: r.pingMs < 180
-                                              ? scheme.primary
-                                              : (r.pingMs < 400
-                                                    ? scheme.tertiary
+                                          color: r.pingMs < 500
+                                              ? const Color(0xFF34C77B)
+                                              : (r.pingMs < 1000
+                                                    ? const Color(0xFFE8A838)
                                                     : scheme.error),
                                         ),
                                       ),
@@ -2801,9 +2801,9 @@ class _NodePingBadge extends StatelessWidget {
         ),
       );
     }
-    final color = ms < 160
-        ? scheme.primary
-        : (ms < 350 ? Colors.amber.shade400 : scheme.error);
+    final color = ms < 500
+        ? const Color(0xFF34C77B)
+        : (ms < 1000 ? const Color(0xFFE8A838) : scheme.error);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(

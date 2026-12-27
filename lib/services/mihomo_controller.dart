@@ -200,7 +200,7 @@ class MihomoController {
 
   static const controllerBase =
       'http://127.0.0.1:${MihomoConfigBuilder.controllerPort}';
-  static const testUrl = 'https://www.gstatic.com/generate_204';
+  static const testUrl = 'http://cp.cloudflare.com/generate_204';
 
   /// Every call to the loopback API carries the config's bearer token, so only
   /// this app can read or steer the core.

@@ -484,7 +484,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\bundle\engines\concord" | Out-Null
           Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/concord-net/concord/releases/download/v0.1.0%2B3/concord-v0.1.0.3-x86_64-pc-windows-msvc.exe" -OutFile "dist\bundle\engines\concord\concord.exe"
 
-          foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe', 'engines\concord\concord.exe') {
+          # Aether v2.5.0 (Rust + quiche MASQUE/WARP/Gool/MiM).
+          New-Item -ItemType Directory -Force -Path "dist\bundle\engines\aether" | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/CluvexStudio/Aether/releases/download/v2.5.0/aether-windows-x86_64.zip" -OutFile "aether.zip"
+          Expand-Archive -Path "aether.zip" -DestinationPath "aether-tmp" -Force
+          $aetherExe = Get-ChildItem -Path "aether-tmp" -Recurse -Filter "aether*.exe" | Select-Object -First 1
+          if (-not $aetherExe) { Write-Error 'aether.exe is missing from the archive'; exit 1 }
+          Copy-Item $aetherExe.FullName "dist\bundle\engines\aether\aether.exe" -Force
+
+          foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe', 'engines\concord\concord.exe', 'engines\aether\aether.exe') {
             if (-not (Test-Path "dist\bundle\$file")) {
               Write-Error "The bundle is missing $file"
               exit 1
@@ -520,8 +528,17 @@ jobs:
             Write-Error "The installer is only $mb MB: the app or its core is missing"
             exit 1
           }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  $(Split-Path -Leaf $exe)" | Set-Content -Path "dist\SHA256SUMS-windows.txt"
+          if (Test-Path "dist\portable") { Remove-Item -Recurse -Force "dist\portable" }
+          Copy-Item -Path "dist\bundle" -Destination "dist\portable" -Recurse -Force
+          New-Item -ItemType File -Path "dist\portable\portable.mode" -Force | Out-Null
+          $zip = "dist\miliconfig-$env:VERSION-windows-x64-portable.zip"
+          Compress-Archive -Path "dist\portable\*" -DestinationPath $zip -Force
+          $hashExe = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $hashZip = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          @(
+            "$hashExe  $(Split-Path -Leaf $exe)",
+            "$hashZip  $(Split-Path -Leaf $zip)"
+          ) | Set-Content -Path "dist\SHA256SUMS-windows.txt"
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -531,4 +548,5 @@ jobs:
           overwrite_files: true
           files: |
             dist/*windows-x64-setup.exe
+            dist/*windows-x64-portable.zip
             dist/SHA256SUMS-windows.txt

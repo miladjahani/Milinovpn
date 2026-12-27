@@ -214,4 +214,129 @@ void main() {
           : null,
     );
   });
+
+  group('Windows dialMode embed adaptation', () {
+    test('converts Linux/Android MiLi dialModes into Windows-native embed mode', () {
+      expect(DesktopTunnel.adaptDialModeForWindows('mili.auto.cf'), 'mili.embed.cf');
+      expect(DesktopTunnel.adaptDialModeForWindows('mili.smart'), 'mili.embed.smart');
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('Decoy222.auto.digikala.com'),
+        'mili.embed.digikala.com',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.swap.17.hcaptcha.com'),
+        'mili.embed.17.hcaptcha.com',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.strict.embed.9.A.com'),
+        'mili.strict.embed.9.a.com',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.ipopt.cloudflare.com'),
+        'mili.embed.cloudflare.com',
+      );
+      expect(DesktopTunnel.adaptDialModeForWindows('mili.md5.cf'), 'mili.embed.cf');
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.auto-ipopt.example.com'),
+        'mili.embed.example.com',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.auto.cf;ttl.1'),
+        'mili.embed.cf',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.hex.160301000501'),
+        'mili.embed.smart',
+      );
+      expect(
+        DesktopTunnel.adaptDialModeForWindows('mili.1.2.3.4'),
+        'mili.embed.smart',
+      );
+      // Windows-native oob/ttl modes stay untouched.
+      expect(DesktopTunnel.adaptDialModeForWindows('oob.0;ttl.1'), 'oob.0;ttl.1');
+      expect(DesktopTunnel.adaptDialModeForWindows('ttl.1'), 'ttl.1');
+    });
+
+    test('applies embed and ensures uTLS fingerprint on TLS outbounds', () {
+      final config = <String, dynamic>{
+        'inbounds': [
+          {
+            'tag': 'mixed-in',
+            'listen': '127.0.0.1',
+            'port': 10808,
+            'protocol': 'mixed',
+          },
+        ],
+        'outbounds': [
+          {
+            'tag': 'proxy-tls-no-fp',
+            'protocol': 'vless',
+            'streamSettings': {
+              'network': 'ws',
+              'security': 'tls',
+              'tlsSettings': {'serverName': 'worker.workers.dev'},
+              'sockopt': {'dialMode': 'mili.auto.cf'},
+            },
+          },
+          {
+            'tag': 'proxy-tls-firefox',
+            'protocol': 'vless',
+            'streamSettings': {
+              'network': 'ws',
+              'security': 'tls',
+              'tlsSettings': {
+                'serverName': 'worker.workers.dev',
+                'fingerprint': 'firefox',
+              },
+              'sockopt': {'dialMode': 'Decoy222.auto.digikala.com'},
+            },
+          },
+          {
+            'tag': 'proxy-fragment',
+            'protocol': 'vless',
+            'streamSettings': {
+              'network': 'ws',
+              'security': 'tls',
+              'tlsSettings': {'fingerprint': 'chrome'},
+              'finalmask': {
+                'tcp': [
+                  {'type': 'fragment'},
+                ],
+              },
+              'sockopt': {'dialMode': 'mili.auto.cf'},
+            },
+          },
+          {
+            'tag': 'proxy-plain',
+            'protocol': 'vless',
+            'streamSettings': {
+              'network': 'tcp',
+              'security': 'none',
+              'sockopt': {'dialMode': 'mili.auto.cf'},
+            },
+          },
+        ],
+      };
+
+      final adapted = DesktopTunnel.tunnelConfig(
+        config,
+        adaptDialModeForDesktop: true,
+      );
+      final outbounds = (adapted['outbounds'] as List).cast<Map<String, dynamic>>();
+
+      final tlsNoFp = outbounds[0]['streamSettings'] as Map<String, dynamic>;
+      expect((tlsNoFp['sockopt'] as Map)['dialMode'], 'mili.embed.cf');
+      expect((tlsNoFp['tlsSettings'] as Map)['fingerprint'], 'chrome');
+
+      final tlsFirefox = outbounds[1]['streamSettings'] as Map<String, dynamic>;
+      expect((tlsFirefox['sockopt'] as Map)['dialMode'], 'mili.embed.digikala.com');
+      expect((tlsFirefox['tlsSettings'] as Map)['fingerprint'], 'firefox');
+
+      final frag = outbounds[2]['streamSettings'] as Map<String, dynamic>;
+      expect((frag['sockopt'] as Map).containsKey('dialMode'), isFalse);
+
+      final plain = outbounds[3]['streamSettings'] as Map<String, dynamic>;
+      expect((plain['sockopt'] as Map).containsKey('dialMode'), isFalse);
+    });
+  });
 }

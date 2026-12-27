@@ -56,7 +56,7 @@ class MihomoSubscription {
 /// providers, and their domains are written as rules before the catch-all.
 class MihomoConfigBuilder {
   static const groupName = MihomoRoutes.globalGroup;
-  static const testUrl = 'https://www.gstatic.com/generate_204';
+  static const testUrl = 'http://cp.cloudflare.com/generate_204';
 
   /// One local mixed listener per purpose route, so each route can be probed for
   /// its own exit IP without touching the global mixed port (7892).
@@ -255,6 +255,9 @@ tun:
       ..writeln('  - name: $groupName')
       ..writeln('    type: select');
     final hasProcessExit = connection != null && connection.exitType != null;
+    final hasActiveConnection =
+        connection != null && !connection.isEmpty && !hasProcessExit;
+    final activeConnGroup = '$groupName-ACTIVE';
     // The catch-all may fall back to direct; the exit lock removes that.
     if (!globalLocked || ownNames.isNotEmpty || hasNodes) {
       groups.writeln('    proxies:');
@@ -264,12 +267,23 @@ tun:
         for (final name in connection.activeNames) {
           groups.writeln('      - ${_yaml(name)}');
         }
+      } else if (hasActiveConnection) {
+        if (connection.activeNames.length == 1 || connection.preferFirstActive) {
+          groups.writeln('      - ${_yaml(connection.activeNames.first)}');
+        } else {
+          groups.writeln('      - ${_yaml(activeConnGroup)}');
+        }
       }
       if (hasNodes) {
         groups.writeln('      - ${_yaml('$groupName-AUTO')}');
       }
       for (final name in ownNames) {
         if (hasProcessExit && connection.activeNames.contains(name)) continue;
+        if (hasActiveConnection &&
+            (connection.activeNames.length == 1 || connection.preferFirstActive) &&
+            name == connection.activeNames.first) {
+          continue;
+        }
         groups.writeln('      - ${_yaml(name)}');
       }
       if (!globalLocked || !hasNodes) groups.writeln('      - DIRECT');
@@ -283,6 +297,21 @@ tun:
       groups
         ..writeln('    use:')
         ..writeln(useList);
+    }
+    if (hasActiveConnection &&
+        connection.activeNames.length > 1 &&
+        !connection.preferFirstActive) {
+      groups
+        ..writeln('  - name: $activeConnGroup')
+        ..writeln('    type: url-test')
+        ..writeln('    lazy: true')
+        ..writeln('    url: ${_yaml(healthUrl)}')
+        ..writeln('    interval: $healthInterval')
+        ..writeln('    tolerance: 50')
+        ..writeln('    proxies:');
+      for (final name in connection.activeNames) {
+        groups.writeln('      - ${_yaml(name)}');
+      }
     }
     if (hasNodes) {
       groups

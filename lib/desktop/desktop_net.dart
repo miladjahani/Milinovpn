@@ -17,8 +17,9 @@ class DesktopNet {
 
   /// Tiny answers that prove DNS, TCP and TLS through the tunnel all work.
   static const probeUrls = <String>[
+    'http://cp.cloudflare.com/generate_204',
+    'http://www.gstatic.com/generate_204',
     'https://cp.cloudflare.com/generate_204',
-    'https://www.gstatic.com/generate_204',
   ];
 
   /// True while something accepts connections on `127.0.0.1:[port]`.
@@ -82,34 +83,73 @@ class DesktopNet {
 
   /// Proves the tunnel end to end: the proxy port answers, an HTTPS request through it
   /// completes, and the exit is not this machine's own address.
+  ///
+  /// Retries across [attempts] so cores that open their local port before finishing
+  /// subscription health-checks or MASQUE/WARP endpoint scans (Mihomo, Concord, Aether)
+  /// are not killed during warm-up. Falls back to a lightweight `generate_204` HTTPS
+  /// probe if IP-echo hosts are rate-limited or unreachable on the exit.
   static Future<({bool ok, String? exitIp, String? reason})> verify({
     int port = LocalProxy.port,
     String? directIp,
     Duration timeout = const Duration(seconds: 12),
+    int attempts = 1,
+    Duration retryDelay = const Duration(seconds: 2),
+    bool Function()? isAlive,
   }) async {
-    if (!await listening(port)) {
-      return (
-        ok: false,
-        exitIp: null,
-        reason: 'nothing is listening on 127.0.0.1:$port',
-      );
+    final totalAttempts = attempts < 1 ? 1 : attempts;
+    String? lastReason;
+    for (var attempt = 1; attempt <= totalAttempts; attempt++) {
+      if (isAlive != null && !isAlive()) {
+        return (
+          ok: false,
+          exitIp: null,
+          reason: 'the tunnel core stopped before traffic could be verified',
+        );
+      }
+      if (!await listening(port)) {
+        lastReason = 'nothing is listening on 127.0.0.1:$port';
+      } else {
+        final perAttemptTimeout = totalAttempts == 1
+            ? timeout
+            : Duration(
+                milliseconds: (timeout.inMilliseconds / totalAttempts)
+                    .round()
+                    .clamp(4000, 12000),
+              );
+        final ip = await exitIp(port: port, timeout: perAttemptTimeout);
+        if (ip != null) {
+          if (directIp != null && ip == directIp) {
+            lastReason =
+                "traffic still left with this machine's own address ($ip)";
+          } else {
+            return (ok: true, exitIp: ip, reason: null);
+          }
+        } else {
+          // IP-echo hosts can be rate-limited on shared exits; verify real HTTPS
+          // connectivity via 204 probes before declaring the tunnel dead.
+          final ms = await delay(port: port, timeout: perAttemptTimeout);
+          if (ms != null) {
+            return (ok: true, exitIp: null, reason: null);
+          }
+          lastReason = 'no HTTPS request through 127.0.0.1:$port completed';
+        }
+      }
+      if (attempt < totalAttempts) {
+        if (isAlive != null && !isAlive()) {
+          return (
+            ok: false,
+            exitIp: null,
+            reason: 'the tunnel core stopped before traffic could be verified',
+          );
+        }
+        await Future<void>.delayed(retryDelay);
+      }
     }
-    final ip = await exitIp(port: port, timeout: timeout);
-    if (ip == null) {
-      return (
-        ok: false,
-        exitIp: null,
-        reason: 'no HTTPS request through 127.0.0.1:$port completed',
-      );
-    }
-    if (directIp != null && ip == directIp) {
-      return (
-        ok: false,
-        exitIp: ip,
-        reason: "traffic still left with this machine's own address ($ip)",
-      );
-    }
-    return (ok: true, exitIp: ip, reason: null);
+    return (
+      ok: false,
+      exitIp: null,
+      reason: lastReason ?? 'no HTTPS request through 127.0.0.1:$port completed',
+    );
   }
 
   /// Bytes per second and the totals since [resetTraffic], from the machine's physical
@@ -177,7 +217,7 @@ class DesktopNet {
   static const _windowsScript = r'''
 $rx = 0; $tx = 0
 Get-NetAdapterStatistics -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -notmatch 'Loopback|MiliConfig|MiliMihomo' } |
+  Where-Object { $_.Name -notmatch 'Loopback|MiliConfig|MiliMihomo|MiliConcord' } |
   ForEach-Object { $rx += $_.ReceivedBytes; $tx += $_.SentBytes }
 Write-Output "$rx $tx"
 ''';

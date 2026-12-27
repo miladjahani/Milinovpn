@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'desktop/portable_storage.dart';
 import 'desktop/window_setup.dart';
 import 'state/app_state.dart';
 import 'ui/circular_theme_reveal.dart';
@@ -11,6 +12,7 @@ import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PortableMode.installIfPortable();
   // Start-up never blocks on a PowerShell probe or a UAC prompt. Whole-system mode
   // asks for elevation when the user connects (see desktop/elevation.dart).
   await MiliLocale.init();

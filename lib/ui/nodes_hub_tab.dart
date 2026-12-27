@@ -125,8 +125,8 @@ class CompactNodeCard extends StatelessWidget {
 
   Color _pingColor(ColorScheme scheme) {
     if (pingMs == null || pingMs! <= 0) return scheme.onSurfaceVariant;
-    if (pingMs! < 250) return const Color(0xFF2EAD68);
-    if (pingMs! < 550) return const Color(0xFFD9952B);
+    if (pingMs! < 500) return const Color(0xFF2EAD68);
+    if (pingMs! < 1000) return const Color(0xFFD9952B);
     return const Color(0xFFD95850);
   }
 
@@ -1496,7 +1496,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       onTap: () async {
                         await state.selectXraySubNode(node);
                         if (!mounted) return;
-                        if (state.isConnected && !state.isClashLike && !state.isAether) {
+                        if (state.isConnected && !state.isAether) {
                           _showHint(
                             context,
                             MiliLocale.t(
@@ -1701,11 +1701,31 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 dense: dense,
                 onTap: () async {
                   if (_selectedGroup == null) return;
+                  final isAutoGroup = node.name.endsWith('-AUTO') ||
+                      node.name.endsWith('-SMART') ||
+                      node.name.endsWith('-ACTIVE') ||
+                      node.name.contains('-AUTO-');
+                  final nextMode = isAutoGroup
+                      ? MihomoRouteMode.auto
+                      : MihomoRouteMode.manual;
+                  final matchingRoute = state.mihomoRoutes.groups
+                      .where((r) => r.groupName == _selectedGroup)
+                      .firstOrNull;
                   if (state.isConnected && state.isClashLike) {
                     final ok = await MihomoController.select(
                       _selectedGroup!,
                       node.name,
                     );
+                    if (matchingRoute != null) {
+                      final updated = state.mihomoRoutes.update(
+                        matchingRoute.id,
+                        (item) => item.copyWith(
+                          mode: nextMode,
+                          selected: node.name,
+                        ),
+                      );
+                      await state.saveMihomoRoutes(updated);
+                    }
                     if (ok && mounted) {
                       await _loadClashGroups(silent: true);
                       _showHint(
@@ -1713,26 +1733,24 @@ class _NodesHubTabState extends State<NodesHubTab> {
                         MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
                       );
                     }
-                  } else {
-                    final matchingRoute = state.mihomoRoutes.groups
-                        .where((r) => r.groupName == _selectedGroup)
-                        .firstOrNull;
-                    if (matchingRoute != null) {
-                      final updated = state.mihomoRoutes.update(
-                        matchingRoute.id,
-                        (item) => item.copyWith(selected: node.name),
+                  } else if (matchingRoute != null) {
+                    final updated = state.mihomoRoutes.update(
+                      matchingRoute.id,
+                      (item) => item.copyWith(
+                        mode: nextMode,
+                        selected: node.name,
+                      ),
+                    );
+                    await state.saveMihomoRoutes(updated);
+                    await _loadClashGroups(silent: true);
+                    if (mounted) {
+                      _showHint(
+                        context,
+                        MiliLocale.t(
+                          'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+                          'Selected "${node.name}" — tap Connect',
+                        ),
                       );
-                      await state.saveMihomoRoutes(updated);
-                      await _loadClashGroups(silent: true);
-                      if (mounted) {
-                        _showHint(
-                          context,
-                          MiliLocale.t(
-                            'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
-                            'Selected "${node.name}" — tap Connect',
-                          ),
-                        );
-                      }
                     }
                   }
                 },

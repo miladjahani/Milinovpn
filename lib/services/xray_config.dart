@@ -130,7 +130,7 @@ typedef HostResolver = Future<List<String>> Function(
 class XrayConfigBuilder {
   /// Cloudflare TLS ports. Plain-HTTP ports aren't offered: Xray refuses VLESS without TLS.
   static const httpsPorts = [443, 8443, 2053, 2083, 2087, 2096];
-  static const probeUrl = 'https://www.gstatic.com/generate_204';
+  static const probeUrl = 'http://cp.cloudflare.com/generate_204';
 
   /// Direct internet check for the burst observatory (Cloudflare's captive-portal check).
   static const connectivityUrl = 'http://cp.cloudflare.com/generate_204';
@@ -602,12 +602,51 @@ class XrayConfigBuilder {
       isWarp: true,
       outboundAddrs: const [],
     );
+    final routing = config['routing'] as Map<String, dynamic>;
+    final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
     if (workerInbound != null && workerRule != null) {
       final inbounds = (config['inbounds'] as List).cast<Map<String, dynamic>>();
       inbounds.add(workerInbound);
-      final routing = config['routing'] as Map<String, dynamic>;
-      final rules = (routing['rules'] as List).cast<Map<String, dynamic>>();
       rules.insert(0, workerRule);
+    } else {
+      // Prevent Aether's own MASQUE/WARP endpoints & registration API from
+      // looping back into the Windows Wintun adapter (aether.exe is a separate
+      // process not bound by Xray's autoOutboundsInterface).
+      final directIps = <String>[
+        '162.159.192.0/21',
+        '162.159.193.0/24',
+        '162.159.195.0/24',
+        '162.159.197.0/24',
+        '162.159.198.0/24',
+        '188.114.96.0/22',
+        '2606:4700:d0::/48',
+        '2606:4700:d1::/48',
+      ];
+      final customPeer = device.aetherPeer.trim();
+      if (customPeer.isNotEmpty) {
+        final hostOnly = customPeer.startsWith('[')
+            ? customPeer.substring(1).split(']').first
+            : customPeer.split(':').first;
+        if (hostOnly.isNotEmpty && !directIps.contains(hostOnly)) {
+          directIps.add(hostOnly);
+        }
+      }
+      rules.insertAll(0, [
+        {
+          'type': 'field',
+          'ip': directIps,
+          'outboundTag': 'direct',
+        },
+        {
+          'type': 'field',
+          'domain': [
+            'full:api.cloudflareclient.com',
+            'full:engage.cloudflareclient.com',
+            'full:zero-trust-client.cloudflareclient.com',
+          ],
+          'outboundTag': 'direct',
+        },
+      ]);
     }
     return XrayBuild(config);
   }
@@ -2256,8 +2295,10 @@ class XrayConfigBuilder {
     String? dialerProxy,
     String? dialMode,
   }) => {
-    'domainStrategy': domainStrategy,
-    'dialerProxy': dialerProxy,
+    if (domainStrategy != null && domainStrategy.isNotEmpty)
+      'domainStrategy': domainStrategy,
+    if (dialerProxy != null && dialerProxy.isNotEmpty)
+      'dialerProxy': dialerProxy,
     if (dialMode != null && dialMode.isNotEmpty) 'dialMode': dialMode,
     if (tcpFastOpen && (dialMode == null || dialMode.isEmpty))
       'tcpFastOpen': true,

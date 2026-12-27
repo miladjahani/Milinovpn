@@ -185,8 +185,8 @@ class _MiliSlideToConnectBarState extends State<MiliSlideToConnectBar>
       return scheme.primary;
     }
     final ms = widget.pingMs!;
-    if (ms < 250) return const Color(0xFF2EC27E);
-    if (ms < 550) return const Color(0xFFE5A50A);
+    if (ms < 500) return const Color(0xFF2EC27E);
+    if (ms < 1000) return const Color(0xFFE5A50A);
     return const Color(0xFFE05A4F);
   }
 

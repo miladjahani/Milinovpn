@@ -75,6 +75,34 @@ void main() {
         isTrue,
       );
     });
+
+    test('XrayConfigBuilder.buildAether bypasses WARP/MASQUE CIDRs to direct to prevent Windows TUN loop', () async {
+      const device = DeviceSettings(
+        engine: 'aether',
+        aetherPreset: 'h3_turbo',
+        aetherPeer: '162.159.193.10:443',
+      );
+      final builder = XrayConfigBuilder(const Profile(), device);
+      final build = await builder.buildAether(
+        aetherPort: 1819,
+        useWorkerUpstream: false,
+      );
+      final rules = ((build.config['routing'] as Map)['rules'] as List)
+          .cast<Map<String, dynamic>>();
+      final ipRule = rules.firstWhere(
+        (r) => r['outboundTag'] == 'direct' && r['ip'] is List,
+      );
+      final ips = (ipRule['ip'] as List).cast<String>();
+      expect(ips, contains('162.159.192.0/21'));
+      expect(ips, contains('162.159.193.10'));
+      final domainRule = rules.firstWhere(
+        (r) => r['outboundTag'] == 'direct' && r['domain'] is List,
+      );
+      expect(
+        (domainRule['domain'] as List).cast<String>(),
+        contains('full:api.cloudflareclient.com'),
+      );
+    });
   });
 
   group('XraySubscription parser & CF Quota Saver', () {

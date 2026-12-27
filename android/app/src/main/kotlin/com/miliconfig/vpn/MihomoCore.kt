@@ -59,7 +59,7 @@ object MihomoStatus {
 object MihomoCore {
     private const val DIR = "mihomo"
     private const val PROFILE = "config.yaml"
-    private const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
+    private const val DEFAULT_TEST_URL = "http://cp.cloudflare.com/generate_204"
 
     private val lock = Any()
     private val tunLock = Any()

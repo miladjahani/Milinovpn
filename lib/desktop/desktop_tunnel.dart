@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'portable_storage.dart';
 import 'windows_tunnel.dart';
 
 /// How the desktop build captures traffic.
@@ -149,7 +150,18 @@ class DesktopTunnel {
         // internet, so this attempt falls back to the system proxy instead of
         // claiming a tunnel that is not there.
         if (attempt.tun && Platform.isWindows) {
-          final state = await WindowsProbe.verify();
+          final deadline = DateTime.now().add(const Duration(seconds: 12));
+          WindowsTunnelState state = const WindowsTunnelState.unknown();
+          while (DateTime.now().isBefore(deadline)) {
+            if (_process == null) {
+              throw DesktopTunnelException(
+                'The Xray core stopped while creating the adapter:\n${_tail()}',
+              );
+            }
+            state = await WindowsProbe.verify();
+            if (state.passed) break;
+            await Future<void>.delayed(const Duration(milliseconds: 700));
+          }
           if (!state.passed) {
             throw DesktopTunnelException(
               state.reason ?? 'Windows did not route traffic into the tunnel.',
@@ -197,10 +209,15 @@ class DesktopTunnel {
   /// The config the desktop core runs: everything the Android build made, with the Android TUN
   /// inbound (fed by the VPN service) replaced by [tun] — or dropped when [tun] is null, which
   /// leaves only the proxy inbounds.
+  ///
+  /// On Windows and macOS, MiLi-Core's kernel decoy `dialMode` values (which require Linux/Android
+  /// raw sockets) are automatically adapted to MiLi-Core's Windows-native `embed` SNI-Spoofing
+  /// mode (`mili.embed.<decoy>`) so SNI-Spoofing stays active without requiring raw sockets.
   static Map<String, dynamic> tunnelConfig(
     Map<String, dynamic> config, {
     DesktopTun? tun,
     Map<String, dynamic>? tunInbound,
+    bool? adaptDialModeForDesktop,
   }) {
     final out = jsonDecode(jsonEncode(config)) as Map<String, dynamic>;
     final inbounds = <Map<String, dynamic>>[
@@ -210,7 +227,212 @@ class DesktopTunnel {
     final replacement = tunInbound ?? tun?.inbound;
     if (replacement != null) inbounds.insert(0, replacement);
     out['inbounds'] = inbounds;
+
+    final shouldAdapt =
+        adaptDialModeForDesktop ?? (Platform.isWindows || Platform.isMacOS);
+    if (shouldAdapt) {
+      _adaptOutboundsDialModeForDesktop(out);
+    }
     return out;
+  }
+
+  static const _miliPoolTokens = <String>{
+    'smart',
+    'mili',
+    'random',
+    'pool',
+    'cf',
+    'ir',
+    'global',
+  };
+
+  static const _miliMethodWords = <String>{
+    'hello',
+    'clienthello',
+    'swap',
+    'fullhello',
+    'hex',
+    'get',
+    'post',
+    'embed',
+  };
+
+  static const _miliDropWords = <String>{
+    'auto',
+    'ipopt',
+    'md5',
+    'auto-ipopt',
+  };
+
+  /// Adapts a MiLi-Core `dialMode` string so it works natively on Windows/macOS.
+  ///
+  /// - Non-MiLi modes (`oob.*`, `ttl.*`) are already supported natively on Windows and
+  ///   are returned unchanged.
+  /// - MiLi-Core modes (`mili.*`, `milistealth.*`, `decoy222.*`) are converted to
+  ///   `mili.[strict.]embed.[<ttl>.]<target>` while preserving pool tokens (`cf`, `smart`,
+  ///   `ir`, `global`, `random`, `pool`, `mili`), custom dotted decoy domains, `strict`,
+  ///   and numeric TTL (`1..255`), and stripping Linux-only raw-socket flags (`ipopt`,
+  ///   `md5`, `swap`, `hello`, `;...` compounds).
+  static String adaptDialModeForWindows(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+
+    // Only MiLi / Decoy222 modes need adaptation; oob.* and ttl.* work natively on Windows.
+    final lower = trimmed.toLowerCase();
+    String? spec;
+    for (final prefix in const ['mili.', 'milistealth.', 'decoy222.']) {
+      if (lower.startsWith(prefix)) {
+        spec = trimmed.substring(prefix.length);
+        break;
+      }
+    }
+    if (spec == null) return trimmed;
+
+    // `embed` cannot be combined with `;...` compound modes (e.g. `;ttl.1`).
+    final semi = spec.indexOf(';');
+    if (semi >= 0) {
+      spec = spec.substring(0, semi).trim();
+    }
+    if (spec.isEmpty) return 'mili.embed.cf';
+
+    var remaining = spec;
+    String nextWord() {
+      final dot = remaining.indexOf('.');
+      if (dot < 0) {
+        final w = remaining;
+        remaining = '';
+        return w;
+      }
+      final w = remaining.substring(0, dot);
+      remaining = remaining.substring(dot + 1);
+      return w;
+    }
+
+    var strict = false;
+    var word = nextWord();
+    if (word.toLowerCase() == 'strict' && remaining.isNotEmpty) {
+      strict = true;
+      word = nextWord();
+    }
+    if (word.toLowerCase() == 'dns' && remaining.isNotEmpty) {
+      // Skip optional `dns.` modifier; embed carries its own TLS ClientHello decoy.
+      word = nextWord();
+    }
+
+    var isHex = false;
+    if (_miliMethodWords.contains(word.toLowerCase())) {
+      isHex = word.toLowerCase() == 'hex';
+      if (remaining.isEmpty) {
+        return strict ? 'mili.strict.embed.cf' : 'mili.embed.cf';
+      }
+      word = nextWord();
+    }
+
+    if (isHex) {
+      return strict ? 'mili.strict.embed.smart' : 'mili.embed.smart';
+    }
+
+    int? ttl;
+    String target;
+    if (remaining.isNotEmpty) {
+      final fullCandidate = '$word.$remaining'.trim().toLowerCase();
+      final lowerWord = word.toLowerCase();
+      final parsedTtl = int.tryParse(word);
+      if (InternetAddress.tryParse(fullCandidate) != null) {
+        // Bare IP address (e.g. `mili.1.2.3.4`) is rejected by MiLi-Core embed.
+        target = 'smart';
+      } else if (parsedTtl != null &&
+          parsedTtl >= 1 &&
+          parsedTtl <= 255 &&
+          parsedTtl.toString() == word) {
+        ttl = parsedTtl;
+        target = remaining.trim().toLowerCase();
+      } else if (_miliDropWords.contains(lowerWord)) {
+        target = remaining.trim().toLowerCase();
+      } else {
+        target = fullCandidate;
+      }
+    } else {
+      target = word.trim().toLowerCase();
+    }
+
+    if (!_isValidEmbedTarget(target)) {
+      target = 'smart';
+    }
+
+    final parts = <String>[
+      'mili',
+      if (strict) 'strict',
+      'embed',
+      if (ttl != null) '$ttl',
+      target,
+    ];
+    return parts.join('.');
+  }
+
+  static bool _isValidEmbedTarget(String target) {
+    if (target.isEmpty || target.length > 253) return false;
+    if (_miliPoolTokens.contains(target)) return true;
+    if (!target.contains('.')) return false;
+    if (InternetAddress.tryParse(target) != null) return false;
+    final labels = target.split('.');
+    for (final label in labels) {
+      if (label.isEmpty || label.length > 63) return false;
+    }
+    if (RegExp(r'^[0-9]+$').hasMatch(labels.last)) return false;
+    return RegExp(r'^[a-z0-9.-]+$').hasMatch(target);
+  }
+
+  static void _adaptOutboundsDialModeForDesktop(Map<String, dynamic> config) {
+    final outbounds = config['outbounds'];
+    if (outbounds is! List) return;
+    for (final item in outbounds) {
+      if (item is! Map<String, dynamic>) continue;
+      final stream = item['streamSettings'];
+      if (stream is! Map<String, dynamic>) continue;
+      final sockopt = stream['sockopt'];
+      if (sockopt is! Map<String, dynamic>) continue;
+      final raw = sockopt['dialMode'];
+      if (raw is! String || raw.trim().isEmpty) continue;
+
+      final adapted = adaptDialModeForWindows(raw);
+      final isEmbed = adapted.toLowerCase().contains('.embed.');
+      if (!isEmbed) {
+        sockopt['dialMode'] = adapted;
+        continue;
+      }
+
+      // MiLi-Core `embed` does not work under a TCP `finalmask` (fragment).
+      final finalmask = stream['finalmask'];
+      if (finalmask is Map<String, dynamic>) {
+        final hasTcpMask =
+            ((finalmask['tcp'] as List?)?.isNotEmpty ?? false) ||
+            ((finalmask['tcp4'] as List?)?.isNotEmpty ?? false) ||
+            ((finalmask['tcp6'] as List?)?.isNotEmpty ?? false);
+        if (hasTcpMask) {
+          sockopt.remove('dialMode');
+          continue;
+        }
+      }
+
+      // MiLi-Core `embed` requires `security: "tls"` with a uTLS fingerprint, or `"reality"`.
+      final security = (stream['security'] as String? ?? '').toLowerCase();
+      if (security == 'tls') {
+        final tls = (stream['tlsSettings'] as Map<String, dynamic>?) ??
+            <String, dynamic>{};
+        final fp = (tls['fingerprint'] as String? ?? '').trim().toLowerCase();
+        if (fp.isEmpty || fp == 'golang' || fp == 'none') {
+          tls['fingerprint'] = 'chrome';
+        }
+        stream['tlsSettings'] = tls;
+        sockopt['dialMode'] = adapted;
+      } else if (security == 'reality') {
+        sockopt['dialMode'] = adapted;
+      } else {
+        // Non-TLS/non-REALITY outbound cannot embed a TLS ClientHello decoy.
+        sockopt.remove('dialMode');
+      }
+    }
   }
 
   /// The sniffing the Android config asked for (FakeDNS, QUIC, routeOnly), so the desktop TUN
@@ -235,10 +457,29 @@ class DesktopTunnel {
     _log.clear();
     _add('Starting ${core.split(Platform.pathSeparator).last} …');
 
+    final coreDir = File(core).parent.path;
+    if (Platform.isWindows) {
+      final wintun = WindowsTunnel.wintunBeside(core);
+      if (wintun != null) {
+        try {
+          final target = File('${dir.path}${Platform.pathSeparator}wintun.dll');
+          final src = File(wintun);
+          if (!target.existsSync() || target.lengthSync() != src.lengthSync()) {
+            src.copySync(target.path);
+          }
+        } catch (_) {
+          // Core still sees wintun.dll beside xray.exe.
+        }
+      }
+    }
     final process = await Process.start(
       core,
       ['-c', _configFile!.path],
       workingDirectory: dir.path,
+      environment: <String, String>{
+        'XRAY_LOCATION_ASSET': coreDir,
+        'XRAY_LOCATION_CONFIG': dir.path,
+      },
     );
     _process = process;
     _writePid(process.pid);
@@ -492,6 +733,8 @@ class DesktopTunnel {
   /// Where the desktop build keeps its own files: the XDG config dir on Linux, APPDATA on
   /// Windows.
   static String _dataRoot() {
+    final portableDir = PortableMode.dataDir;
+    if (portableDir != null) return portableDir.path;
     final env = Platform.environment;
     if (Platform.isWindows) {
       final appData = env['APPDATA'];

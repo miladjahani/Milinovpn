@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'portable_storage.dart';
 import 'windows_tunnel.dart';
 
 /// Thrown when a native Windows engine is missing or refuses to start.
@@ -102,6 +103,10 @@ class WindowsEngines {
       ? (locate(['engines', 'concord', 'concord.exe']) ?? locate(['concord.exe']))
       : (locate(['engines', 'concord', 'concord']) ?? locate(['concord']));
 
+  static String? aetherExecutable() => Platform.isWindows
+      ? (locate(['engines', 'aether', 'aether.exe']) ?? locate(['aether.exe']))
+      : (locate(['engines', 'aether', 'aether']) ?? locate(['aether']));
+
   /// Tor's GeoIP databases, shipped in the expert bundle next to tor.exe.
   static String? torDataFile(String name) {
     final tor = torExecutable();
@@ -142,7 +147,9 @@ class WindowsEngines {
   /// plugin command unquoted) and the app already runs elevated for the TUN.
   /// A standard account falls back to its own profile.
   static Directory runtimeDir(String engine) {
+    final portableDir = PortableMode.dataDir;
     final candidates = <String>[
+      if (portableDir != null) join([portableDir.path, 'engines', engine]),
       if ((Platform.environment['ProgramData'] ?? '').isNotEmpty)
         join([Platform.environment['ProgramData']!, 'MiliConfig', 'engines', engine]),
       if ((Platform.environment['LOCALAPPDATA'] ?? '').isNotEmpty)
@@ -643,6 +650,7 @@ class WindowsMihomo {
   Future<void> start(
     String yaml, {
     required bool wholeSystem,
+    int mixedPort = WindowsEngines.mihomoMixedPort,
     String? wintun,
   }) async {
     if (!WindowsEngines.isWindows) {
@@ -693,7 +701,7 @@ class WindowsMihomo {
       }),
     );
     try {
-      await _waitForPort(WindowsEngines.mihomoMixedPort);
+      await _waitForPort(mixedPort);
       if (wholeSystem) {
         await _waitForRoute();
       }
@@ -966,6 +974,144 @@ class WindowsConcord {
         final work = WindowsEngines.runtimeDir('concord').path;
         await Process.run('pkill', ['-9', '-f', work]).timeout(const Duration(seconds: 2));
       } catch (_) {}
+    }
+    _stopping = false;
+  }
+
+  String _tail([int lines = 8]) {
+    if (_log.isEmpty) return '(no output)';
+    final from = _log.length > lines ? _log.length - lines : 0;
+    return _log.sublist(from).join('\n');
+  }
+
+  void _add(String line) {
+    if (line.trim().isEmpty) return;
+    _log.add(line);
+    if (_log.length > 400) _log.removeRange(0, _log.length - 400);
+  }
+}
+
+
+/// Native Windows/Linux Aether (CluvexStudio/Aether Rust + quiche) engine runner.
+/// Starts `aether.exe` with the exact CLI arguments produced by `AetherConfigBuilder`
+/// and exposes a local SOCKS5 listener bridged through Xray into TUN or System Proxy.
+class WindowsAether {
+  Process? _process;
+  bool _stopping = false;
+  final List<String> _log = <String>[];
+
+  void Function(String reason)? onUnexpectedExit;
+
+  bool get isRunning => _process != null;
+  List<String> get log => List.unmodifiable(_log);
+
+  Future<void> start(
+    List<String> args, {
+    required int bindPort,
+  }) async {
+    await stop();
+    final source = WindowsEngines.aetherExecutable();
+    if (source == null) {
+      throw const WindowsEngineException(
+        'Aether core binary (aether.exe) is not installed. Reinstall MiliConfig Desktop '
+        '(the release ships engines\\aether\\aether.exe next to the app).',
+      );
+    }
+    final work = WindowsEngines.runtimeDir('aether');
+    final binName = Platform.isWindows ? 'aether.exe' : 'aether';
+    final exe = WindowsEngines.stage(source, work, binName);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['+x', exe]);
+      } catch (_) {}
+    }
+
+    _log.clear();
+    _add('Starting $binName ${args.join(' ')} …');
+    final process = await Process.start(
+      exe,
+      args,
+      workingDirectory: work.path,
+    );
+    _process = process;
+    _stopping = false;
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    unawaited(
+      process.exitCode.then((code) {
+        if (!identical(_process, process)) return;
+        _process = null;
+        _add('aether exited ($code).');
+        if (!_stopping) {
+          onUnexpectedExit?.call(_tail(4));
+        }
+      }),
+    );
+
+    try {
+      await _waitForPort(bindPort);
+    } catch (_) {
+      await stop();
+      rethrow;
+    }
+  }
+
+  Future<void> _waitForPort(int port) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_process == null) {
+        throw WindowsEngineException(
+          'Aether stopped while starting:\n${_tail()}',
+        );
+      }
+      try {
+        final socket = await Socket.connect(
+          '127.0.0.1',
+          port,
+          timeout: const Duration(milliseconds: 400),
+        );
+        socket.destroy();
+        return;
+      } on SocketException {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    throw WindowsEngineException(
+      'Aether did not open 127.0.0.1:$port in time:\n${_tail()}',
+    );
+  }
+
+  Future<void> stop() async {
+    final process = _process;
+    _stopping = true;
+    _process = null;
+    if (process != null) {
+      if (Platform.isWindows) {
+        try {
+          await Process.run(
+            'taskkill',
+            ['/PID', '${process.pid}', '/T', '/F'],
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      } else {
+        try {
+          process.kill(ProcessSignal.sigterm);
+        } catch (_) {}
+      }
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        try {
+          process.kill(ProcessSignal.sigkill);
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {}
+      }
     }
     _stopping = false;
   }

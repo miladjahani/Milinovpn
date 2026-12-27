@@ -18,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArraySet
  */
 object CoreManager {
     private const val TAG = "MiliCore"
-    const val DEFAULT_TEST_URL = "https://www.gstatic.com/generate_204"
+    const val DEFAULT_TEST_URL = "http://cp.cloudflare.com/generate_204"
 
     enum class State { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING }
 

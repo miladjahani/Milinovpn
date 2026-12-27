@@ -6,11 +6,11 @@ import 'dart:isolate';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:flutter/widgets.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../desktop/desktop_net.dart';
+import '../desktop/portable_storage.dart';
 import '../desktop/elevation.dart';
 import '../desktop/desktop_tunnel.dart';
 import '../desktop/desktop_updater.dart';
@@ -75,7 +75,7 @@ class AppState extends ChangeNotifier {
 
   late SharedPreferences _prefs;
   bool _ready = false;
-  final _secrets = const FlutterSecureStorage();
+  final _secrets = const AppSecretsStore();
 
   /// Persistence is ready; widget tests build the state without calling [init].
   bool get isReady => _ready;
@@ -245,6 +245,7 @@ class AppState extends ChangeNotifier {
   final WindowsTor windowsTor = WindowsTor();
   final WindowsMihomo windowsMihomo = WindowsMihomo();
   final WindowsConcord windowsConcord = WindowsConcord();
+  final WindowsAether windowsAether = WindowsAether();
   String? error;
   DateTime? connectedAt;
 
@@ -847,10 +848,36 @@ class AppState extends ChangeNotifier {
 
   /// Live policy sync: pushes every category's strategy/node
   /// choice to its live `select` group with ZERO core reload and ZERO disconnect.
+  String _globalAutoTarget({required bool isConcord}) {
+    if (isConcord) {
+      final own = concordConnection(nativeConcord: isDesktopPlatform);
+      if (own != null && !own.isEmpty) {
+        if (own.exitType != null ||
+            own.activeNames.length == 1 ||
+            own.preferFirstActive) {
+          return own.activeNames.first;
+        }
+        return '${MihomoRoutes.globalGroup}-ACTIVE';
+      }
+      return '${MihomoRoutes.globalGroup}-SMART';
+    }
+    final own = mihomoConnection();
+    if (own != null && !own.isEmpty) {
+      if (own.exitType != null ||
+          own.activeNames.length == 1 ||
+          own.preferFirstActive) {
+        return own.activeNames.first;
+      }
+      return '${MihomoRoutes.globalGroup}-ACTIVE';
+    }
+    return '${MihomoRoutes.globalGroup}-AUTO';
+  }
+
   Future<void> _applyMihomoRouteSelections() async {
     if (!isConnected || !_isClashEngine(runningEngine)) return;
     if (!MihomoController.isSupported) return;
     final isConcord = runningEngine == 'concord';
+    final globalTarget = _globalAutoTarget(isConcord: isConcord);
     for (final route in mihomoRoutes.groups) {
       if (!route.isGlobal && !route.enabled) continue;
       if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
@@ -858,9 +885,7 @@ class AppState extends ChangeNotifier {
       }
       if (route.mode == MihomoRouteMode.auto) {
         final autoTarget = route.isGlobal
-            ? (isConcord
-                  ? '${MihomoRoutes.globalGroup}-SMART'
-                  : '${MihomoRoutes.globalGroup}-AUTO')
+            ? globalTarget
             : MihomoConfigBuilder.autoName(route.safeKey);
         try {
           await MihomoController.select(route.groupName, autoTarget);
@@ -868,14 +893,16 @@ class AppState extends ChangeNotifier {
       } else if (route.mode == MihomoRouteMode.manual) {
         final selected = route.selected;
         if (selected == null || selected.isEmpty) continue;
-        final isStaleCrossEngineWorker =
-            (!isConcord && selected.startsWith('CONCORD-WORKER-')) ||
-            (isConcord && selected.startsWith('MILI-WORKER-'));
-        final target = isStaleCrossEngineWorker
+        final isStaleCrossEngine =
+            (!isConcord && selected.startsWith('CONCORD-')) ||
+            (isConcord &&
+                (selected.startsWith('MILI-WORKER-') ||
+                    selected.startsWith('MILI-NODE-') ||
+                    selected.startsWith('MILI-WARP-') ||
+                    selected.startsWith('MILI-CHAIN-')));
+        final target = isStaleCrossEngine
             ? (route.isGlobal
-                  ? (isConcord
-                        ? '${MihomoRoutes.globalGroup}-SMART'
-                        : '${MihomoRoutes.globalGroup}-AUTO')
+                  ? globalTarget
                   : MihomoConfigBuilder.autoName(route.safeKey))
             : selected;
         try {
@@ -1161,6 +1188,7 @@ class AppState extends ChangeNotifier {
         worker: worker,
         extraWorkers: accountWorkers,
         uuid: workerUuid,
+        overrideNode: nodeChain,
       );
     } on StateError catch (e) {
       mihomoConnectionError = e.message;
@@ -1213,6 +1241,7 @@ class AppState extends ChangeNotifier {
         worker: worker,
         extraWorkers: accountWorkers,
         uuid: workerUuid,
+        overrideNode: nodeChain,
         nativeConcord: nativeConcord ?? isDesktopPlatform,
       );
     } on StateError catch (e) {
@@ -1355,6 +1384,7 @@ class AppState extends ChangeNotifier {
         _onDesktopCoreExit('Mihomo: $reason');
     windowsConcord.onUnexpectedExit = (reason) =>
         _onDesktopCoreExit('Concord: $reason');
+    windowsAether.onUnexpectedExit = (reason) => _onDesktopCoreExit('Aether: $reason');
     notifyListeners();
     _redeployDue();
     unawaited(refreshUsage());
@@ -1742,6 +1772,14 @@ class AppState extends ChangeNotifier {
       if (isClashLike) {
         final concord = isConcord;
         final subs = concord ? concordSubscriptions : mihomoSubscriptions;
+        if (mode == ConnectionMode.warp &&
+            (profile.warp.account == null || profile.warp.endpoints.isEmpty)) {
+          await renewWarpAccount();
+        }
+        if (mode == ConnectionMode.masque &&
+            (profile.masque.account == null || profile.masque.endpoints.isEmpty)) {
+          await renewMasqueAccount();
+        }
         final String yaml;
         ExitNode? clashExit;
         if (concord) {
@@ -1953,14 +1991,15 @@ class AppState extends ChangeNotifier {
       // A whole-system tunnel needs administrator rights. Ask now, not at
       // start-up, and only when the user actually picked that mode.
       if (!proxyMode && !await ensureWholeSystemPrivileges()) {
-        throw StateError(
-          'MiliConfig restarted with administrator rights. Connect again.',
-        );
+        // An elevated instance is now starting; close this unprivileged copy
+        // cleanly so two windows never fight over local ports.
+        exit(0);
       }
       // Mihomo is its own core on every platform: on Windows it owns a TUN adapter the
       // way NekoBox and Throne run it, instead of Xray's.
       if (isMihomo) return await _connectDesktopMihomo();
       if (isConcord) return await _connectDesktopConcord();
+      if (isAether) return await _connectDesktopAether();
       if (mode == ConnectionMode.psiphon) {
         throw StateError(
           'Psiphon has no official Windows build. Use Tor, VLESS, WARP, MASQUE or '
@@ -1997,7 +2036,9 @@ class AppState extends ChangeNotifier {
           );
           final check = await DesktopNet.verify(
             directIp: directIpInfo?.ip,
-            timeout: Duration(seconds: torExit ? 30 : 12),
+            timeout: Duration(seconds: torExit ? 36 : 18),
+            attempts: torExit ? 4 : 3,
+            isAlive: () => desktopTunnel.isRunning && (!torExit || windowsTor.isRunning),
           );
           if (!check.ok) {
             throw DesktopTunnelException(
@@ -2078,6 +2119,10 @@ class AppState extends ChangeNotifier {
   /// its mixed port plus the system proxy when it does not (a standard account, a missing
   /// driver), so a subscription always connects instead of failing.
   Future<void> _connectDesktopMihomo() async {
+    if (mode == ConnectionMode.warp &&
+        (profile.warp.account == null || profile.warp.endpoints.isEmpty)) {
+      await renewWarpAccount();
+    }
     final own = mihomoConnection(strict: mihomoSubscriptions.isEmpty);
     if (mihomoSubscriptions.isEmpty && (own == null || own.isEmpty)) {
       throw StateError(
@@ -2085,6 +2130,7 @@ class AppState extends ChangeNotifier {
             'Deploy or select a worker first, or add a Mihomo subscription.',
       );
     }
+    final mixedPort = device.mihomoMixedPort;
     final failures = <String>[];
     for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
       final label = wholeSystem ? 'Mihomo TUN' : 'Mihomo proxy';
@@ -2096,6 +2142,7 @@ class AppState extends ChangeNotifier {
             connection: own,
           ),
           wholeSystem: wholeSystem,
+          mixedPort: mixedPort,
           wintun: wholeSystem
               ? DesktopTunnel.wintunBesideBundledCore()
               : null,
@@ -2108,10 +2155,13 @@ class AppState extends ChangeNotifier {
             region: device.exitRegion,
           );
         }
-        // Its port answers as soon as the config loads; only a request through it proves
-        // the subscription's own node works.
+        // Its port answers as soon as the config loads; retry while providers
+        // and url-test/smart groups warm up.
         final check = await DesktopNet.verify(
-          port: WindowsEngines.mihomoMixedPort,
+          port: mixedPort,
+          timeout: const Duration(seconds: 24),
+          attempts: 4,
+          isAlive: () => windowsMihomo.isRunning,
         );
         if (!check.ok) {
           throw WindowsEngineException(
@@ -2120,13 +2170,13 @@ class AppState extends ChangeNotifier {
         }
         final sysProxy = wholeSystem
             ? null
-            : await SystemProxy.enable(WindowsEngines.mihomoMixedPort);
+            : await SystemProxy.enable(mixedPort);
         desktopTunnel.attachExternal(
           wholeSystem: wholeSystem,
           note: wholeSystem
               ? 'Mihomo TUN: every program goes through the subscription.'
               : [
-                  'Mihomo proxy on 127.0.0.1:${WindowsEngines.mihomoMixedPort}',
+                  'Mihomo proxy on 127.0.0.1:$mixedPort',
                   if (failures.isNotEmpty) '(${failures.last})',
                 ].join(' '),
         );
@@ -2140,6 +2190,7 @@ class AppState extends ChangeNotifier {
         unawaited(refreshMyIps());
         unawaited(refreshUsage());
         unawaited(testPing());
+        unawaited(_applyMihomoRouteSelections());
         unawaited(refreshMihomoRouteIps());
         return;
       } on WindowsEngineException catch (e) {
@@ -2158,6 +2209,14 @@ class AppState extends ChangeNotifier {
   /// with optional whole-system TUN + BBR/CUBIC congestion control, falling
   /// back to its mixed port + system proxy if TUN is unavailable.
   Future<void> _connectDesktopConcord() async {
+    if (mode == ConnectionMode.warp &&
+        (profile.warp.account == null || profile.warp.endpoints.isEmpty)) {
+      await renewWarpAccount();
+    }
+    if (mode == ConnectionMode.masque &&
+        (profile.masque.account == null || profile.masque.endpoints.isEmpty)) {
+      await renewMasqueAccount();
+    }
     final own = concordConnection(
       strict: concordSubscriptions.isEmpty,
       nativeConcord: true,
@@ -2194,7 +2253,12 @@ class AppState extends ChangeNotifier {
             region: device.exitRegion,
           );
         }
-        final check = await DesktopNet.verify(port: mixedPort);
+        final check = await DesktopNet.verify(
+          port: mixedPort,
+          timeout: const Duration(seconds: 24),
+          attempts: 4,
+          isAlive: () => windowsConcord.isRunning,
+        );
         if (!check.ok) {
           throw WindowsEngineException(
             check.reason ?? 'Concord carried no traffic',
@@ -2221,6 +2285,7 @@ class AppState extends ChangeNotifier {
         unawaited(DesktopNet.resetTraffic());
         unawaited(refreshMyIps());
         unawaited(refreshUsage());
+        unawaited(_applyMihomoRouteSelections());
         unawaited(testPing());
         unawaited(refreshMihomoRouteIps());
         return;
@@ -2233,6 +2298,83 @@ class AppState extends ChangeNotifier {
     }
     throw WindowsEngineException(
       'Concord connected neither as a TUN nor as a proxy:\n${failures.join('\n')}',
+    );
+  }
+
+
+  /// Desktop Aether (Windows & Linux): runs native `aether.exe` (MASQUE/WARP/Gool/MiM)
+  /// bridged through Xray into whole-system TUN or Windows System Proxy, with optional
+  /// Cloudflare Worker upstream hybrid chaining.
+  Future<void> _connectDesktopAether() async {
+    final eff = AetherConfigBuilder.resolveProfile(device);
+    final useWorkerUpstream =
+        eff.upstreamWorker && worker != null && workerUuid != null;
+    final aetherPort = device.aetherPort;
+    final build = await builder.buildAether(
+      aetherPort: aetherPort,
+      useWorkerUpstream: useWorkerUpstream,
+    );
+    final aetherArgs = AetherConfigBuilder.buildArgs(
+      device,
+      bindPort: aetherPort,
+      upstreamSocksPort:
+          useWorkerUpstream ? AetherConfigBuilder.workerUpstreamPort : null,
+    );
+    directIpInfo ??= await fetchDirectIpInfo().timeout(
+      const Duration(seconds: 8),
+      onTimeout: () => null,
+    );
+    final failures = <String>[];
+    for (final wholeSystem in <bool>[if (!proxyMode) true, false]) {
+      final label = wholeSystem ? 'Aether TUN' : 'Aether proxy';
+      try {
+        // Start Xray bridge first when worker_hybrid needs aether-upstream-in,
+        // otherwise start Aether first then bridge Xray into TUN/System Proxy.
+        if (useWorkerUpstream) {
+          await desktopTunnel.start(build.config, wholeSystem: wholeSystem);
+          if (wholeSystem) await SystemProxy.disable();
+          await windowsAether.start(aetherArgs, bindPort: aetherPort);
+        } else {
+          await windowsAether.start(aetherArgs, bindPort: aetherPort);
+          await desktopTunnel.start(build.config, wholeSystem: wholeSystem);
+          if (wholeSystem) await SystemProxy.disable();
+        }
+        final check = await DesktopNet.verify(
+          directIp: directIpInfo?.ip,
+          timeout: const Duration(seconds: 48),
+          attempts: 6,
+          retryDelay: const Duration(seconds: 3),
+          isAlive: () => windowsAether.isRunning && desktopTunnel.isRunning,
+        );
+        if (!check.ok) {
+          throw DesktopTunnelException(
+            check.reason ?? 'Aether tunnel carried no traffic',
+          );
+        }
+        final note = desktopTunnel.mode == TunnelMode.wholeSystem
+            ? 'Aether ${eff.protocol.toUpperCase()} TUN: whole-system tunnel active.'
+            : await SystemProxy.enable(DesktopTunnel.proxyPort);
+        _activeEngine = 'aether';
+        status = VpnStatus.connected;
+        connectedAt = DateTime.now();
+        exitDetail = failures.isEmpty ? note : '${failures.last} → $note';
+        needsReconnect = false;
+        notifyListeners();
+        unawaited(DesktopNet.resetTraffic());
+        unawaited(refreshMyIps());
+        unawaited(refreshUsage());
+        unawaited(testPing());
+        return;
+      } on WindowsEngineException catch (e) {
+        failures.add('$label: ${e.message}');
+        await _stopDesktopTunnel();
+      } on DesktopTunnelException catch (e) {
+        failures.add('$label: ${e.message}');
+        await _stopDesktopTunnel();
+      }
+    }
+    throw WindowsEngineException(
+      'Aether connected neither as a TUN nor as a proxy:\n${failures.join('\n')}',
     );
   }
 
@@ -2268,6 +2410,7 @@ class AppState extends ChangeNotifier {
     unawaited(windowsTor.stop());
     unawaited(windowsMihomo.stop());
     unawaited(windowsConcord.stop());
+    unawaited(windowsAether.stop());
     unawaited(SystemProxy.disable());
     notifyListeners();
   }
@@ -2278,7 +2421,8 @@ class AppState extends ChangeNotifier {
         desktopTunnel.isRunning ||
         windowsTor.isRunning ||
         windowsMihomo.isRunning ||
-        windowsConcord.isRunning;
+        windowsConcord.isRunning ||
+        windowsAether.isRunning;
     await _stopDesktopTunnel();
     if (!active) return;
     status = VpnStatus.disconnected;
@@ -2300,6 +2444,7 @@ class AppState extends ChangeNotifier {
   Future<void> _stopDesktopTunnel() async {
     try { await windowsMihomo.stop(); } catch (_) {}
     try { await windowsConcord.stop(); } catch (_) {}
+    try { await windowsAether.stop(); } catch (_) {}
     try { await windowsTor.stop(); } catch (_) {}
     try { await desktopTunnel.stop(); } catch (_) {}
     desktopTunnel.detachExternal();
@@ -2698,26 +2843,33 @@ class AppState extends ChangeNotifier {
   /// Measures real HTTP 204 round-trip latency through the active local proxy
   /// port (works uniformly for Xray, Mihomo, and Concord without risking JNI crashes).
   Future<int?> _proxyHttpDelay(int port) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 5)
-      ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
-    try {
-      final sw = Stopwatch()..start();
-      final req = await client
-          .getUrl(Uri.parse('https://www.gstatic.com/generate_204'))
-          .timeout(const Duration(seconds: 6));
-      final resp = await req.close().timeout(const Duration(seconds: 6));
-      await resp.drain<void>();
-      sw.stop();
-      if (resp.statusCode >= 200 && resp.statusCode < 400) {
-        return sw.elapsedMilliseconds.clamp(1, 9999);
+    const urls = <String>[
+      'http://cp.cloudflare.com/generate_204',
+      'http://www.gstatic.com/generate_204',
+      'https://cp.cloudflare.com/generate_204',
+    ];
+    for (final url in urls) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 5)
+        ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
+      try {
+        final sw = Stopwatch()..start();
+        final req = await client
+            .getUrl(Uri.parse(url))
+            .timeout(const Duration(seconds: 6));
+        final resp = await req.close().timeout(const Duration(seconds: 6));
+        await resp.drain<void>();
+        sw.stop();
+        if (resp.statusCode >= 200 && resp.statusCode < 400) {
+          return sw.elapsedMilliseconds.clamp(1, 9999);
+        }
+      } catch (_) {
+        // Try next probe URL.
+      } finally {
+        client.close(force: true);
       }
-      return null;
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
     }
+    return null;
   }
 
   /// TCP latency to the selected exit's own endpoint (a node's server, the worker's host or
@@ -2897,9 +3049,10 @@ class AppState extends ChangeNotifier {
       setMode(ConnectionMode.node);
     } else {
       // Chain Proton as the WireGuard exit behind Worker / WARP / MASQUE / Serverless.
+      // Switch mode FIRST so setExitChain/setExitNode write under targetMode.
+      setMode(targetMode);
       setExitChain(chain);
       setExitNode(ExitNode.chain);
-      setMode(targetMode);
     }
     notifyListeners();
   }

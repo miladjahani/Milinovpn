@@ -45,7 +45,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BundleDir}\*"; DestDir: "{app}"; Excludes: "portable.mode"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppName}.exe"
@@ -53,3 +53,15 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppName}.exe"; Tasks: deskt
 
 [Run]
 Filename: "{app}\{#AppName}.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Clean up all user settings, nodes, engine runtimes and caches on uninstall
+Type: filesandordirs; Name: "{userappdata}\com.miliconfig\MiliConfig"
+Type: dirifempty; Name: "{userappdata}\com.miliconfig"
+Type: filesandordirs; Name: "{userappdata}\MiliConfig"
+Type: filesandordirs; Name: "{localappdata}\MiliConfig"
+Type: filesandordirs; Name: "{commonappdata}\MiliConfig"
+
+[UninstallRun]
+; Remove saved Windows Credential Manager entries created by flutter_secure_storage
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -Command ""cmdkey /list | Select-String -Pattern 'Target:' | ForEach-Object { ($_.Line -split 'Target:\s*',2)[1].Trim() } | Where-Object { $_ -match 'miliconfig|mili_vpn' } | ForEach-Object { cmdkey /delete:$_ | Out-Null }"""; Flags: runhidden waituntilterminated; RunOnceId: "MiliConfigCleanCreds"

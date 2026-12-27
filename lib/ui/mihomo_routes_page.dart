@@ -82,13 +82,17 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
       final globalInfo = groups
           .where((g) => g.name == MihomoConfigBuilder.groupName)
           .firstOrNull;
+      bool isMetaGroup(String name) =>
+          name == 'DIRECT' ||
+          name == 'REJECT' ||
+          name == MihomoRoutes.globalGroup ||
+          name.startsWith('${MihomoRoutes.globalGroup}-') ||
+          name == 'MILI-ENTRY' ||
+          name == 'MILI-CONCORD-ENTRY' ||
+          name.contains('-AUTO-') ||
+          name.contains('-FAILOVER-');
       final candidates = <MihomoNodeInfo>[
-        ...?globalInfo?.nodes.where(
-          (n) =>
-              n.name != 'DIRECT' &&
-              n.name != 'REJECT' &&
-              !n.name.startsWith('MILI-'),
-        ),
+        ...?globalInfo?.nodes.where((n) => !isMetaGroup(n.name)),
       ];
       candidates.sort((a, b) {
         final da = (a.delay != null && a.delay! > 0) ? a.delay! : 999999;
@@ -499,8 +503,11 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
 
           Future<void> pickSmart() async {
             final portMap = MihomoConfigBuilder.listenerPortsFor(state.mihomoRoutes);
-            final port =
-                portMap[route.id] ?? MihomoConfigBuilder.globalListenerPort;
+            final port = portMap[route.id] ??
+                state.activeProxyPort ??
+                (state.isConcord
+                    ? state.device.concordMixedPort
+                    : state.device.mihomoMixedPort);
             final winner = await MihomoNodeScorer.rankAndSelectBest(
               route.groupName,
               proxyPort: port,

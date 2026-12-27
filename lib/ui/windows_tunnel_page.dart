@@ -69,7 +69,7 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
     // proves the machine is really inside the tunnel.
     bool? liveOk;
     String? liveDetail; 
-    for (final port in [LocalProxy.port, WindowsEngines.mihomoMixedPort]) {
+    for (final port in [LocalProxy.port, WindowsEngines.mihomoMixedPort, WindowsEngines.concordMixedPort]) {
       if (!await DesktopNet.listening(port)) continue;
       final check = await DesktopNet.verify(port: port);
       if (check.ok) {

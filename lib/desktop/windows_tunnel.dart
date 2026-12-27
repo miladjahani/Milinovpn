@@ -146,12 +146,24 @@ class WindowsProbe {
   /// script cannot carry a quote.
   static String _script(String adapter) => '''
 \$ErrorActionPreference = 'SilentlyContinue'
-\$adapter = Get-NetAdapter -Name '$adapter'
-if (\$adapter) { Write-Output ("ADAPTER=" + \$adapter.Status) } else { Write-Output "ADAPTER=none" }
-\$v4 = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Where-Object { \$_.ifAlias -eq '$adapter' }
-if (\$v4) { Write-Output "ROUTE4=yes" } else { Write-Output "ROUTE4=no" }
-\$v6 = Get-NetRoute -DestinationPrefix '::/0' | Where-Object { \$_.ifAlias -eq '$adapter' }
-if (\$v6) { Write-Output "ROUTE6=yes" } else { Write-Output "ROUTE6=no" }
+\$adapter = Get-NetAdapter | Where-Object { \$_.Name -eq '$adapter' -or \$_.InterfaceAlias -eq '$adapter' } | Select-Object -First 1
+if (\$adapter) {
+  Write-Output ("ADAPTER=" + \$adapter.Status)
+  \$idx = \$adapter.ifIndex
+  \$routes = Get-NetRoute -InterfaceIndex \$idx
+  \$hasFull4 = \$routes | Where-Object { \$_.DestinationPrefix -eq '0.0.0.0/0' }
+  \$hasLo4 = \$routes | Where-Object { \$_.DestinationPrefix -eq '0.0.0.0/1' }
+  \$hasHi4 = \$routes | Where-Object { \$_.DestinationPrefix -eq '128.0.0.0/1' }
+  if (\$hasFull4 -or (\$hasLo4 -and \$hasHi4)) { Write-Output "ROUTE4=yes" } else { Write-Output "ROUTE4=no" }
+  \$hasFull6 = \$routes | Where-Object { \$_.DestinationPrefix -eq '::/0' }
+  \$hasLo6 = \$routes | Where-Object { \$_.DestinationPrefix -eq '::/1' }
+  \$hasHi6 = \$routes | Where-Object { \$_.DestinationPrefix -eq '8000::/1' }
+  if (\$hasFull6 -or (\$hasLo6 -and \$hasHi6)) { Write-Output "ROUTE6=yes" } else { Write-Output "ROUTE6=no" }
+} else {
+  Write-Output "ADAPTER=none"
+  Write-Output "ROUTE4=no"
+  Write-Output "ROUTE6=no"
+}
 Write-Output ("BUILD=" + [Environment]::OSVersion.Version.Build)
 ''';
 
