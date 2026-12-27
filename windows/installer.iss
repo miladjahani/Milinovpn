@@ -4,7 +4,7 @@
 ;   ISCC.exe /DAppVersion=2.8.0 windows\installer.iss
 #define AppName "MiliConfig"
 #define AppPublisher "miladjahani"
-#define AppUrl "https://github.com/miladjahani/Milinovpn"
+#define AppUrl "https://github.com/miladjahani/milinovpn"
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -64,4 +64,4 @@ Type: filesandordirs; Name: "{commonappdata}\MiliConfig"
 
 [UninstallRun]
 ; Remove saved Windows Credential Manager entries created by flutter_secure_storage
-Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -Command ""cmdkey /list | Select-String -Pattern 'Target:' | ForEach-Object { ($_.Line -split 'Target:\s*',2)[1].Trim() } | Where-Object { $_ -match 'miliconfig|mili_vpn' } | ForEach-Object { cmdkey /delete:$_ | Out-Null }"""; Flags: runhidden waituntilterminated; RunOnceId: "MiliConfigCleanCreds"
+Filename: "powershell.exe"; Parameters: "-NoProfile -NonInteractive -WindowStyle Hidden -Command ""cmdkey /list | Select-String -Pattern 'Target:' | ForEach-Object {{ ($_.Line -split 'Target:\s*',2)[1].Trim() } | Where-Object {{ $_ -match 'miliconfig|mili_vpn' } | ForEach-Object {{ cmdkey /delete:$_ | Out-Null }"""; Flags: runhidden waituntilterminated; RunOnceId: "MiliConfigCleanCreds"
