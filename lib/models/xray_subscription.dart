@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import '../services/my_ip.dart';
+import '../services/subscription_http.dart';
 import '../services/proxy_uri.dart';
 import 'settings.dart';
 
@@ -182,19 +182,21 @@ class XraySubscription {
     int? proxyPort,
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    final uri = Uri.parse(sub.url);
-    final c = client ??
-        (proxyPort != null
-            ? proxiedClient(proxyPort, connectTimeout: timeout)
-            : http.Client());
+    final clean = SubscriptionHttp.cleanUrl(sub.url);
+    final uri = Uri.parse(clean);
+    const hdrs = {
+      'User-Agent': 'MiliConfig/4.9 (Xray)',
+      'Accept': '*/*',
+    };
     try {
-      final resp = await c.get(
-        uri,
-        headers: const {
-          'User-Agent': 'MiliConfig/4.7 (Xray)',
-          'Accept': '*/*',
-        },
-      ).timeout(timeout);
+      final resp = client != null
+          ? await client.get(uri, headers: hdrs).timeout(timeout)
+          : await SubscriptionHttp.get(
+              uri,
+              headers: hdrs,
+              proxyPort: proxyPort,
+              timeout: timeout,
+            );
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         throw StateError('HTTP ${resp.statusCode}');
       }
@@ -218,8 +220,6 @@ class XraySubscription {
         );
       }
       rethrow;
-    } finally {
-      if (client == null) c.close();
     }
   }
 

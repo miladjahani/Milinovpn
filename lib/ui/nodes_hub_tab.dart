@@ -551,7 +551,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
 
   Future<void> _quickPasteSubscription(BuildContext context, AppState state) async {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
-    final url = clip?.text?.trim() ?? '';
+    final url = SubscriptionHttp.cleanUrl(clip?.text ?? '');
     if (!mounted) return;
     final uri = Uri.tryParse(url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {

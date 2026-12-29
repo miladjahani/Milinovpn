@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 
+import 'subscription_http.dart';
+
 /// Connects the MiliConfig mobile app to a deployed MiliConfig Panel
 /// (Cloudflare Workers / Pages) or any Mili subscription / `/ips` endpoint.
 class MiliPanelClient {
-  final http.Client _http;
-  MiliPanelClient([http.Client? client]) : _http = client ?? http.Client();
+  final http.Client? _http;
+  MiliPanelClient([http.Client? client]) : _http = client;
 
   /// Normalizes a panel base URL like `my-panel.workers.dev` -> `https://my-panel.workers.dev`.
   static Uri normalizeBaseUri(String raw) {
@@ -38,7 +40,9 @@ class MiliPanelClient {
         ? base.replace(queryParameters: query)
         : base.replace(path: '/ips', queryParameters: query);
 
-    final res = await _http.get(target).timeout(const Duration(seconds: 20));
+    final res = _http != null
+        ? await _http.get(target).timeout(const Duration(seconds: 20))
+        : await SubscriptionHttp.get(target, timeout: const Duration(seconds: 20));
     if (res.statusCode != 200) {
       throw Exception('Panel /ips returned HTTP ${res.statusCode}');
     }
@@ -61,7 +65,9 @@ class MiliPanelClient {
   /// proxy URIs (`vless://`, `vmess://`, `trojan://`, `ss://`, `socks://`, `http://`, `wg://`).
   Future<List<String>> fetchSubscriptionLinks(String subUrl) async {
     final uri = normalizeBaseUri(subUrl);
-    final res = await _http.get(uri).timeout(const Duration(seconds: 25));
+    final res = _http != null
+        ? await _http.get(uri).timeout(const Duration(seconds: 25))
+        : await SubscriptionHttp.get(uri, timeout: const Duration(seconds: 25));
     if (res.statusCode != 200) {
       throw Exception('Subscription returned HTTP ${res.statusCode}');
     }

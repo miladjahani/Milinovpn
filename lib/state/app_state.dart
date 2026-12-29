@@ -6,7 +6,6 @@ import 'dart:isolate';
 import 'package:flutter/material.dart' show ThemeMode;
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
 import 'package:flutter/widgets.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../desktop/desktop_net.dart';
@@ -22,6 +21,7 @@ import '../models/xray_subscription.dart';
 import '../services/aether_config.dart';
 import '../models/mihomo_routes.dart';
 import '../services/mihomo_controller.dart';
+import '../services/subscription_http.dart';
 import '../services/subscription_parser.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
@@ -951,25 +951,22 @@ class AppState extends ChangeNotifier {
     var infoChanged = false;
     var nodesChanged = false;
 
-    final client = isConnected
-        ? proxiedClient(activeProxyPort)
-        : http.Client();
     try {
       await Future.wait([
         for (final url in uniqueUrls)
           () async {
             try {
-              final uri = Uri.tryParse(url);
+              final uri = Uri.tryParse(SubscriptionHttp.cleanUrl(url));
               if (uri == null || !uri.hasScheme) return;
-              final resp = await client
-                  .get(
-                    uri,
-                    headers: const {
-                      'User-Agent': 'clash-verge/v2.2.3 mihomo/1.19',
-                      'Accept': '*/*',
-                    },
-                  )
-                  .timeout(const Duration(seconds: 15));
+              final resp = await SubscriptionHttp.get(
+                uri,
+                headers: const {
+                  'User-Agent': 'clash-verge/v2.2.3 mihomo/1.19',
+                  'Accept': '*/*',
+                },
+                proxyPort: activeProxyPort,
+                timeout: const Duration(seconds: 15),
+              );
               if (resp.statusCode >= 200 && resp.statusCode < 300) {
                 final header =
                     resp.headers['subscription-userinfo'] ??
@@ -1015,9 +1012,7 @@ class AppState extends ChangeNotifier {
             }
           }(),
       ]);
-    } finally {
-      client.close();
-    }
+    } finally {}
 
     if (infoChanged) {
       mihomoProviderInfo = Map.unmodifiable(nextInfo);
