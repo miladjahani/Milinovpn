@@ -600,27 +600,57 @@ class SubscriptionParser {
       final uri = Uri.parse(withoutFrag);
       final host = uri.host.trim();
       if (host.isEmpty) return null;
-      final port = uri.hasPort ? uri.port : 443;
+      final uriPort = uri.hasPort ? uri.port : 443;
       final uuid = Uri.decodeComponent(uri.userInfo).trim();
       if (uuid.isEmpty) return null;
       final qp = uri.queryParameters;
+
+      var displayServer = host;
+      var displayPort = uriPort;
+      final edgeRaw = (qp['edge'] ?? '').trim();
+      if (edgeRaw.isNotEmpty) {
+        final firstEdge = edgeRaw.split(',').first.trim();
+        if (firstEdge.startsWith('[')) {
+          final end = firstEdge.indexOf(']');
+          if (end > 1) {
+            displayServer = firstEdge.substring(1, end);
+            final rest = firstEdge.substring(end + 1);
+            if (rest.startsWith(':')) {
+              displayPort = int.tryParse(rest.substring(1)) ?? uriPort;
+            }
+          }
+        } else {
+          final colons = ':'.allMatches(firstEdge).length;
+          if (colons == 1) {
+            final idx = firstEdge.lastIndexOf(':');
+            final h = firstEdge.substring(0, idx).trim();
+            final p = int.tryParse(firstEdge.substring(idx + 1).trim());
+            if (h.isNotEmpty) displayServer = h;
+            if (p != null && p > 0 && p <= 65535) displayPort = p;
+          } else if (firstEdge.isNotEmpty) {
+            displayServer = firstEdge;
+          }
+        }
+      }
+
       return ParsedSubNode(
         name: label,
         protocol: 'MILI',
-        server: host,
-        port: port,
+        server: displayServer,
+        port: displayPort,
         proxy: {
           'name': label,
           'type': 'mili',
-          'server': host,
-          'port': port,
+          'server': displayServer,
+          'port': displayPort,
           'uuid': uuid,
           'uri': raw,
           'mode': (qp['mode'] ?? 'auto').trim(),
           'frag': (qp['frag'] ?? '1').trim(),
           'morph': (qp['morph'] ?? '1').trim(),
+          if (edgeRaw.isNotEmpty) 'edge': edgeRaw,
           if ((qp['sni'] ?? '').trim().isNotEmpty) 'sni': qp['sni']!.trim(),
-          if ((qp['host'] ?? '').trim().isNotEmpty) 'host': qp['host']!.trim(),
+          'host': (qp['host'] ?? host).trim(),
         },
       );
     } catch (_) {

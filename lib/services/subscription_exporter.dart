@@ -62,16 +62,21 @@ class SubscriptionExporter {
 
           if (proto == 'mili_swarm') {
             final label = Uri.encodeComponent('MiliConfig-Swarm-$idx');
+            final relays = profile.vless.proxyIps
+                .map((e) => e.trim())
+                .where((e) => e.isNotEmpty && !e.toLowerCase().startsWith('mesh:'))
+                .take(3)
+                .toList();
             final qp = <String, String>{
               'mode': 'fast',
               'frag': '1',
               'morph': '1',
-              if (addr != sni || domain.toLowerCase().endsWith('.pages.dev')) 'sni': sni,
-              if (profile.vless.proxyIps.isNotEmpty)
-                'relay': profile.vless.proxyIps.take(3).join(','),
+              if (addr != host || port != 443) 'edge': '$hostSpec:$port',
+              if (sni != host || domain.toLowerCase().endsWith('.pages.dev')) 'sni': sni,
+              if (relays.isNotEmpty) 'relay': relays.join(','),
             };
             addUnique(
-              'mili://${uuid.trim()}@$hostSpec:$port?${_encodeQuery(qp)}#$label',
+              'mili://${uuid.trim()}@$host:443?${_encodeQuery(qp)}#$label',
             );
           } else if (proto == 'trojan_ws') {
             final label = Uri.encodeComponent('MiliConfig-Trojan-$idx');

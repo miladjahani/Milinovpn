@@ -73,26 +73,111 @@ object MiliSwarmBridge {
     private fun resolveUriForAndroid(raw: String): String {
         return try {
             val parsed = Uri.parse(raw)
-            val host = parsed.host?.trim().orEmpty()
-            if (host.isEmpty() || isIpLiteral(host)) return raw
-            val addrs = InetAddress.getAllByName(host)
-            val chosen = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull() ?: return raw
-            val ip = chosen.hostAddress ?: return raw
-            val hostSpec = if (ip.contains(':') && !ip.startsWith('[')) "[$ip]" else ip
-            val port = if (parsed.port > 0) parsed.port else 443
+            val rawHost = parsed.host?.trim().orEmpty()
+            if (rawHost.isEmpty()) return raw
+            val rawPort = if (parsed.port > 0) parsed.port else 443
             val user = parsed.encodedUserInfo ?: ""
-            val existingSni = parsed.getQueryParameter("sni")
-            val query = parsed.encodedQuery.orEmpty()
-            val newQuery = if (existingSni.isNullOrBlank()) {
-                if (query.isEmpty()) "sni=${Uri.encode(host)}" else "$query&sni=${Uri.encode(host)}"
+            val sni = parsed.getQueryParameter("sni")?.trim().orEmpty()
+
+            var effectiveHost = rawHost
+            var effectivePort = rawPort
+            val edges = mutableListOf<String>()
+            parsed.getQueryParameter("edge")
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.let { edges.addAll(it) }
+
+            // Auto-repair legacy IP-in-host links by moving IP:port into edge= and restoring domain host
+            if (isIpLiteral(rawHost) && sni.isNotEmpty() && !isIpLiteral(sni)) {
+                val legacyEdge = formatHostPort(rawHost, rawPort)
+                if (!edges.contains(legacyEdge)) {
+                    edges.add(0, legacyEdge)
+                }
+                effectiveHost = sni
+                effectivePort = 443
+            }
+
+            // Pre-resolve domain edges (or effectiveHost when edge= is empty) via Android DNS
+            val resolvedEdges = mutableListOf<String>()
+            if (edges.isEmpty()) {
+                if (!isIpLiteral(effectiveHost)) {
+                    val ip = resolveHostToIp(effectiveHost)
+                    if (ip != null) {
+                        resolvedEdges.add(formatHostPort(ip, effectivePort))
+                    }
+                }
             } else {
-                query
+                for (entry in edges) {
+                    val (eHost, ePort) = splitEdgeHostPort(entry, effectivePort)
+                    if (eHost.isEmpty()) continue
+                    if (isIpLiteral(eHost)) {
+                        resolvedEdges.add(formatHostPort(eHost, ePort))
+                    } else {
+                        val ip = resolveHostToIp(eHost)
+                        resolvedEdges.add(formatHostPort(ip ?: eHost, ePort))
+                    }
+                }
+            }
+
+            val qp = LinkedHashMap<String, String>()
+            for (name in parsed.queryParameterNames) {
+                val v = parsed.getQueryParameter(name) ?: continue
+                if (name == "edge") continue
+                qp[name] = v
+            }
+            if (resolvedEdges.isNotEmpty()) {
+                qp["edge"] = resolvedEdges.distinct().joinToString(",")
+            }
+
+            val encodedQuery = qp.entries.joinToString("&") { (k, v) ->
+                "${Uri.encode(k)}=${Uri.encode(v)}"
+            }
+            val hostSpec = if (effectiveHost.contains(':') && !effectiveHost.startsWith('[')) {
+                "[$effectiveHost]"
+            } else {
+                effectiveHost
             }
             val frag = parsed.encodedFragment?.let { "#$it" } ?: ""
-            "mili://$user@$hostSpec:$port?$newQuery$frag"
+            "mili://$user@$hostSpec:443?$encodedQuery$frag"
         } catch (_: Throwable) {
             raw
         }
+    }
+
+    private fun resolveHostToIp(host: String): String? =
+        try {
+            val addrs = InetAddress.getAllByName(host)
+            val chosen = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+            chosen?.hostAddress
+        } catch (_: Throwable) {
+            null
+        }
+
+    private fun formatHostPort(host: String, port: Int): String {
+        val clean = host.removePrefix("[").removeSuffix("]")
+        return if (clean.contains(':')) "[$clean]:$port" else "$clean:$port"
+    }
+
+    private fun splitEdgeHostPort(entry: String, defaultPort: Int): Pair<String, Int> {
+        val t = entry.trim()
+        if (t.startsWith('[')) {
+            val end = t.indexOf(']')
+            if (end > 1) {
+                val h = t.substring(1, end)
+                val rest = t.substring(end + 1)
+                val p = if (rest.startsWith(':')) rest.substring(1).toIntOrNull() ?: defaultPort else defaultPort
+                return h to p
+            }
+        }
+        val firstColon = t.indexOf(':')
+        val lastColon = t.lastIndexOf(':')
+        if (firstColon > 0 && firstColon == lastColon) {
+            val h = t.substring(0, lastColon).trim()
+            val p = t.substring(lastColon + 1).trim().toIntOrNull() ?: defaultPort
+            return h to p
+        }
+        return t to defaultPort
     }
 
     private fun isIpLiteral(host: String): Boolean {

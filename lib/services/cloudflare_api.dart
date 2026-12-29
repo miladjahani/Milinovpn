@@ -75,23 +75,46 @@ class CloudflareApi {
       'frag': frag ? '1' : '0',
       'morph': morph ? '1' : '0',
     };
-    if (cleanAddr != cleanSni || cleanHost.toLowerCase().endsWith('.pages.dev')) {
+
+    String fmtEdge(String raw, int defaultPort) {
+      final t = raw.trim();
+      if (t.isEmpty) return '';
+      if (t.startsWith('[')) {
+        return t.contains(']:') ? t : '$t:$defaultPort';
+      }
+      final colons = ':'.allMatches(t).length;
+      if (colons == 1) return t;
+      if (colons > 1) return '[$t]:$defaultPort';
+      return '$t:$defaultPort';
+    }
+
+    final edges = <String>[];
+    if (cleanAddr != cleanHost || port != 443) {
+      final first = fmtEdge(cleanAddr, port);
+      if (first.isNotEmpty) edges.add(first);
+    }
+    for (final raw in edgeIps) {
+      if (edges.length >= 4) break;
+      final ep = fmtEdge(raw, port);
+      if (ep.isNotEmpty && !edges.contains(ep)) edges.add(ep);
+    }
+    if (edges.isNotEmpty) {
+      qp['edge'] = edges.join(',');
+    }
+    if (cleanSni != cleanHost || cleanHost.toLowerCase().endsWith('.pages.dev')) {
       qp['sni'] = cleanSni;
     }
-    final cleanEdges = edgeIps.map((e) => e.trim()).where((e) => e.isNotEmpty).take(4).toList();
-    if (cleanEdges.isNotEmpty) {
-      qp['edge'] = cleanEdges.join(',');
-    }
-    final cleanRelays = relayHints.map((e) => e.trim()).where((e) => e.isNotEmpty).take(3).toList();
+    final cleanRelays = relayHints
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && !e.toLowerCase().startsWith('mesh:'))
+        .take(3)
+        .toList();
     if (cleanRelays.isNotEmpty) {
       qp['relay'] = cleanRelays.join(',');
     }
-    final hostSpec = cleanAddr.contains(':') && !cleanAddr.startsWith('[')
-        ? '[$cleanAddr]'
-        : cleanAddr;
     final query = Uri(queryParameters: qp).query;
     final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiLi-Swarm' : remark.trim());
-    return 'mili://${uuid.trim()}@$hostSpec:$port?$query#$label';
+    return 'mili://${uuid.trim()}@$cleanHost:443?$query#$label';
   }
 
   static const envVar = 'ENV';
