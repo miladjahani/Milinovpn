@@ -151,7 +151,7 @@ void main() {
       expect(mihomoNodes.first.proxy['client-fingerprint'], 'chrome');
       expect(mihomoNodes.first.proxy['alpn'], const ['http/1.1']);
       expect(mihomoNodes.first.proxy.containsKey('ech-opts'), isFalse);
-      expect(mihomoNodes.first.proxy['dial-mode'], 'mili.auto.cf');
+      expect(mihomoNodes.first.proxy.containsKey('dial-mode'), isFalse);
       expect(concordNodes.first.proxy.containsKey('ech'), isFalse);
       expect(concordNodes.first.proxy.containsKey('dial-mode'), isFalse);
 
@@ -176,17 +176,29 @@ void main() {
       final yaml = MihomoConfigBuilder.build(const [
         MihomoSubscription(id: 'sub1', name: 'Pages', url: 'https://my-edge.pages.dev/sub'),
       ]);
-      expect(yaml, contains('https://223.5.5.5/dns-query'));
+      expect(yaml, contains('178.22.122.100'));
       expect(yaml, contains('https://1.1.1.1/dns-query'));
     });
  
-    test('MiLi-Core SNI-Spoofing (dialMode) auto-activates on *.pages.dev across all protocols & Aether hybrid', () async {
+    test('MiLi-Core SNI-Spoofing (dialMode) is opt-in (off by default) and activates on *.pages.dev when set to auto', () async {
       const pagesWorker = ActiveWorker(accountId: 'acc1', name: 'edge-portal', type: WorkerType.pages, host: 'edge-portal.pages.dev');
       const uid = '11111111-2222-3333-4444-555555555555';
+      const autoProfile = Profile(vless: VlessSettings(dialMode: 'auto'));
+
+      // Default profile keeps dialMode off.
+      final defaultBuild = await XrayConfigBuilder(
+        const Profile(),
+        const DeviceSettings(workerProtocol: 'vless_ws'),
+        worker: pagesWorker,
+        uuid: uid,
+      ).build(ConnectionMode.worker);
+      final defaultOuts = (defaultBuild.config['outbounds'] as List).cast<Map<String, dynamic>>();
+      final defaultProxy = defaultOuts.firstWhere((o) => '${o['tag']}'.startsWith('proxy'));
+      expect(defaultProxy['streamSettings']?['sockopt']?['dialMode'], isNull);
 
       for (final proto in const ['vless_ws', 'vless_xhttp', 'trojan_ws', 'shadowsocks_ws']) {
         final b = XrayConfigBuilder(
-          const Profile(),
+          autoProfile,
           DeviceSettings(workerProtocol: proto),
           worker: pagesWorker,
           uuid: uid,
@@ -204,7 +216,7 @@ void main() {
 
       // Aether Worker-Hybrid also inherits MiLi-Core SNI-Spoofing on aether-worker-upstream.
       final aetherBuilder = XrayConfigBuilder(
-        const Profile(),
+        autoProfile,
         const DeviceSettings(engine: 'aether', aetherPreset: 'worker_hybrid'),
         worker: pagesWorker,
         uuid: uid,
@@ -224,7 +236,7 @@ void main() {
         link: 'vless://$uid@104.16.132.229:443?type=ws&security=tls&sni=edge-portal.pages.dev&host=edge-portal.pages.dev#Pages',
       );
       final subBuilder = XrayConfigBuilder(
-        const Profile(),
+        autoProfile,
         const DeviceSettings(connectionType: 'node'),
         overrideNode: subNode,
       );
