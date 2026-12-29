@@ -93,11 +93,9 @@ void main() {
     });
     final env = CloudflareApi.encodeEnv(uuid: 'u-1', proxyIps: const [], fallbackUrl: 'https://example.com');
 
-    final dateBeforeDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     final host = await CloudflareApi(token, client: client).deployWorker(acc, 'wk', env);
-    final dateAfterDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     expect(host, 'wk.me.workers.dev');
-    expect([dateBeforeDeploy, dateAfterDeploy], contains(metadata['compatibility_date']));
+    expect(metadata['compatibility_date'], '2025-12-01');
     expect(metadata['bindings'], [
       {'type': 'plain_text', 'name': 'ENV', 'text': env},
     ]);
@@ -123,21 +121,17 @@ void main() {
       'ENV': {'type': 'plain_text', 'value': env},
     };
 
-    final createDateBeforeDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     expect(await api.deployPages(acc, 'pg', env, create: true), 'pg-x1.pages.dev');
-    final createDateAfterDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     final created = bodies['POST /accounts/$acc/pages/projects'] as Map;
     expect(created['name'], 'pg');
     final createdProduction = created['deployment_configs']['production'] as Map;
-    expect([createDateBeforeDeploy, createDateAfterDeploy], contains(createdProduction['compatibility_date']));
+    expect(createdProduction['compatibility_date'], '2025-12-01');
     expect(createdProduction['env_vars'], envVars);
 
-    final updateDateBeforeDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     expect(await api.deployPages(acc, 'pg', env, create: false), 'pg-x1.pages.dev');
-    final updateDateAfterDeploy = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     final updated = bodies['PATCH /accounts/$acc/pages/projects/pg'] as Map;
     final updateProduction = updated['deployment_configs']['production'] as Map;
-    expect([updateDateBeforeDeploy, updateDateAfterDeploy], contains(updateProduction['compatibility_date']));
+    expect(updateProduction['compatibility_date'], '2025-12-01');
     expect(updateProduction['env_vars'], envVars);
     expect(calls.where((c) => c == 'POST /accounts/$acc/pages/projects/pg/deployments'), hasLength(2));
   });
