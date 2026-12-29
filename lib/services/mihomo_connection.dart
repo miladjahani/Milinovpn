@@ -212,6 +212,17 @@ class MihomoConnection {
       throw StateError('Deploy or select a worker first.');
     }
     final proto = device.workerProtocol;
+    if (proto == 'mili_swarm') {
+      return const [
+        {
+          'name': 'MILI-SWARM-1',
+          'type': 'socks5',
+          'server': '127.0.0.1',
+          'port': 1828,
+          'udp': true,
+        },
+      ];
+    }
     final allWorkers = <ActiveWorker>[
       worker,
       for (final extra in extraWorkers)
@@ -514,6 +525,14 @@ class MihomoConnection {
           'password': uri['password'] ?? '',
           'udp': true,
           if ((uri['plugin'] ?? '').isNotEmpty) 'plugin': uri['plugin'],
+        };
+      case 'mili':
+        return {
+          'name': name,
+          'type': 'socks5',
+          'server': '127.0.0.1',
+          'port': 1828,
+          'udp': true,
         };
       case 'socks':
         return {

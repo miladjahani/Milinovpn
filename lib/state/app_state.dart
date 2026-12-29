@@ -1811,6 +1811,7 @@ class AppState extends ChangeNotifier {
           throw StateError('VPN permission denied');
         }
         _activeEngine = concord ? 'concord' : 'mihomo';
+        await _ensureSwarmEngine();
         await MihomoChannel.setup(yaml);
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
@@ -2518,18 +2519,23 @@ class AppState extends ChangeNotifier {
       final u = workerUuid;
       if (w == null || u == null || u.trim().isEmpty) return null;
       final domain = (w.customDomain ?? w.host).trim();
-      final cleanIps = profile.vless.cleanIps
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
-      final primaryAddr = cleanIps.isNotEmpty ? cleanIps.first : domain;
+      final cdn = profile.vless.customCdn;
+      final allAddrs = <String>[
+        if (cdn.enabled) ...cdn.addresses.map((e) => e.trim()).where((e) => e.isNotEmpty),
+        ...profile.vless.cleanIps.map((e) => e.trim()).where((e) => e.isNotEmpty),
+      ];
+      final primaryAddr = allAddrs.isNotEmpty ? allAddrs.first : domain;
+      final effectiveSni = (cdn.enabled && (cdn.sni ?? '').trim().isNotEmpty)
+          ? cdn.sni!.trim()
+          : domain;
       final port = profile.vless.ports.isNotEmpty ? profile.vless.ports.first : 443;
       return CloudflareApi.buildSwarmUri(
         host: domain,
         uuid: u,
         address: primaryAddr,
         port: port,
-        edgeIps: cleanIps.length > 1 ? cleanIps.skip(1).toList() : const [],
+        sni: effectiveSni,
+        edgeIps: allAddrs.length > 1 ? allAddrs.skip(1).toList() : const [],
         relayHints: profile.vless.proxyIps,
         remark: 'MiLi-Swarm',
       );
@@ -2537,12 +2543,12 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Future<void> _start() async {
+  Future<void> _ensureSwarmEngine() async {
     final swarmUri = _resolveActiveSwarmUri();
     if (swarmUri != null) {
       if (!await VpnChannel.isSwarmAvailable()) {
         throw StateError(
-          'MiLi-Swarm engine (miliswarm.aar) is not bundled in this APK build.',
+          'MiLi-Swarm engine (libmiliswarm.so) is not bundled in this APK build.',
         );
       }
       await VpnChannel.startSwarm(
@@ -2554,6 +2560,10 @@ class AppState extends ChangeNotifier {
       _swarmActive = false;
       await VpnChannel.stopSwarm().catchError((_) {});
     }
+  }
+
+  Future<void> _start() async {
+    await _ensureSwarmEngine();
     final build = await buildConfig();
     // The Psiphon / Tor types connect directly. As an exit, Psiphon / Tor run only when the
     // config has their upstream inbound.
@@ -3462,6 +3472,7 @@ class AppState extends ChangeNotifier {
     // hand in Settings.
     const workerProtocols = <String>[
       'vless_ws',
+      'mili_swarm',
       'vless_xhttp',
       'trojan_ws',
       'shadowsocks_ws',
