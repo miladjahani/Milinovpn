@@ -246,6 +246,7 @@ class AppState extends ChangeNotifier {
   final WindowsMihomo windowsMihomo = WindowsMihomo();
   final WindowsConcord windowsConcord = WindowsConcord();
   final WindowsAether windowsAether = WindowsAether();
+  final WindowsSwarm windowsSwarm = WindowsSwarm();
   String? error;
   DateTime? connectedAt;
 
@@ -2019,6 +2020,8 @@ class AppState extends ChangeNotifier {
         // cleanly so two windows never fight over local ports.
         exit(0);
       }
+      // Start MiLi-Swarm local 0-RTT engine on desktop when Swarm protocol or mili:// node is active.
+      await _ensureSwarmEngine();
       // Mihomo is its own core on every platform: on Windows it owns a TUN adapter the
       // way NekoBox and Throne run it, instead of Xray's.
       if (isMihomo) return await _connectDesktopMihomo();
@@ -2469,6 +2472,8 @@ class AppState extends ChangeNotifier {
     try { await windowsMihomo.stop(); } catch (_) {}
     try { await windowsConcord.stop(); } catch (_) {}
     try { await windowsAether.stop(); } catch (_) {}
+    try { await windowsSwarm.stop(); } catch (_) {}
+    _swarmActive = false;
     try { await windowsTor.stop(); } catch (_) {}
     try { await desktopTunnel.stop(); } catch (_) {}
     desktopTunnel.detachExternal();
@@ -2552,6 +2557,14 @@ class AppState extends ChangeNotifier {
   Future<void> _ensureSwarmEngine() async {
     final swarmUri = _resolveActiveSwarmUri();
     if (swarmUri != null) {
+      if (!VpnChannel.isSupported) {
+        await windowsSwarm.start(
+          uri: swarmUri,
+          listenAddr: '127.0.0.1:${VpnChannel.swarmLocalPort}',
+        );
+        _swarmActive = true;
+        return;
+      }
       if (!await VpnChannel.isSwarmAvailable()) {
         throw StateError(
           'MiLi-Swarm engine (libmiliswarm.so) is not bundled in this APK build.',
@@ -2564,7 +2577,11 @@ class AppState extends ChangeNotifier {
       _swarmActive = true;
     } else if (_swarmActive) {
       _swarmActive = false;
-      await VpnChannel.stopSwarm().catchError((_) {});
+      if (!VpnChannel.isSupported) {
+        await windowsSwarm.stop().catchError((_) {});
+      } else {
+        await VpnChannel.stopSwarm().catchError((_) {});
+      }
     }
   }
 

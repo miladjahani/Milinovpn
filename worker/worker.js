@@ -1439,7 +1439,8 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
         };
 
         try {
-            const preferRelay = (explicitRelays.length > 0 || spec.routeHint === 2) && fbList.length > 0;
+            const isSwarmIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(spec.host) || spec.host.includes(':');
+            const preferRelay = fbList.length > 0 && spec.routeHint !== 1 && !isSwarmIp && (spec.routeHint === 2 || isCfProxiedHost(spec.host));
             if (preferRelay && spec.routeHint !== 1) {
                 let lastErr = null;
                 for (const fb of fbList) {

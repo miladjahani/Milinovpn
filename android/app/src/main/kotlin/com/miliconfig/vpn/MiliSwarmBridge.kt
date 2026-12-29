@@ -387,6 +387,7 @@ object MiliSwarmBridge {
             bin.absolutePath,
             "-uri", effectiveUri,
             "-listen", listenAddr,
+            "-bypass-ir=false",
         )
         if (aiSocks.isNotBlank()) {
             cmd.add("-ai-socks")

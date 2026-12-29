@@ -130,7 +130,7 @@ typedef HostResolver = Future<List<String>> Function(
 class XrayConfigBuilder {
   /// Cloudflare TLS ports. Plain-HTTP ports aren't offered: Xray refuses VLESS without TLS.
   static const httpsPorts = [443, 8443, 2053, 2083, 2087, 2096];
-  static const probeUrl = 'http://cp.cloudflare.com/generate_204';
+  static const probeUrl = 'http://www.gstatic.com/generate_204';
 
   /// Direct internet check for the burst observatory (Cloudflare's captive-portal check).
   static const connectivityUrl = 'http://cp.cloudflare.com/generate_204';
@@ -233,8 +233,11 @@ class XrayConfigBuilder {
         port,
         domain,
         mode == 'fragment',
+        protocolOverride: device.workerProtocol == 'mili_swarm'
+            ? 'vless_ws'
+            : null,
       );
-      (outbound['streamSettings'] as Map<String, dynamic>).remove('sockopt');
+      (outbound['streamSettings'] as Map<String, dynamic>?)?.remove('sockopt');
       return outbound;
     }
     if (protocol == 'warp') {
@@ -1774,6 +1777,7 @@ class XrayConfigBuilder {
     String domain,
     bool isFragment, {
     String? proxyIp,
+    String? protocolOverride,
   }) {
     final cdn = _vless.customCdn;
     final isCustomCdn = cdn.enabled && cdn.addresses.contains(address);
@@ -1782,7 +1786,7 @@ class XrayConfigBuilder {
     final enableEch = _vless.ech.enabled && !isFragment;
     final unsafeFingerprint = _vless.tlsFingerprint == 'unsafe';
 
-    final proto = device.workerProtocol;
+    final proto = protocolOverride ?? device.workerProtocol;
     if (proto == 'mili_swarm') {
       return {
         'protocol': 'socks',

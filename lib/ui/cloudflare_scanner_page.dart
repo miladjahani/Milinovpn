@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../services/mili_ip_pool.dart';
 import '../services/mili_live_scanner.dart';
 import '../services/scanner_channel.dart';
 import '../services/xray_config.dart';
@@ -64,7 +66,8 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       ScanProtocol.vless => 'fragment',
     };
     _selectedPorts = switch (_protocol) {
-      ScanProtocol.vless || ScanProtocol.masqueH2 => {443, 8443, 2053},
+      ScanProtocol.vless => {443},
+      ScanProtocol.masqueH2 => {443, 8443, 2053},
       ScanProtocol.masqueH3 => {443, 2408, 500, 1701, 4500},
       ScanProtocol.warp => {2408, 500, 1701, 4500, 854},
     };
@@ -282,6 +285,17 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
     // The native scanner needs the VPN stopped; it waits for the tunnel to close.
     if (state.isConnected || state.isBusy) await state.disconnect();
     if (!mounted) return;
+    // On Windows/Linux desktop, run the pure-Dart multi-metric Cloudflare Clean-IP scanner
+    // directly on sampled CIDR endpoints (TCP + real TLS /cdn-cgi/trace + speed audit).
+    if (!ScannerChannel.isSupported && _protocol == ScanProtocol.vless) {
+      await _startDesktopVlessScan(
+        cidrs: cidrs,
+        probeCount: probeCount,
+        output: output,
+        ports: _selectedPorts.isNotEmpty ? _selectedPorts.toList() : [_port],
+      );
+      return;
+    }
     final worker = state.worker;
     if (_protocol == ScanProtocol.vless && worker == null) {
       setState(
@@ -312,9 +326,19 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                       .toList(),
                 }
         : {
-            'fragments': state.profile.fragments
-                .map((item) => item.toJson())
-                .toList(),
+            'fragments': state.profile.fragments.isNotEmpty
+                ? state.profile.fragments.map((item) => item.toJson()).toList()
+                : [
+                    {
+                      'packets': 'tlsHello',
+                      'lengths': [
+                        {'min': 10, 'max': 20},
+                      ],
+                      'delays': [
+                        {'min': 10, 'max': 20},
+                      ],
+                    },
+                  ],
           };
     final port = _port;
     final builder = state.builder;
@@ -504,10 +528,130 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
   }
 
   Future<void> _stop() async {
+    if (!ScannerChannel.isSupported) {
+      _liveScanner.cancel();
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _paused = false;
+          _phase = 'Stopped';
+        });
+      }
+      return;
+    }
     try {
       await ScannerChannel.stop();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
+    }
+  }
+
+  List<String> _sampleIpv4FromCidrs(List<String> cidrs, int count) {
+    final rng = math.Random();
+    final v4 = <({int base, int hostCount})>[];
+    for (final raw in cidrs) {
+      final parts = raw.trim().split('/');
+      if (parts.length != 2) continue;
+      final octets = parts[0].split('.');
+      if (octets.length != 4) continue;
+      final prefix = int.tryParse(parts[1]);
+      if (prefix == null || prefix < 8 || prefix > 32) continue;
+      final a = int.tryParse(octets[0]);
+      final b = int.tryParse(octets[1]);
+      final c = int.tryParse(octets[2]);
+      final d = int.tryParse(octets[3]);
+      if (a == null || b == null || c == null || d == null) continue;
+      final ipInt = ((a & 0xff) << 24) | ((b & 0xff) << 16) | ((c & 0xff) << 8) | (d & 0xff);
+      final hostBits = 32 - prefix;
+      final mask = hostBits == 32 ? 0 : (0xffffffff << hostBits) & 0xffffffff;
+      final hostCount = 1 << (hostBits > 20 ? 20 : hostBits);
+      v4.add((base: ipInt & mask, hostCount: hostCount));
+    }
+    if (v4.isEmpty) return const [];
+    final picked = <String>{};
+    final limit = count.clamp(1, 2000);
+    var guard = limit * 6;
+    while (picked.length < limit && guard-- > 0) {
+      final range = v4[rng.nextInt(v4.length)];
+      final offset = range.hostCount <= 2 ? 0 : 1 + rng.nextInt(range.hostCount - 2);
+      final addr = range.base + offset;
+      picked.add(
+        '${(addr >> 24) & 0xff}.${(addr >> 16) & 0xff}.${(addr >> 8) & 0xff}.${addr & 0xff}',
+      );
+    }
+    return picked.toList();
+  }
+
+  Future<void> _startDesktopVlessScan({
+    required List<String> cidrs,
+    required int probeCount,
+    required int output,
+    required List<int> ports,
+  }) async {
+    final ips = _sampleIpv4FromCidrs(cidrs, probeCount);
+    if (ips.isEmpty) {
+      setState(() => _error = 'No IPv4 CIDRs available for desktop scan.');
+      return;
+    }
+    setState(() {
+      _error = null;
+      _results = const [];
+      _selectedResults.clear();
+      _audits.clear();
+      _auditing = false;
+      _completed = 0;
+      _total = ips.length * ports.length;
+      _resultPort = ports.first;
+      _phase = 'Scanning';
+      _running = true;
+      _paused = false;
+    });
+    final entries = [
+      for (final ip in ips) MiliIpEntry(ip: ip, country: 'CF'),
+    ];
+    List<MiliScanResult> latest = const [];
+    try {
+      await for (final progress in _liveScanner.scan(
+        entries: entries,
+        ports: ports,
+        maxResults: output,
+        samples: _attemptCount.clamp(1, 5),
+      )) {
+        if (!mounted) return;
+        latest = progress.results;
+        setState(() {
+          _completed = progress.tested;
+          _total = progress.total;
+          _results = latest
+              .take(output)
+              .map(
+                (r) => ScanResult(
+                  ip: r.ip,
+                  port: r.port,
+                  httpMillis: r.pingMs.toDouble(),
+                  lossPct: r.packetLossPct,
+                ),
+              )
+              .toList();
+          _selectedResults = {for (final r in _results) r.ip};
+        });
+      }
+      if (!mounted) return;
+      setState(() {
+        _running = false;
+        _phase = 'Finished';
+      });
+      if (_results.isNotEmpty &&
+          !Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(_auditScannedResults(_results));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _running = false;
+        _phase = 'Failed';
+        _error = e.toString();
+      });
     }
   }
 
@@ -552,7 +696,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final resultList = _results;
-    final supported = ScannerChannel.isSupported;
+    final supported = ScannerChannel.isSupported || _protocol == ScanProtocol.vless;
     return Scaffold(
       appBar: ExpressiveSubpageHeader(
         title: MiliLocale.t(

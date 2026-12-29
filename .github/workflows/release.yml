@@ -331,6 +331,12 @@ jobs:
             echo "::error::The bundled Concord core is missing"
             exit 1
           fi
+          # MiLi-Swarm 0-RTT Go engine for Linux.
+          if [ -f "assets/bin/miliswarm/miliswarm" ]; then
+            mkdir -p "dist/$name/engines/miliswarm"
+            cp "assets/bin/miliswarm/miliswarm" "dist/$name/engines/miliswarm/miliswarm"
+            chmod +x "dist/$name/engines/miliswarm/miliswarm"
+          fi
           cat > "dist/$name/README.txt" <<'EOF'
           MiliConfig for Linux (x64)
 
@@ -491,6 +497,11 @@ jobs:
           $aetherExe = Get-ChildItem -Path "aether-tmp" -Recurse -Filter "aether*.exe" | Select-Object -First 1
           if (-not $aetherExe) { Write-Error 'aether.exe is missing from the archive'; exit 1 }
           Copy-Item $aetherExe.FullName "dist\bundle\engines\aether\aether.exe" -Force
+          # MiLi-Swarm 0-RTT Go engine for Windows.
+          if (Test-Path "assets\bin\miliswarm\miliswarm.exe") {
+            New-Item -ItemType Directory -Force -Path "dist\bundle\engines\miliswarm" | Out-Null
+            Copy-Item "assets\bin\miliswarm\miliswarm.exe" "dist\bundle\engines\miliswarm\miliswarm.exe" -Force
+          }
 
           foreach ($file in 'engines\tor\tor.exe', 'engines\tor\lyrebird.exe', 'engines\mihomo\mihomo.exe', 'engines\concord\concord.exe', 'engines\aether\aether.exe') {
             if (-not (Test-Path "dist\bundle\$file")) {

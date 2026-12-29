@@ -107,6 +107,10 @@ class WindowsEngines {
       ? (locate(['engines', 'aether', 'aether.exe']) ?? locate(['aether.exe']))
       : (locate(['engines', 'aether', 'aether']) ?? locate(['aether']));
 
+  static String? swarmExecutable() => Platform.isWindows
+      ? (locate(['engines', 'miliswarm', 'miliswarm.exe']) ?? locate(['miliswarm.exe']))
+      : (locate(['engines', 'miliswarm', 'miliswarm']) ?? locate(['miliswarm']));
+
   /// Tor's GeoIP databases, shipped in the expert bundle next to tor.exe.
   static String? torDataFile(String name) {
     final tor = torExecutable();
@@ -1084,6 +1088,155 @@ class WindowsAether {
     }
     throw WindowsEngineException(
       'Aether did not open 127.0.0.1:$port in time:\n${_tail()}',
+    );
+  }
+
+  Future<void> stop() async {
+    final process = _process;
+    _stopping = true;
+    _process = null;
+    if (process != null) {
+      if (Platform.isWindows) {
+        try {
+          await Process.run(
+            'taskkill',
+            ['/PID', '${process.pid}', '/T', '/F'],
+          ).timeout(const Duration(seconds: 5));
+        } catch (_) {}
+      } else {
+        try {
+          process.kill(ProcessSignal.sigterm);
+        } catch (_) {}
+      }
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } catch (_) {
+        try {
+          process.kill(ProcessSignal.sigkill);
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } catch (_) {}
+      }
+    }
+    _stopping = false;
+  }
+
+  String _tail([int lines = 8]) {
+    if (_log.isEmpty) return '(no output)';
+    final from = _log.length > lines ? _log.length - lines : 0;
+    return _log.sublist(from).join('\n');
+  }
+
+  void _add(String line) {
+    if (line.trim().isEmpty) return;
+    _log.add(line);
+    if (_log.length > 400) _log.removeRange(0, _log.length - 400);
+  }
+}
+
+/// Native Windows/Linux MiLi-Swarm 0-RTT Go engine runner.
+/// Launches `miliswarm.exe` (Windows) or `miliswarm` (Linux) with `-bypass-ir=false`
+/// on `127.0.0.1:1828` so Xray/Mihomo/Concord can tunnel through MiLi-Swarm on desktop.
+class WindowsSwarm {
+  Process? _process;
+  bool _stopping = false;
+  final List<String> _log = <String>[];
+
+  void Function(String reason)? onUnexpectedExit;
+
+  bool get isRunning => _process != null;
+  List<String> get log => List.unmodifiable(_log);
+
+  Future<void> start({
+    required String uri,
+    required String listenAddr,
+    String aiSocks = '',
+  }) async {
+    await stop();
+    final source = WindowsEngines.swarmExecutable();
+    if (source == null) {
+      throw const WindowsEngineException(
+        'MiLi-Swarm engine binary is not installed. Reinstall MiliConfig Desktop '
+        '(the release ships engines/miliswarm next to the app).',
+      );
+    }
+    final work = WindowsEngines.runtimeDir('miliswarm');
+    final binName = Platform.isWindows ? 'miliswarm.exe' : 'miliswarm';
+    final exe = WindowsEngines.stage(source, work, binName);
+    if (!Platform.isWindows) {
+      try {
+        await Process.run('chmod', ['+x', exe]);
+      } catch (_) {}
+    }
+
+    final args = <String>[
+      '-uri',
+      uri,
+      '-listen',
+      listenAddr,
+      '-bypass-ir=false',
+      if (aiSocks.trim().isNotEmpty) ...['-ai-socks', aiSocks.trim()],
+    ];
+
+    _log.clear();
+    _add('Starting $binName on $listenAddr …');
+    final process = await Process.start(
+      exe,
+      args,
+      workingDirectory: work.path,
+    );
+    _process = process;
+    _stopping = false;
+    process.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    process.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_add);
+    unawaited(
+      process.exitCode.then((code) {
+        if (!identical(_process, process)) return;
+        _process = null;
+        _add('miliswarm exited ($code).');
+        if (!_stopping) {
+          onUnexpectedExit?.call(_tail(4));
+        }
+      }),
+    );
+
+    final parts = listenAddr.split(':');
+    final port = parts.length >= 2 ? (int.tryParse(parts.last) ?? 1828) : 1828;
+    try {
+      await _waitForPort(port);
+    } catch (_) {
+      await stop();
+      rethrow;
+    }
+  }
+
+  Future<void> _waitForPort(int port) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    while (DateTime.now().isBefore(deadline)) {
+      if (_process == null) {
+        throw WindowsEngineException(
+          'MiLi-Swarm stopped while starting:\n${_tail()}',
+        );
+      }
+      try {
+        final socket = await Socket.connect(
+          '127.0.0.1',
+          port,
+          timeout: const Duration(milliseconds: 300),
+        );
+        socket.destroy();
+        return;
+      } on SocketException {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    }
+    throw WindowsEngineException(
+      'MiLi-Swarm did not open 127.0.0.1:$port in time:\n${_tail()}',
     );
   }
 
