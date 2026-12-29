@@ -183,9 +183,9 @@ object MiliSwarmBridge {
         context: Context,
         effectiveHost: String,
         existingEdges: List<String>,
-    ): List<String> {
+    ): Pair<List<String>, Boolean> {
         val candidates = buildCandidateEdges(effectiveHost, existingEdges)
-        if (candidates.isEmpty()) return emptyList()
+        if (candidates.isEmpty()) return emptyList<String>() to false
 
         val pool = Executors.newFixedThreadPool(minOf(10, candidates.size))
         return try {
@@ -207,21 +207,21 @@ object MiliSwarmBridge {
             if (winners.isNotEmpty()) {
                 val top = winners.take(4)
                 val summary = top.joinToString(", ") { "${it.first}:${it.second}(${it.third}ms)" }
-                Log.i(TAG, "Clean TLS edges selected: $summary")
-                CoreLog.append(context, CoreLog.XRAY, "[Swarm] Clean Aether CDN edges: $summary")
-                top.map { formatHostPort(it.first, it.second) }
+                Log.i(TAG, "Clean TLS edges selected (plain TLS OK): $summary")
+                CoreLog.append(context, CoreLog.XRAY, "[Swarm] Clean Aether CDN edges (frag=0): $summary")
+                top.map { formatHostPort(it.first, it.second) } to true
             } else {
                 // Fallback to Aether primary seeds if all probes timed out (e.g. strict DPI needing fragment).
                 val fallback = AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) }
                 CoreLog.append(
                     context,
                     CoreLog.XRAY,
-                    "[Swarm] TLS probe fallback to Aether CDN pool: ${fallback.joinToString(",")}",
+                    "[Swarm] TLS probe fallback to Aether CDN pool (frag=1): ${fallback.joinToString(",")}",
                 )
-                fallback
+                fallback to false
             }
         } catch (_: Throwable) {
-            AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) }
+            AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) } to false
         } finally {
             pool.shutdownNow()
         }
@@ -249,7 +249,7 @@ object MiliSwarmBridge {
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList()
 
-            val resolvedEdges = selectCleanEdges(context, effectiveHost, existingEdges)
+            val (resolvedEdges, plainTlsOk) = selectCleanEdges(context, effectiveHost, existingEdges)
 
             val qp = LinkedHashMap<String, String>()
             for (name in parsed.queryParameterNames) {
@@ -258,9 +258,9 @@ object MiliSwarmBridge {
                 qp[name] = v
             }
             qp["sni"] = effectiveHost
-            if (qp["frag"].isNullOrBlank() || qp["frag"] == "0") {
-                qp["frag"] = "1"
-            }
+            // When unfragmented TLS already succeeded on these clean edges, disable fragmentation
+            // so mobile CGNAT/DPI doesn't drop tiny ClientHello segments; enable frag=1 only on fallback.
+            qp["frag"] = if (plainTlsOk) "0" else "1"
             if (resolvedEdges.isNotEmpty()) {
                 qp["edge"] = resolvedEdges.distinct().joinToString(",")
             }
