@@ -702,6 +702,19 @@ class XrayConfigBuilder {
     var index = 1;
 
     final domain = p.customDomain ?? p.host;
+    if (device.workerProtocol == 'mili_swarm') {
+      final swarmProxy = <String, dynamic>{
+        'protocol': 'socks',
+        'settings': {'address': '127.0.0.1', 'port': 1828},
+        'tag': 'proxy',
+      };
+      final config = await _buildConfig(
+        outbounds: [...chain, swarmProxy],
+        isBalancer: false,
+        outboundAddrs: [domain],
+      );
+      return XrayBuild(config);
+    }
     final addresses = _addressesFor(domain, isFragment);
     final ports = _vless.ports;
     final upstream = isFragment ? null : _upstream;

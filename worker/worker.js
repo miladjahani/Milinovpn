@@ -1375,21 +1375,27 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
         const maskIn = _swHeadMasker(c2sMask);
         const maskOut = _swHeadMasker(s2cMask);
 
-        const fbList = [];
-        const pushStr = (raw) => {
+        const explicitRelays = [];
+        const defaultFallbacks = [];
+        const pushInto = (target, raw) => {
             if (!raw) return;
             for (const part of String(raw).split(',')) {
-                const ep = _swParseEp(part);
-                if (ep) fbList.push(ep);
+                const cleaned = String(part).split('#')[0].trim();
+                if (!cleaned || /^mesh:/i.test(cleaned)) continue;
+                const ep = _swParseEp(cleaned);
+                if (ep && !target.some((x) => x.host === ep.host && x.port === ep.port)) {
+                    target.push(ep);
+                }
             }
         };
-        pushStr(spec.hint);
+        pushInto(explicitRelays, spec.hint);
         if (Array.isArray(settings.pips)) {
-            for (const p of settings.pips) pushStr(p);
+            for (const p of settings.pips) pushInto(explicitRelays, p);
         }
         if (settings.fallbackIps !== false) {
-            for (const p of DEFAULT_PROXY_IPS) pushStr(p);
+            for (const p of DEFAULT_PROXY_IPS) pushInto(defaultFallbacks, p);
         }
+        const fbList = [...explicitRelays, ...defaultFallbacks];
 
         let closed = false;
         let remote = null;
@@ -1433,7 +1439,8 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
         };
 
         try {
-            if (spec.routeHint === 2 && fbList.length > 0) {
+            const preferRelay = (explicitRelays.length > 0 || spec.routeHint === 2) && fbList.length > 0;
+            if (preferRelay && spec.routeHint !== 1) {
                 let lastErr = null;
                 for (const fb of fbList) {
                     try {

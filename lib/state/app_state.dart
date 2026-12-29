@@ -2519,23 +2519,13 @@ class AppState extends ChangeNotifier {
       final u = workerUuid;
       if (w == null || u == null || u.trim().isEmpty) return null;
       final domain = (w.customDomain ?? w.host).trim();
-      final cdn = profile.vless.customCdn;
-      final allAddrs = <String>[
-        if (cdn.enabled) ...cdn.addresses.map((e) => e.trim()).where((e) => e.isNotEmpty),
-        ...profile.vless.cleanIps.map((e) => e.trim()).where((e) => e.isNotEmpty),
-      ];
-      final primaryAddr = allAddrs.isNotEmpty ? allAddrs.first : domain;
-      final effectiveSni = (cdn.enabled && (cdn.sni ?? '').trim().isNotEmpty)
-          ? cdn.sni!.trim()
-          : domain;
-      final port = profile.vless.ports.isNotEmpty ? profile.vless.ports.first : 443;
       return CloudflareApi.buildSwarmUri(
         host: domain,
         uuid: u,
-        address: primaryAddr,
-        port: port,
-        sni: effectiveSni,
-        edgeIps: allAddrs.length > 1 ? allAddrs.skip(1).toList() : const [],
+        address: domain,
+        port: 443,
+        sni: domain,
+        edgeIps: const [],
         relayHints: profile.vless.proxyIps,
         remark: 'MiLi-Swarm',
       );

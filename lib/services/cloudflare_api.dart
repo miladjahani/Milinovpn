@@ -68,42 +68,12 @@ class CloudflareApi {
     bool morph = true,
   }) {
     final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
-    final cleanAddr = (address ?? '').trim().isNotEmpty ? address!.trim() : cleanHost;
-    final cleanSni = (sni ?? '').trim().isNotEmpty ? sni!.trim() : cleanHost;
     final qp = <String, String>{
       'mode': mode,
       'frag': frag ? '1' : '0',
       'morph': morph ? '1' : '0',
+      'sni': cleanHost,
     };
-
-    String fmtEdge(String raw, int defaultPort) {
-      final t = raw.trim();
-      if (t.isEmpty) return '';
-      if (t.startsWith('[')) {
-        return t.contains(']:') ? t : '$t:$defaultPort';
-      }
-      final colons = ':'.allMatches(t).length;
-      if (colons == 1) return t;
-      if (colons > 1) return '[$t]:$defaultPort';
-      return '$t:$defaultPort';
-    }
-
-    final edges = <String>[];
-    if (cleanAddr != cleanHost || port != 443) {
-      final first = fmtEdge(cleanAddr, port);
-      if (first.isNotEmpty) edges.add(first);
-    }
-    for (final raw in edgeIps) {
-      if (edges.length >= 4) break;
-      final ep = fmtEdge(raw, port);
-      if (ep.isNotEmpty && !edges.contains(ep)) edges.add(ep);
-    }
-    if (edges.isNotEmpty) {
-      qp['edge'] = edges.join(',');
-    }
-    if (cleanSni != cleanHost || cleanHost.toLowerCase().endsWith('.pages.dev')) {
-      qp['sni'] = cleanSni;
-    }
     final cleanRelays = relayHints
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty && !e.toLowerCase().startsWith('mesh:'))

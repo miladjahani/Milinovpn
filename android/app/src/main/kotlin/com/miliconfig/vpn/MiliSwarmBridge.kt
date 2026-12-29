@@ -9,7 +9,10 @@ import java.io.InputStreamReader
 import java.lang.reflect.Method
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
+import java.net.URL
+import org.json.JSONObject
 import java.net.Socket
 import java.util.concurrent.TimeUnit
 
@@ -79,52 +82,31 @@ object MiliSwarmBridge {
             val user = parsed.encodedUserInfo ?: ""
             val sni = parsed.getQueryParameter("sni")?.trim().orEmpty()
 
-            var effectiveHost = rawHost
-            var effectivePort = rawPort
-            val edges = mutableListOf<String>()
-            parsed.getQueryParameter("edge")
-                ?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.let { edges.addAll(it) }
-
-            // Auto-repair legacy IP-in-host links by moving IP:port into edge= and restoring domain host
-            if (isIpLiteral(rawHost) && sni.isNotEmpty() && !isIpLiteral(sni)) {
-                val legacyEdge = formatHostPort(rawHost, rawPort)
-                if (!edges.contains(legacyEdge)) {
-                    edges.add(0, legacyEdge)
-                }
-                effectiveHost = sni
-                effectivePort = 443
+            // Always use the Worker domain for both @host and sni; resolve the Worker domain
+            // itself via Android DNS so Swarm dials the Worker directly at maximum speed.
+            val effectiveHost = if (isIpLiteral(rawHost) && sni.isNotEmpty() && !isIpLiteral(sni)) {
+                sni
+            } else {
+                rawHost
             }
 
-            // Pre-resolve domain edges (or effectiveHost when edge= is empty) via Android DNS
             val resolvedEdges = mutableListOf<String>()
-            if (edges.isEmpty()) {
-                if (!isIpLiteral(effectiveHost)) {
-                    val ip = resolveHostToIp(effectiveHost)
-                    if (ip != null) {
-                        resolvedEdges.add(formatHostPort(ip, effectivePort))
-                    }
-                }
-            } else {
-                for (entry in edges) {
-                    val (eHost, ePort) = splitEdgeHostPort(entry, effectivePort)
-                    if (eHost.isEmpty()) continue
-                    if (isIpLiteral(eHost)) {
-                        resolvedEdges.add(formatHostPort(eHost, ePort))
-                    } else {
-                        val ip = resolveHostToIp(eHost)
-                        resolvedEdges.add(formatHostPort(ip ?: eHost, ePort))
-                    }
+            if (!isIpLiteral(effectiveHost)) {
+                val ip = resolveHostToIp(effectiveHost)
+                if (ip != null) {
+                    resolvedEdges.add(formatHostPort(ip, 443))
                 }
             }
 
             val qp = LinkedHashMap<String, String>()
             for (name in parsed.queryParameterNames) {
                 val v = parsed.getQueryParameter(name) ?: continue
-                if (name == "edge") continue
+                if (name == "edge" || name == "sni") continue
                 qp[name] = v
+            }
+            qp["sni"] = effectiveHost
+            if (qp["frag"].isNullOrBlank() || qp["frag"] == "0") {
+                qp["frag"] = "1"
             }
             if (resolvedEdges.isNotEmpty()) {
                 qp["edge"] = resolvedEdges.distinct().joinToString(",")
@@ -145,14 +127,62 @@ object MiliSwarmBridge {
         }
     }
 
-    private fun resolveHostToIp(host: String): String? =
+    private fun isPoisonedOrPrivateIp(ip: String): Boolean {
+        val h = ip.removePrefix("[").removeSuffix("]").trim()
+        if (h.startsWith("10.") || h.startsWith("127.") || h.startsWith("0.") ||
+            h.startsWith("192.168.") || h.startsWith("169.254.") || h == "::1"
+        ) return true
+        if (h.startsWith("172.")) {
+            val second = h.split('.').getOrNull(1)?.toIntOrNull() ?: return false
+            if (second in 16..31) return true
+        }
+        return false
+    }
+
+    private fun resolveViaDoh(host: String): String? =
         try {
-            val addrs = InetAddress.getAllByName(host)
-            val chosen = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
-            chosen?.hostAddress
+            val url = URL("https://1.1.1.1/dns-query?name=${Uri.encode(host)}&type=A")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3500
+                readTimeout = 3500
+                setRequestProperty("Accept", "application/dns-json")
+            }
+            try {
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val answers = JSONObject(body).optJSONArray("Answer")
+                    if (answers != null) {
+                        for (i in 0 until answers.length()) {
+                            val obj = answers.optJSONObject(i) ?: continue
+                            if (obj.optInt("type") == 1) {
+                                val data = obj.optString("data").trim()
+                                if (data.isNotEmpty() && !isPoisonedOrPrivateIp(data)) {
+                                    return data
+                                }
+                            }
+                        }
+                    }
+                }
+                null
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Throwable) {
             null
         }
+
+    private fun resolveHostToIp(host: String): String? {
+        try {
+            val addrs = InetAddress.getAllByName(host)
+            val validV4 = addrs
+                .filterIsInstance<Inet4Address>()
+                .mapNotNull { it.hostAddress }
+                .firstOrNull { !isPoisonedOrPrivateIp(it) }
+            if (validV4 != null) return validV4
+        } catch (_: Throwable) {
+        }
+        return resolveViaDoh(host)
+    }
 
     private fun formatHostPort(host: String, port: Int): String {
         val clean = host.removePrefix("[").removeSuffix("]")
