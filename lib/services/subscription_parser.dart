@@ -90,7 +90,7 @@ class SubscriptionParser {
   static const int maxNodesPerSub = 250;
 
   static final _uriSchemeRe = RegExp(
-    r'^(vless|vmess|trojan|ss|shadowsocks|hy2|hysteria2|tuic|wireguard|wg|anytls|naive|naive\+https|naive\+quic|ssh|snell|socks|socks5|http|https)://',
+    r'^(mili|vless|vmess|trojan|ss|shadowsocks|hy2|hysteria2|tuic|wireguard|wg|anytls|naive|naive\+https|naive\+quic|ssh|snell|socks|socks5|http|https)://',
     caseSensitive: false,
   );
 
@@ -130,6 +130,14 @@ class SubscriptionParser {
       if (line.isEmpty || line.startsWith('#')) continue;
       if (!_uriSchemeRe.hasMatch(line)) continue;
       final label = _extractLabel(line) ?? 'Node $idx';
+      if (line.toLowerCase().startsWith('mili://')) {
+        final swarmNode = _parseMiliSwarmUri(line, label);
+        if (swarmNode != null) {
+          out.add(swarmNode);
+          idx++;
+        }
+        continue;
+      }
       final chain = ChainProxy(id: 'sub_$idx', name: label, link: line);
       final proxy = ConcordConnection.parseChainProxy(
         chain,
@@ -171,6 +179,8 @@ class SubscriptionParser {
   static String renderYaml(List<ParsedSubNode> nodes) {
     final buf = StringBuffer();
     for (final node in nodes) {
+      // MiLi-Swarm runs on its native Go bridge rather than Mihomo YAML.
+      if ('${node.proxy['type'] ?? ''}'.toLowerCase() == 'mili') continue;
       final clean = Map<String, Object?>.from(node.proxy);
       _sanitizeProxyFields(clean);
       buf.write(ConcordConnection.renderProxyMap(clean));
@@ -582,5 +592,39 @@ class SubscriptionParser {
       );
     }
     return out;
+  }
+
+  static ParsedSubNode? _parseMiliSwarmUri(String raw, String label) {
+    try {
+      final withoutFrag = raw.contains('#') ? raw.substring(0, raw.indexOf('#')) : raw;
+      final uri = Uri.parse(withoutFrag);
+      final host = uri.host.trim();
+      if (host.isEmpty) return null;
+      final port = uri.hasPort ? uri.port : 443;
+      final uuid = Uri.decodeComponent(uri.userInfo).trim();
+      if (uuid.isEmpty) return null;
+      final qp = uri.queryParameters;
+      return ParsedSubNode(
+        name: label,
+        protocol: 'MILI',
+        server: host,
+        port: port,
+        proxy: {
+          'name': label,
+          'type': 'mili',
+          'server': host,
+          'port': port,
+          'uuid': uuid,
+          'uri': raw,
+          'mode': (qp['mode'] ?? 'auto').trim(),
+          'frag': (qp['frag'] ?? '1').trim(),
+          'morph': (qp['morph'] ?? '1').trim(),
+          if ((qp['sni'] ?? '').trim().isNotEmpty) 'sni': qp['sni']!.trim(),
+          if ((qp['host'] ?? '').trim().isNotEmpty) 'host': qp['host']!.trim(),
+        },
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }

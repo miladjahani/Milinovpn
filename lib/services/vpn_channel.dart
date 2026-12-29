@@ -330,4 +330,40 @@ class VpnChannel {
         )
         .toList();
   }
+
+  /// Dedicated local port for the native Go MiLi-Swarm engine (never collides with Xray 10808 or Aether 1819).
+  static const int swarmLocalPort = 1828;
+
+  static Future<bool> isSwarmAvailable() async {
+    if (!isSupported) return false;
+    return await _methods.invokeMethod<bool>('isSwarmAvailable') ?? false;
+  }
+
+  static Future<bool> isSwarmRunning() async {
+    if (!isSupported) return false;
+    return await _methods.invokeMethod<bool>('isSwarmRunning') ?? false;
+  }
+
+  static Future<void> startSwarm({
+    required String uri,
+    String listenAddr = '127.0.0.1:$swarmLocalPort',
+    String aiSocks = '',
+  }) async {
+    _requireAndroid('MiLi-Swarm');
+    await _methods.invokeMethod('startSwarm', {
+      'uri': uri,
+      'listenAddr': listenAddr,
+      'aiSocks': aiSocks,
+    });
+  }
+
+  static Future<void> stopSwarm() async {
+    if (!isSupported) return;
+    await _methods.invokeMethod('stopSwarm');
+  }
+
+  static Future<String> parseSwarmUri(String uri) async {
+    if (!isSupported) return '';
+    return await _methods.invokeMethod<String>('parseSwarmUri', {'uri': uri}) ?? '';
+  }
 }

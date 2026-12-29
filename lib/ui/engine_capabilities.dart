@@ -132,6 +132,9 @@ class EngineCapabilities {
 
   /// Whether [engine] supports a specific Cloudflare Worker protocol [protocol].
   static bool supportsWorkerProtocol(String engine, String protocol) {
+    if (protocol == 'mili_swarm') {
+      return engine == 'xray';
+    }
     if (protocol == 'vless_xhttp') {
       return engine == 'xray' || engine == 'aether';
     }

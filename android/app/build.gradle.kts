@@ -147,6 +147,10 @@ android {
 dependencies {
     // Xray core, built from xray/ (scripts/build_xray.sh)
     implementation(files("libs/xray.aar"))
+    // MiLi-Swarm native Go engine (optional until android/app/libs/miliswarm.aar is present).
+    if (file("libs/miliswarm.aar").exists()) {
+        implementation(files("libs/miliswarm.aar"))
+    }
     // Mihomo core (v1.19.34) for the selectable alternate engine.
     implementation(files(mihomoAar).builtBy(downloadMihomo))
     // FileProvider, for sharing exported settings files.

@@ -608,6 +608,7 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
     'vless_xhttp' => 'XHTTP',
     'trojan_ws' => 'Trojan',
     'shadowsocks_ws' => 'SS',
+    'mili_swarm' => 'Swarm',
     _ => 'VLESS',
   };
 
@@ -1337,6 +1338,7 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
                 ('vless_xhttp', 'VLESS · XHTTP', 'HTTP/2 Stream'),
                 ('trojan_ws', 'Trojan · WS', 'SHA-224 + TLS'),
                 ('shadowsocks_ws', 'Shadowsocks', 'SS + WS + TLS'),
+                ('mili_swarm', 'MiLi-Swarm', '0-RTT Anti-DPI'),
               ])
                 _NodeCard(
                   title: p.$2,

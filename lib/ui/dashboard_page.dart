@@ -112,6 +112,7 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
     'vless_xhttp' => 'XHTTP',
     'trojan_ws' => 'Trojan',
     'shadowsocks_ws' => 'SS',
+    'mili_swarm' => 'Swarm',
     _ => 'VLESS',
   };
 
@@ -3604,6 +3605,7 @@ Future<void> _showQuickRouteSheet(
                         ('vless_xhttp', 'VLESS XHTTP'),
                         ('trojan_ws', 'Trojan WS'),
                         ('shadowsocks_ws', 'Shadowsocks'),
+                        ('mili_swarm', 'MiLi-Swarm'),
                       ])
                         Builder(
                           builder: (_) {

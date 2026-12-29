@@ -1959,6 +1959,9 @@ class AppState extends ChangeNotifier {
     final running = _activeEngine ?? engine;
     final wasClash = _isClashEngine(running);
     try {
+      await VpnChannel.stopSwarm();
+    } catch (_) {}
+    try {
       await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {}
     await _waitForNativeStop(mihomo: wasClash);
@@ -2500,7 +2503,51 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  String? _resolveActiveSwarmUri() {
+    if (mode == ConnectionMode.node) {
+      final link = nodeChain?.link.trim() ?? '';
+      if (link.toLowerCase().startsWith('mili://')) return link;
+      return null;
+    }
+    if (mode == ConnectionMode.worker && device.workerProtocol == 'mili_swarm') {
+      final w = worker;
+      final u = workerUuid;
+      if (w == null || u == null || u.trim().isEmpty) return null;
+      final domain = (w.customDomain ?? w.host).trim();
+      final cleanIps = profile.vless.cleanIps
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final primaryAddr = cleanIps.isNotEmpty ? cleanIps.first : domain;
+      final port = profile.vless.ports.isNotEmpty ? profile.vless.ports.first : 443;
+      return CloudflareApi.buildSwarmUri(
+        host: domain,
+        uuid: u,
+        address: primaryAddr,
+        port: port,
+        edgeIps: cleanIps.length > 1 ? cleanIps.skip(1).toList() : const [],
+        relayHints: profile.vless.proxyIps,
+        remark: 'MiLi-Swarm',
+      );
+    }
+    return null;
+  }
+
   Future<void> _start() async {
+    final swarmUri = _resolveActiveSwarmUri();
+    if (swarmUri != null) {
+      if (!await VpnChannel.isSwarmAvailable()) {
+        throw StateError(
+          'MiLi-Swarm engine (miliswarm.aar) is not bundled in this APK build.',
+        );
+      }
+      await VpnChannel.startSwarm(
+        uri: swarmUri,
+        listenAddr: '127.0.0.1:${VpnChannel.swarmLocalPort}',
+      );
+    } else {
+      await VpnChannel.stopSwarm().catchError((_) {});
+    }
     final build = await buildConfig();
     // The Psiphon / Tor types connect directly. As an exit, Psiphon / Tor run only when the
     // config has their upstream inbound.

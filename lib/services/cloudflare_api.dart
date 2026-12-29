@@ -48,10 +48,52 @@ class CloudflareApi {
 
   /// The bundled worker's version, bumped with every change to worker/worker.js; deployments
   /// older than [minWorkerVersion] are redeployed automatically, the rest offer an update.
-  static const workerVersion = 6;
-  static const minWorkerVersion = 6;
+  static const workerVersion = 7;
+  static const minWorkerVersion = 7;
 
   /// The worker's only binding (plain text): base64 of a JSON object, see [encodeEnv].
+
+  /// Builds a MiLi-Swarm share URI (`mili://...`) for a deployed Worker or Pages host.
+  static String buildSwarmUri({
+    required String host,
+    required String uuid,
+    String? address,
+    int port = 443,
+    String? sni,
+    List<String> edgeIps = const [],
+    List<String> relayHints = const [],
+    String remark = 'MiLi-Swarm',
+    String mode = 'fast',
+    bool frag = true,
+    bool morph = true,
+  }) {
+    final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanAddr = (address ?? '').trim().isNotEmpty ? address!.trim() : cleanHost;
+    final cleanSni = (sni ?? '').trim().isNotEmpty ? sni!.trim() : cleanHost;
+    final qp = <String, String>{
+      'mode': mode,
+      'frag': frag ? '1' : '0',
+      'morph': morph ? '1' : '0',
+    };
+    if (cleanAddr != cleanSni || cleanHost.toLowerCase().endsWith('.pages.dev')) {
+      qp['sni'] = cleanSni;
+    }
+    final cleanEdges = edgeIps.map((e) => e.trim()).where((e) => e.isNotEmpty).take(4).toList();
+    if (cleanEdges.isNotEmpty) {
+      qp['edge'] = cleanEdges.join(',');
+    }
+    final cleanRelays = relayHints.map((e) => e.trim()).where((e) => e.isNotEmpty).take(3).toList();
+    if (cleanRelays.isNotEmpty) {
+      qp['relay'] = cleanRelays.join(',');
+    }
+    final hostSpec = cleanAddr.contains(':') && !cleanAddr.startsWith('[')
+        ? '[$cleanAddr]'
+        : cleanAddr;
+    final query = Uri(queryParameters: qp).query;
+    final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiLi-Swarm' : remark.trim());
+    return 'mili://${uuid.trim()}@$hostSpec:$port?$query#$label';
+  }
+
   static const envVar = 'ENV';
 
   /// ENV's value: `{v, id, pips, fb, dm}` as JSON, base64.

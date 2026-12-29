@@ -1481,6 +1481,7 @@ class DeviceSettings {
         'vless_xhttp',
         'trojan_ws',
         'shadowsocks_ws',
+        'mili_swarm',
       }, d.workerProtocol),
       warpVariant: _choice(
         _str(connection['warpVariant'], legacyVariant('warpPro', 'obfuscated')),

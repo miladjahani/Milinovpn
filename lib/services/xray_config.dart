@@ -1733,6 +1733,13 @@ class XrayConfigBuilder {
     final unsafeFingerprint = _vless.tlsFingerprint == 'unsafe';
 
     final proto = device.workerProtocol;
+    if (proto == 'mili_swarm') {
+      return {
+        'protocol': 'socks',
+        'settings': {'address': '127.0.0.1', 'port': 1828},
+        'tag': tag,
+      };
+    }
     final tlsSettings = {
       'serverName': sni,
       'fingerprint': _vless.tlsFingerprint,
@@ -2092,6 +2099,13 @@ class XrayConfigBuilder {
     }
     if (p.protocol == 'hysteria2') {
       return _hysteria2Chain(p, tag: tag, direct: direct);
+    }
+    if (p.protocol == 'mili') {
+      return {
+        'protocol': 'socks',
+        'settings': {'address': '127.0.0.1', 'port': 1828},
+        'tag': tag,
+      };
     }
 
     final rawType = (p['type'] ?? 'raw').toLowerCase();

@@ -28,6 +28,7 @@ class ProxyUri {
   }
 
   static const supportedSchemes = {
+    'mili',
     'vless',
     'vmess',
     'trojan',
@@ -83,6 +84,7 @@ class ProxyUri {
     };
 
     switch (protocol) {
+      case 'mili':
       case 'vless':
         params['uuid'] = userInfo;
       case 'trojan':

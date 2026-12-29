@@ -39,6 +39,7 @@ import 'theme.dart';
 
 String _chainProtocol(String link) {
   final trimmed = link.trim().toLowerCase();
+  if (trimmed.startsWith('mili://')) return 'MILI';
   if (trimmed.startsWith('vless://')) return 'VLESS';
   if (trimmed.startsWith('vmess://')) return 'VMESS';
   if (trimmed.startsWith('trojan://')) return 'TROJAN';

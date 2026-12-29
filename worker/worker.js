@@ -70,6 +70,8 @@ export default {
             const reqSettings = withRequestProxyIp(url, settings);
             const upgrade = request.headers.get('Upgrade');
             if (upgrade && upgrade.toLowerCase() === 'websocket') {
+                const swarmRes = await tryHandleSwarmChannel(request, reqSettings, ctx);
+                if (swarmRes) return swarmRes;
                 return handleWebSocketProxy(request, url, reqSettings);
             }
 
@@ -1107,4 +1109,397 @@ function createSsEncryptor(password) {
     }
 
     return { push };
+}
+
+
+// --- MiLi-Swarm Fast-Path 0-RTT Channel (zero external dependencies) ---
+const _SW_LABEL = 'mili-swarm-v1';
+const _SW_INFO = 'msw1-session';
+const _SW_FAST_TAG = 0x11;
+const _SW_HEAD_MASK = 64;
+const _SW_REPLAY_MAX = 512;
+const _swEnc = new TextEncoder();
+const _swDec = new TextDecoder();
+const _swSeen = new Set();
+const _swQueue = [];
+const _swMasterCache = new Map();
+
+function _swRecordToken(hex) {
+    if (_swSeen.has(hex)) return false;
+    _swSeen.add(hex);
+    _swQueue.push(hex);
+    if (_swQueue.length > _SW_REPLAY_MAX) {
+        const old = _swQueue.shift();
+        if (old) _swSeen.delete(old);
+    }
+    return true;
+}
+
+function _swConcat(...arrs) {
+    let n = 0;
+    for (const a of arrs) n += a.length;
+    const out = new Uint8Array(n);
+    let off = 0;
+    for (const a of arrs) {
+        out.set(a, off);
+        off += a.length;
+    }
+    return out;
+}
+
+function _swU64BE(v) {
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigUint64(0, BigInt(v), false);
+    return b;
+}
+
+function _swSafeEq(a, b) {
+    if (a.length !== b.length) return false;
+    let d = 0;
+    for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+    return d === 0;
+}
+
+function _swB64UrlDecode(str) {
+    if (!str || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+    const pad = (4 - (str.length % 4)) % 4;
+    const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(pad);
+    try {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    } catch {
+        return null;
+    }
+}
+
+function _swParseUuid(str) {
+    const c = String(str || '').replace(/-/g, '').trim();
+    if (!/^[0-9a-fA-F]{32}$/.test(c)) return null;
+    const out = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) out[i] = parseInt(c.slice(i * 2, i * 2 + 2), 16);
+    return out;
+}
+
+async function _swMasterForUuid(uuid) {
+    const k = String(uuid || '').toLowerCase();
+    const hit = _swMasterCache.get(k);
+    if (hit) return hit;
+    const raw = _swParseUuid(k);
+    if (!raw) return null;
+    const digest = await crypto.subtle.digest('SHA-256', _swConcat(raw, _swEnc.encode(_SW_LABEL)));
+    const ms = new Uint8Array(digest);
+    if (_swMasterCache.size > 64) _swMasterCache.clear();
+    _swMasterCache.set(k, ms);
+    return ms;
+}
+
+async function _swDeriveKeys(ms, nonce, w) {
+    const salt = _swConcat(nonce, _swU64BE(w));
+    const bk = await crypto.subtle.importKey('raw', ms, 'HKDF', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt, info: _swEnc.encode(_SW_INFO) },
+        bk,
+        96 * 8
+    );
+    const km = new Uint8Array(bits);
+    return {
+        authKey: km.slice(0, 32),
+        c2sKey: km.slice(32, 48),
+        c2sIV: km.slice(48, 64),
+        s2cKey: km.slice(64, 80),
+        s2cIV: km.slice(80, 96),
+    };
+}
+
+async function _swHmac16(keyBytes, data) {
+    const key = await crypto.subtle.importKey('raw', keyBytes, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await crypto.subtle.sign('HMAC', key, data);
+    return new Uint8Array(sig).slice(0, 16);
+}
+
+function _swAddCounterBE(counter, blocks) {
+    let carry = blocks;
+    for (let i = 15; i >= 0 && carry > 0; i--) {
+        const sum = counter[i] + (carry & 0xff);
+        counter[i] = sum & 0xff;
+        carry = (carry >>> 8) + (sum >>> 8);
+    }
+}
+
+class _SwCtrMask {
+    constructor(keyBytes, iv) {
+        this.keyBytes = keyBytes;
+        this.counter = new Uint8Array(iv);
+        this.cryptoKey = null;
+        this.buf = new Uint8Array(0);
+        this.pos = 0;
+    }
+    async _refill(minBytes) {
+        if (!this.cryptoKey) {
+            this.cryptoKey = await crypto.subtle.importKey('raw', this.keyBytes, 'AES-CTR', false, ['encrypt']);
+        }
+        const size = Math.max(65536, Math.ceil(minBytes / 16) * 16);
+        const enc = await crypto.subtle.encrypt(
+            { name: 'AES-CTR', counter: new Uint8Array(this.counter), length: 128 },
+            this.cryptoKey,
+            new Uint8Array(size)
+        );
+        _swAddCounterBE(this.counter, size / 16);
+        this.buf = new Uint8Array(enc);
+        this.pos = 0;
+    }
+    async xorInPlace(target, offset = 0, len = target.length - offset) {
+        let rem = len;
+        let idx = offset;
+        while (rem > 0) {
+            if (this.buf.length - this.pos === 0) await this._refill(rem);
+            const take = Math.min(rem, this.buf.length - this.pos);
+            for (let i = 0; i < take; i++) target[idx + i] ^= this.buf[this.pos + i];
+            this.pos += take;
+            idx += take;
+            rem -= take;
+        }
+    }
+}
+
+function _swHeadMasker(mask) {
+    let rem = _SW_HEAD_MASK;
+    return async (chunk) => {
+        if (rem <= 0 || chunk.length === 0) return chunk;
+        const n = Math.min(rem, chunk.length);
+        const out = new Uint8Array(chunk);
+        await mask.xorInPlace(out, 0, n);
+        rem -= n;
+        return out;
+    };
+}
+
+function _swDecodeBody(body) {
+    if (body.length < 7) return null;
+    const routeHint = body[0];
+    const atyp = body[1];
+    let off = 2;
+    let host = '';
+    if (atyp === 1) {
+        if (body.length < off + 7) return null;
+        host = `${body[off]}.${body[off + 1]}.${body[off + 2]}.${body[off + 3]}`;
+        off += 4;
+    } else if (atyp === 2) {
+        const len = body[off++];
+        if (body.length < off + len + 3) return null;
+        host = _swDec.decode(body.subarray(off, off + len));
+        off += len;
+    } else if (atyp === 3) {
+        if (body.length < off + 19) return null;
+        const parts = [];
+        const view = new DataView(body.buffer, body.byteOffset + off, 16);
+        for (let i = 0; i < 8; i++) parts.push(view.getUint16(i * 2, false).toString(16));
+        host = `[${parts.join(':')}]`;
+        off += 16;
+    } else {
+        return null;
+    }
+    const port = (body[off] << 8) | body[off + 1];
+    off += 2;
+    const hintLen = body[off++];
+    if (body.length < off + hintLen) return null;
+    const hint = hintLen > 0 ? _swDec.decode(body.subarray(off, off + hintLen)) : '';
+    off += hintLen;
+    return { routeHint, host, port, hint, initData: body.slice(off) };
+}
+
+function _swParseEp(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return null;
+    if (t.startsWith('[')) {
+        const end = t.indexOf(']');
+        if (end === -1) return null;
+        const host = t.slice(1, end);
+        const rest = t.slice(end + 1);
+        const port = rest.startsWith(':') ? parseInt(rest.slice(1), 10) : 443;
+        return host ? { host, port: port > 0 && port <= 65535 ? port : 443 } : null;
+    }
+    const idx = t.lastIndexOf(':');
+    if (idx > 0 && t.indexOf(':') === idx) {
+        const host = t.slice(0, idx).trim();
+        const port = parseInt(t.slice(idx + 1), 10);
+        return host ? { host, port: port > 0 && port <= 65535 ? port : 443 } : null;
+    }
+    return { host: t, port: 443 };
+}
+
+async function tryHandleSwarmChannel(request, settings, ctx) {
+    const earlyHdr = request.headers.get(_K_WSP);
+    if (!earlyHdr) return null;
+    const rawPacket = _swB64UrlDecode(earlyHdr.trim());
+    if (!rawPacket || rawPacket.length < 39) return null;
+
+    const ms = await _swMasterForUuid(settings.id);
+    if (!ms) return null;
+
+    const nonce = rawPacket.slice(0, 16);
+    const authTag = rawPacket.slice(16, 32);
+    const wNow = Math.floor(Date.now() / 1000 / 30);
+
+    let auth = null;
+    for (const w of [wNow, wNow - 1, wNow + 1]) {
+        if (w < 0) continue;
+        const keys = await _swDeriveKeys(ms, nonce, w);
+        const macIn = _swConcat(nonce, _swU64BE(w), new Uint8Array([_SW_FAST_TAG]));
+        const expected = await _swHmac16(keys.authKey, macIn);
+        if (_swSafeEq(authTag, expected)) {
+            const c2sMask = new _SwCtrMask(keys.c2sKey, keys.c2sIV);
+            const s2cMask = new _SwCtrMask(keys.s2cKey, keys.s2cIV);
+            const body = rawPacket.slice(32);
+            await c2sMask.xorInPlace(body, 0, body.length);
+            const spec = _swDecodeBody(body);
+            if (!spec) return null;
+            const ackTag = await _swHmac16(keys.authKey, _swConcat(_swEnc.encode('ack11'), nonce));
+            auth = { nonce, c2sMask, s2cMask, ackTag, spec };
+            break;
+        }
+    }
+    if (!auth) return null;
+
+    const nonceHex = Array.from(auth.nonce, (b) => b.toString(16).padStart(2, '0')).join('');
+    if (!_swRecordToken(nonceHex)) return new Response('OK', { status: 200 });
+
+    const pair = new WebSocketPair();
+    const [clientSide, serverSide] = Object.values(pair);
+    serverSide.accept();
+
+    const runPipe = async () => {
+        const { spec, c2sMask, s2cMask, ackTag } = auth;
+        const maskIn = _swHeadMasker(c2sMask);
+        const maskOut = _swHeadMasker(s2cMask);
+
+        const fbList = [];
+        const pushStr = (raw) => {
+            if (!raw) return;
+            for (const part of String(raw).split(',')) {
+                const ep = _swParseEp(part);
+                if (ep) fbList.push(ep);
+            }
+        };
+        pushStr(spec.hint);
+        if (Array.isArray(settings.pips)) {
+            for (const p of settings.pips) pushStr(p);
+        }
+        if (settings.fallbackIps !== false) {
+            for (const p of DEFAULT_PROXY_IPS) pushStr(p);
+        }
+
+        let closed = false;
+        let remote = null;
+        let wsCtrl = null;
+        const cleanup = () => {
+            if (closed) return;
+            closed = true;
+            try { wsCtrl?.close(); } catch {}
+            try { remote?.close?.().catch(() => {}); } catch {}
+            try { serverSide.close(1000); } catch {}
+        };
+
+        const wsReadable = new ReadableStream({
+            start(controller) {
+                wsCtrl = controller;
+                serverSide.addEventListener('message', (ev) => {
+                    if (closed || typeof ev.data === 'string') return;
+                    const raw = ev.data instanceof ArrayBuffer
+                        ? new Uint8Array(ev.data)
+                        : new Uint8Array(ev.data.buffer || ev.data);
+                    if (raw.length > 0) {
+                        try { controller.enqueue(raw); } catch {}
+                    }
+                });
+                serverSide.addEventListener('close', () => {
+                    try { controller.close(); } catch {}
+                    cleanup();
+                });
+                serverSide.addEventListener('error', () => {
+                    try { controller.close(); } catch {}
+                    cleanup();
+                });
+            },
+            cancel() { cleanup(); },
+        });
+
+        const tryDial = async (host, port) => {
+            const s = dialTcp(host, port);
+            await s.opened;
+            return s;
+        };
+
+        try {
+            if (spec.routeHint === 2 && fbList.length > 0) {
+                let lastErr = null;
+                for (const fb of fbList) {
+                    try {
+                        remote = await tryDial(fb.host, fb.port);
+                        lastErr = null;
+                        break;
+                    } catch (e) { lastErr = e; }
+                }
+                if (lastErr) remote = await tryDial(spec.host, spec.port);
+            } else {
+                try {
+                    remote = await tryDial(spec.host, spec.port);
+                } catch {
+                    if (spec.routeHint === 1 || fbList.length === 0) throw new Error('dial_failed');
+                    let lastErr = null;
+                    for (const fb of fbList) {
+                        try {
+                            remote = await tryDial(fb.host, fb.port);
+                            lastErr = null;
+                            break;
+                        } catch (e) { lastErr = e; }
+                    }
+                    if (lastErr) throw lastErr;
+                }
+            }
+        } catch {
+            cleanup();
+            return;
+        }
+
+        if (closed) {
+            try { remote.close?.().catch(() => {}); } catch {}
+            return;
+        }
+
+        try { serverSide.send(ackTag); } catch { cleanup(); return; }
+
+        if (spec.initData.length > 0) {
+            try {
+                const w = remote.writable.getWriter();
+                await w.write(spec.initData);
+                w.releaseLock();
+            } catch { cleanup(); return; }
+        }
+
+        const maskTransform = new TransformStream({
+            async transform(chunk, controller) {
+                controller.enqueue(await maskIn(chunk));
+            },
+        });
+
+        const up = wsReadable.pipeThrough(maskTransform).pipeTo(remote.writable).catch(() => {});
+        const down = remote.readable.pipeTo(new WritableStream({
+            async write(chunk) {
+                if (closed || !chunk || chunk.length === 0) return;
+                serverSide.send(await maskOut(chunk));
+            },
+            close() { cleanup(); },
+            abort() { cleanup(); },
+        })).catch(() => {});
+
+        await Promise.allSettled([up, down]);
+        cleanup();
+    };
+
+    const p = runPipe();
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p);
+    return new Response(null, { status: 101, webSocket: clientSide });
 }

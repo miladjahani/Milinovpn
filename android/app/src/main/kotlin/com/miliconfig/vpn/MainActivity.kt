@@ -414,6 +414,26 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
             "installApk" -> installApk(call.argument<String>("path"), result)
+            "isSwarmAvailable" -> result.success(MiliSwarmBridge.isAvailable())
+            "isSwarmRunning" -> result.success(MiliSwarmBridge.isRunning())
+            "startSwarm" -> {
+                val uri = call.argument<String>("uri") ?: ""
+                val listenAddr = call.argument<String>("listenAddr") ?: "127.0.0.1:10808"
+                val aiSocks = call.argument<String>("aiSocks") ?: ""
+                if (uri.isBlank()) {
+                    result.error("ARG", "uri is required", null)
+                } else {
+                    runInBackground(result) { MiliSwarmBridge.start(uri, listenAddr, aiSocks) }
+                }
+            }
+            "stopSwarm" -> runInBackground(result) {
+                MiliSwarmBridge.stop()
+                true
+            }
+            "parseSwarmUri" -> {
+                val uri = call.argument<String>("uri") ?: ""
+                runInBackground(result) { MiliSwarmBridge.parseUri(uri) }
+            }
             else -> result.notImplemented()
         }
     }

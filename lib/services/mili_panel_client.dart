@@ -67,6 +67,7 @@ class MiliPanelClient {
     }
     final decoded = _tryDecodeBase64(res.body.trim()) ?? res.body;
     final schemes = const [
+      'mili://',
       'vless://',
       'vmess://',
       'trojan://',

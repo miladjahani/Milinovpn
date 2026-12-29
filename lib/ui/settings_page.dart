@@ -239,6 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   'vless_xhttp': 'VLESS · XHTTP (stream-one)',
                   'trojan_ws': 'Trojan · WS',
                   'shadowsocks_ws': 'Shadowsocks · WS (AEAD)',
+                  'mili_swarm': 'MiLi-Swarm · 0-RTT (Anti-DPI)',
                 },
                 icon: Symbols.hub_rounded,
               ),
