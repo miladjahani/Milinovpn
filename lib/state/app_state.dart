@@ -951,8 +951,7 @@ class AppState extends ChangeNotifier {
     var infoChanged = false;
     var nodesChanged = false;
 
-    try {
-      await Future.wait([
+    await Future.wait([
         for (final url in uniqueUrls)
           () async {
             try {
@@ -1011,8 +1010,7 @@ class AppState extends ChangeNotifier {
               infoChanged = true;
             }
           }(),
-      ]);
-    } finally {}
+    ]);
 
     if (infoChanged) {
       mihomoProviderInfo = Map.unmodifiable(nextInfo);
