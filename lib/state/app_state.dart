@@ -355,6 +355,7 @@ class AppState extends ChangeNotifier {
   /// The core that actually carries the live session. It is fixed at connect time,
   /// so changing the selected engine mid-session cannot stop the wrong one.
   String? _activeEngine;
+  bool _swarmActive = false;
 
   /// The core that carries the live session, or the selected one while idle.
   String? get runningEngine => _activeEngine ?? engine;
@@ -1958,9 +1959,12 @@ class AppState extends ChangeNotifier {
     // if it lingered in the background, so neither Mihomo/Concord nor Xray can stay stuck.
     final running = _activeEngine ?? engine;
     final wasClash = _isClashEngine(running);
-    try {
-      await VpnChannel.stopSwarm();
-    } catch (_) {}
+    if (_swarmActive) {
+      _swarmActive = false;
+      try {
+        await VpnChannel.stopSwarm();
+      } catch (_) {}
+    }
     try {
       await (wasClash ? MihomoChannel.stop() : VpnChannel.stop());
     } catch (_) {}
@@ -2545,7 +2549,9 @@ class AppState extends ChangeNotifier {
         uri: swarmUri,
         listenAddr: '127.0.0.1:${VpnChannel.swarmLocalPort}',
       );
-    } else {
+      _swarmActive = true;
+    } else if (_swarmActive) {
+      _swarmActive = false;
       await VpnChannel.stopSwarm().catchError((_) {});
     }
     final build = await buildConfig();

@@ -418,7 +418,7 @@ class MainActivity : FlutterActivity() {
             "isSwarmRunning" -> result.success(MiliSwarmBridge.isRunning())
             "startSwarm" -> {
                 val uri = call.argument<String>("uri") ?: ""
-                val listenAddr = call.argument<String>("listenAddr") ?: "127.0.0.1:10808"
+                val listenAddr = call.argument<String>("listenAddr") ?: "127.0.0.1:1828"
                 val aiSocks = call.argument<String>("aiSocks") ?: ""
                 if (uri.isBlank()) {
                     result.error("ARG", "uri is required", null)
