@@ -2333,7 +2333,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 Row(
                   children: [
                     if (country != null) ...[
-                      CountryFlagBadge(code: country, size: 18),
+                      CountryFlagBadge.small(countryCode: country),
                       const SizedBox(width: 8),
                     ],
                     Expanded(
@@ -2365,7 +2365,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
                           color: ping < 250
-                              ? design.toneGreen
+                              ? const Color(0xFF2EAD68)
                               : (ping < 600
                                   ? const Color(0xFFD9952B)
                                   : scheme.error),
