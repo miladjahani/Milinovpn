@@ -66,6 +66,7 @@ class CloudflareApi {
     String mode = 'fast',
     bool frag = true,
     bool morph = true,
+    String dialMode = '',
   }) {
     final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
     final qp = <String, String>{
@@ -81,6 +82,18 @@ class CloudflareApi {
         .toList();
     if (cleanRelays.isNotEmpty) {
       qp['relay'] = cleanRelays.join(',');
+    }
+    final cleanEdges = edgeIps
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .take(4)
+        .toList();
+    if (cleanEdges.isNotEmpty) {
+      qp['edge'] = cleanEdges.join(',');
+    }
+    final dm = dialMode.trim();
+    if (dm.isNotEmpty && dm.toLowerCase() != 'off' && dm.toLowerCase() != 'none') {
+      qp['dialMode'] = dm;
     }
     final query = Uri(queryParameters: qp).query;
     final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiLi-Swarm' : remark.trim());

@@ -45,10 +45,6 @@ object MiliSwarmBridge {
     private val AETHER_CDN_SEEDS = listOf(
         "104.18.0.6",
         "104.24.4.6",
-        "188.114.96.0",
-        "188.114.97.0",
-        "188.114.98.0",
-        "188.114.99.0",
         "104.16.132.229",
         "104.17.148.22",
         "104.18.42.175",
@@ -56,6 +52,10 @@ object MiliSwarmBridge {
         "104.20.157.5",
         "172.64.155.10",
         "172.65.150.10",
+        "188.114.98.0",
+        "188.114.99.0",
+        "188.114.96.0",
+        "188.114.97.0",
     )
 
     private val AETHER_CDN_PREFIXES = listOf(
@@ -129,6 +129,15 @@ object MiliSwarmBridge {
                 sslParameters = params
                 startHandshake()
             }
+            // Real HTTP-over-TLS liveness probe: on MCI (Hamrah-e-Aval), some Cloudflare Anycast
+            // ranges complete bare TLS handshake but silently drop all post-TLS HTTP/WS frames.
+            val req = "HEAD / HTTP/1.1\r\nHost: $sniHost\r\nConnection: close\r\n\r\n"
+            val out = sslSocket.outputStream
+            out.write(req.toByteArray(Charsets.US_ASCII))
+            out.flush()
+            val reader = BufferedReader(InputStreamReader(sslSocket.inputStream, Charsets.US_ASCII))
+            val statusLine = reader.readLine() ?: return null
+            if (!statusLine.startsWith("HTTP/")) return null
             val rttMs = (System.nanoTime() - startNs) / 1_000_000L
             rttMs.coerceAtLeast(1L)
         } catch (_: Throwable) {
@@ -258,9 +267,13 @@ object MiliSwarmBridge {
                 qp[name] = v
             }
             qp["sni"] = effectiveHost
-            // When unfragmented TLS already succeeded on these clean edges, disable fragmentation
-            // so mobile CGNAT/DPI doesn't drop tiny ClientHello segments; enable frag=1 only on fallback.
-            qp["frag"] = if (plainTlsOk) "0" else "1"
+            val explicitDialMode = (qp["dialMode"] ?: qp["dialmode"] ?: qp["dm"] ?: "").trim()
+            val dialModeActive = explicitDialMode.isNotEmpty() &&
+                !explicitDialMode.equals("off", ignoreCase = true) &&
+                !explicitDialMode.equals("none", ignoreCase = true)
+            // Keep frag=1 when dialMode is active or when plain HTTP-over-TLS probe fell back;
+            // disable frag only when unfragmented HTTP-over-TLS succeeded AND no dialMode is set.
+            qp["frag"] = if (plainTlsOk && !dialModeActive) "0" else "1"
             if (resolvedEdges.isNotEmpty()) {
                 qp["edge"] = resolvedEdges.distinct().joinToString(",")
             }
@@ -274,7 +287,8 @@ object MiliSwarmBridge {
                 effectiveHost
             }
             val frag = parsed.encodedFragment?.let { "#$it" } ?: ""
-            "mili://$user@$hostSpec:443?$encodedQuery$frag"
+            val targetPort = if (parsed.port in 1..65535) parsed.port else 443
+            "mili://$user@$hostSpec:$targetPort?$encodedQuery$frag"
         } catch (_: Throwable) {
             raw
         }

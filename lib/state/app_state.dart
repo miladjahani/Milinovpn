@@ -64,6 +64,9 @@ class AppState extends ChangeNotifier {
   static const _kConcordSubs = 'concordSubscriptions';
   static const _kXraySubs = 'xraySubscriptions';
   static const _kSelectedXraySubNodeId = 'selectedXraySubNodeId';
+  static const _kSingleNodes = 'singleNodesV1';
+  static const _kSelectedMihomoNode = 'selectedMihomoNode';
+  static const _kSelectedConcordNode = 'selectedConcordNode';
   static const _kMultiNodeSavedGroupIds = 'multiNodeSavedGroupIds';
   static const _kMihomoRoutes = 'mihomoRoutes';
   static const _kUiStudio = 'ui_studio_prefs_v1';
@@ -100,7 +103,10 @@ class AppState extends ChangeNotifier {
   /// Concord (Rust core) subscriptions, kept encrypted.
   List<MihomoSubscription> concordSubscriptions = [];
   List<XraySubscription> xraySubscriptions = [];
+  List<ChainProxy> singleNodes = [];
   ChainProxy? selectedXraySubNode;
+  String? selectedMihomoNode;
+  String? selectedConcordNode;
 
   /// The Mihomo engine's routes (AI, streaming, development, social, global),
   /// each with its own node. Not secret: it holds names and domains only.
@@ -751,6 +757,199 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> selectClashNode(String nodeName, {String? groupName}) async {
+    final clean = nodeName.trim();
+    if (clean.isEmpty) return;
+    if (isConcord) {
+      selectedConcordNode = clean;
+      if (_ready) await _prefs.setString(_kSelectedConcordNode, clean);
+    } else {
+      selectedMihomoNode = clean;
+      if (_ready) await _prefs.setString(_kSelectedMihomoNode, clean);
+    }
+    final isAutoGroup = clean.endsWith('-AUTO') ||
+        clean.endsWith('-SMART') ||
+        clean.endsWith('-ACTIVE') ||
+        clean.contains('-AUTO-');
+    final nextMode = isAutoGroup ? MihomoRouteMode.auto : MihomoRouteMode.manual;
+    final targetGroup = groupName != null
+        ? mihomoRoutes.groups.where((r) => r.groupName == groupName).firstOrNull
+        : mihomoRoutes.group('global');
+    if (targetGroup != null) {
+      final updated = mihomoRoutes.update(
+        targetGroup.id,
+        (item) => item.copyWith(mode: nextMode, selected: clean),
+      );
+      await saveMihomoRoutes(updated);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> saveSingleNodes(List<ChainProxy> items) async {
+    singleNodes = List.unmodifiable(items);
+    notifyListeners();
+    try {
+      await _secrets.write(
+        key: _kSingleNodes,
+        value: jsonEncode([for (final n in singleNodes) n.toJson()]),
+      );
+    } catch (_) {}
+  }
+
+  Future<ChainProxy> addSingleNode({
+    required String name,
+    required String link,
+  }) async {
+    final id = 'single_${DateTime.now().microsecondsSinceEpoch}';
+    final cleanName = name.trim().isEmpty ? 'Node ${singleNodes.length + 1}' : name.trim();
+    final node = ChainProxy(id: id, name: cleanName, link: link.trim());
+    await saveSingleNodes([node, ...singleNodes]);
+    return node;
+  }
+
+  Future<void> updateNode(ChainProxy updated, {String? subId}) async {
+    if (subId == null) {
+      final next = [
+        for (final n in singleNodes) n.id == updated.id ? updated : n,
+      ];
+      await saveSingleNodes(next);
+    } else {
+      final nextSubs = [
+        for (final s in xraySubscriptions)
+          if (s.id == subId)
+            s.copyWith(
+              nodes: [for (final n in s.nodes) n.id == updated.id ? updated : n],
+            )
+          else
+            s,
+      ];
+      await saveXraySubscriptions(nextSubs);
+    }
+    if (selectedXraySubNode?.id == updated.id) {
+      selectedXraySubNode = updated;
+      notifyListeners();
+    }
+  }
+
+  Future<void> deleteNode(String nodeId, {String? subId}) async {
+    if (selectedXraySubNode?.id == nodeId) {
+      selectedXraySubNode = null;
+      if (_ready) unawaited(_prefs.remove(_kSelectedXraySubNodeId));
+    }
+    if (subId == null) {
+      await saveSingleNodes(
+        singleNodes.where((n) => n.id != nodeId).toList(growable: false),
+      );
+    } else {
+      final nextSubs = [
+        for (final s in xraySubscriptions)
+          if (s.id == subId)
+            s.copyWith(
+              nodes: s.nodes.where((n) => n.id != nodeId).toList(growable: false),
+            )
+          else
+            s,
+      ];
+      await saveXraySubscriptions(nextSubs);
+    }
+  }
+
+  Future<void> updateXraySubscription(
+    String id, {
+    required String name,
+    required String url,
+  }) async {
+    final next = [
+      for (final s in xraySubscriptions)
+        if (s.id == id)
+          s.copyWith(
+            name: name.trim().isEmpty ? s.name : name.trim(),
+            url: url.trim().isEmpty ? s.url : url.trim(),
+          )
+        else
+          s,
+    ];
+    await saveXraySubscriptions(next);
+  }
+
+  static String protocolLabelFromLink(String link) {
+    final low = link.trim().toLowerCase();
+    if (low.startsWith('mili://')) return 'SWARM';
+    if (low.startsWith('vless://')) return 'VLESS';
+    if (low.startsWith('vmess://')) return 'VMESS';
+    if (low.startsWith('trojan://')) return 'TROJAN';
+    if (low.startsWith('ss://')) return 'SS';
+    if (low.startsWith('hysteria2://') || low.startsWith('hy2://')) return 'HY2';
+    if (low.startsWith('wireguard://') || low.startsWith('wg://') || low.contains('[interface]')) {
+      return 'WG';
+    }
+    if (low.startsWith('socks')) return 'SOCKS';
+    if (low.startsWith('http')) return 'HTTP';
+    return 'NODE';
+  }
+
+  /// Human-readable active core name for dashboard & status bars across all engines.
+  String get activeCoreLabel {
+    if (isAether) return 'Aether';
+    if (isConcord) return 'Concord';
+    if (isMihomo) return 'Mihomo';
+    if (_resolveActiveSwarmUri() != null) return 'MiLi-Swarm';
+    return 'Xray';
+  }
+
+  /// Active selected node name across ALL cores (Xray, Swarm, Mihomo, Concord, Aether).
+  String get activeNodeTitle {
+    if (isAether) return 'Aether · ${device.aetherPreset.toUpperCase()}';
+    if (isClashLike) {
+      final directPick = (isConcord ? selectedConcordNode : selectedMihomoNode)?.trim();
+      if (directPick != null && directPick.isNotEmpty) return directPick;
+      final globalPick = mihomoRoutes.group('global').selected?.trim();
+      final isStale = globalPick != null &&
+          ((!isConcord && globalPick.startsWith('CONCORD-WORKER-')) ||
+              (isConcord && globalPick.startsWith('MILI-WORKER-')));
+      if (globalPick != null && globalPick.isNotEmpty && !isStale) {
+        return globalPick;
+      }
+      final subs = isConcord ? concordSubscriptions : mihomoSubscriptions;
+      if (subs.isNotEmpty) return subs.first.name;
+      return isConcord ? 'Concord' : 'Mihomo';
+    }
+    if (mode == ConnectionMode.node) {
+      final active = selectedXraySubNode ?? nodeChain;
+      if (active != null && active.name.trim().isNotEmpty) return active.name.trim();
+      return 'Direct Node';
+    }
+    if (mode == ConnectionMode.worker) {
+      final w = selected?.deployment;
+      if (w != null) return (w.customDomain ?? w.host).trim();
+      return 'Worker';
+    }
+    return mode.name.toUpperCase();
+  }
+
+  /// Short protocol pill label for the active node across ALL cores.
+  String get activeNodeProtocol {
+    if (isAether) return device.aetherPreset.toUpperCase();
+    if (isConcord) return 'Concord';
+    if (isMihomo) return 'Mihomo';
+    if (mode == ConnectionMode.node) {
+      final active = selectedXraySubNode ?? nodeChain;
+      if (active != null) return protocolLabelFromLink(active.link);
+      return 'NODE';
+    }
+    if (mode == ConnectionMode.worker) {
+      return switch (device.workerProtocol) {
+        'vless_xhttp' => 'XHTTP',
+        'trojan_ws' => 'Trojan',
+        'shadowsocks_ws' => 'SS',
+        'mili_swarm' => 'Swarm',
+        _ => 'VLESS',
+      };
+    }
+    return mode.name.toUpperCase();
+  }
+
   void _pruneStaleProviderInfo() {
     final activeUrls = <String>{
       for (final s in mihomoSubscriptions) s.url,
@@ -1347,16 +1546,36 @@ class AppState extends ChangeNotifier {
       xraySubscriptions = XraySubscription.decodeList(
         await _secrets.read(key: _kXraySubs),
       );
+      final rawSingleNodes = await _secrets.read(key: _kSingleNodes);
+      if (rawSingleNodes != null && rawSingleNodes.trim().isNotEmpty) {
+        final decoded = jsonDecode(rawSingleNodes);
+        if (decoded is List) {
+          singleNodes = List.unmodifiable([
+            for (final item in decoded)
+              if (ChainProxy.parse(item) case final node?) node,
+          ]);
+        }
+      }
+      selectedMihomoNode = _prefs.getString(_kSelectedMihomoNode);
+      selectedConcordNode = _prefs.getString(_kSelectedConcordNode);
       final savedSubNodeId = _prefs.getString(_kSelectedXraySubNodeId);
       if (savedSubNodeId != null && savedSubNodeId.isNotEmpty) {
-        for (final sub in xraySubscriptions) {
-          for (final n in sub.nodes) {
-            if (n.id == savedSubNodeId) {
-              selectedXraySubNode = n;
-              break;
-            }
+        for (final n in singleNodes) {
+          if (n.id == savedSubNodeId) {
+            selectedXraySubNode = n;
+            break;
           }
-          if (selectedXraySubNode != null) break;
+        }
+        if (selectedXraySubNode == null) {
+          for (final sub in xraySubscriptions) {
+            for (final n in sub.nodes) {
+              if (n.id == savedSubNodeId) {
+                selectedXraySubNode = n;
+                break;
+              }
+            }
+            if (selectedXraySubNode != null) break;
+          }
         }
       }
     } catch (_) {
@@ -2529,9 +2748,24 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  String _resolveSwarmDialMode(String domain) {
+    final raw = profile.vless.dialMode.trim();
+    if (raw.isEmpty || raw.toLowerCase() == 'off' || raw.toLowerCase() == 'none') {
+      return '';
+    }
+    if (raw.toLowerCase() == 'auto') {
+      final low = domain.trim().toLowerCase();
+      if (low.endsWith('.pages.dev') || low.endsWith('.workers.dev')) {
+        return 'mili.auto.cf';
+      }
+      return '';
+    }
+    return raw;
+  }
+
   String? _resolveActiveSwarmUri() {
     if (mode == ConnectionMode.node) {
-      final link = nodeChain?.link.trim() ?? '';
+      final link = (selectedXraySubNode ?? nodeChain)?.link.trim() ?? '';
       if (link.toLowerCase().startsWith('mili://')) return link;
       return null;
     }
@@ -2546,8 +2780,9 @@ class AppState extends ChangeNotifier {
         address: domain,
         port: 443,
         sni: domain,
-        edgeIps: const [],
+        edgeIps: profile.vless.cleanIps,
         relayHints: profile.vless.proxyIps,
+        dialMode: _resolveSwarmDialMode(domain),
         remark: 'MiLi-Swarm',
       );
     }

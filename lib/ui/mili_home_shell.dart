@@ -594,24 +594,6 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
     super.dispose();
   }
 
-  String _modeName(ConnectionMode m) => switch (m) {
-    ConnectionMode.worker => MiliLocale.t('ورکر', 'Worker'),
-    ConnectionMode.warp => 'WARP',
-    ConnectionMode.masque => 'MASQUE',
-    ConnectionMode.serverless => MiliLocale.t('سرورلس', 'Serverless'),
-    ConnectionMode.psiphon => MiliLocale.t('سایفون', 'Psiphon'),
-    ConnectionMode.tor => MiliLocale.t('تور', 'Tor'),
-    ConnectionMode.node => MiliLocale.t('نود مستقیم', 'Direct Node'),
-  };
-
-  String _workerProtoLabel(String p) => switch (p) {
-    'vless_xhttp' => 'XHTTP',
-    'trojan_ws' => 'Trojan',
-    'shadowsocks_ws' => 'SS',
-    'mili_swarm' => 'Swarm',
-    _ => 'VLESS',
-  };
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -761,11 +743,15 @@ class _BettboxDashboardTabState extends State<_BettboxDashboardTab> {
                 runSpacing: 8,
                 children: [
                   BettboxChip(
-                    icon: Symbols.alt_route_rounded,
-                    label: state.mode == ConnectionMode.worker
-                        ? '${_modeName(state.mode)} · ${_workerProtoLabel(state.device.workerProtocol)}'
-                        : _modeName(state.mode),
+                    icon: Symbols.hub_rounded,
+                    label: '${state.activeCoreLabel} · ${state.activeNodeTitle}',
                     active: true,
+                    onTap: () => widget.onJumpTab(1),
+                  ),
+                  BettboxChip(
+                    icon: Symbols.alt_route_rounded,
+                    label: state.activeNodeProtocol,
+                    active: false,
                     onTap: () => widget.onJumpTab(1),
                   ),
                   BettboxChip(

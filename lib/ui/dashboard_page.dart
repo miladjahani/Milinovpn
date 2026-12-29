@@ -117,10 +117,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
   };
 
   String _exitLabel(AppState state) {
-    if (state.mode == ConnectionMode.node) {
-      final active = state.selectedXraySubNode ?? state.nodeChain;
-      if (active != null) return active.name;
-      return MiliLocale.t('نود مستقیم', 'Direct node');
+    if (state.isClashLike || state.isAether || state.mode == ConnectionMode.node) {
+      return state.activeNodeTitle;
     }
     if (state.mode == ConnectionMode.worker && state.selected != null) {
       final deployment = state.selected!;
@@ -1612,6 +1610,8 @@ class _ConnectionCard extends StatelessWidget {
         ? 'Concord · ${state.concordSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
         : state.isMihomo
         ? 'Mihomo · ${state.mihomoSubscriptions.length} ${MiliLocale.t('اشتراک', 'subs')}'
+        : state.mode == ConnectionMode.node
+        ? '${state.activeCoreLabel} · ${state.activeNodeProtocol}'
         : state.mode == ConnectionMode.worker
         ? '${modeName(state.mode)} · ${protocolLabel(state.device.workerProtocol)}'
         : modeName(state.mode);
@@ -1932,35 +1932,7 @@ class _ConnectionCard extends StatelessWidget {
                                     'Aether presets & settings',
                                   )
                                 : state.isClashLike
-                                ? () {
-                                    final global = state.mihomoRoutes.group('global');
-                                    final picked = global.selected?.trim();
-                                    final isStaleWorker = picked != null &&
-                                        ((!state.isConcord &&
-                                                picked.startsWith('CONCORD-WORKER-')) ||
-                                            (state.isConcord &&
-                                                picked.startsWith('MILI-WORKER-')));
-                                    if (picked != null &&
-                                        picked.isNotEmpty &&
-                                        !isStaleWorker) {
-                                      return picked;
-                                    }
-                                    final subs = state.isConcord
-                                        ? state.concordSubscriptions
-                                        : state.mihomoSubscriptions;
-                                    final activeCount = subs.length;
-                                    final engineName = state.isConcord ? 'Concord' : 'Mihomo';
-                                    if (activeCount > 0) {
-                                      return MiliLocale.t(
-                                        '$engineName · $activeCount اشتراک فعال',
-                                        '$engineName · $activeCount active sub${activeCount == 1 ? '' : 's'}',
-                                      );
-                                    }
-                                    return MiliLocale.t(
-                                      'اشتراکی اضافه نشده — افزودن ساب',
-                                      'No subscription yet — add sub',
-                                    );
-                                  }()
+                                ? state.activeNodeTitle
                                 : exitLabel(state),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

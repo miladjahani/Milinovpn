@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/mihomo_profile.dart';
-import '../models/mihomo_routes.dart';
 import '../models/settings.dart';
+import '../models/xray_subscription.dart';
+import '../services/proxy_uri.dart';
+import 'node_editor_page.dart';
 import '../services/mihomo_controller.dart';
 import '../services/subscription_http.dart';
 import '../state/app_state.dart';
@@ -307,7 +309,11 @@ class NodesHubTab extends StatefulWidget {
 
 class _NodesHubTabState extends State<NodesHubTab> {
   final TextEditingController _search = TextEditingController();
+  static const _kTabAll = '__all__';
+  static const _kTabSingle = '__single__';
   String _query = '';
+  String _selectedSubTab = _kTabAll;
+  bool _sortByPing = false;
   List<MihomoGroupInfo> _groups = const [];
   String? _selectedGroup;
   bool _loadingGroups = false;
@@ -353,18 +359,22 @@ class _NodesHubTabState extends State<NodesHubTab> {
     });
   }
 
-  Future<void> _pingAllXraySubNodes(AppState state) async {
+  Future<void> _pingAllXraySubNodes(AppState state, {List<ChainProxy>? onlyNodes}) async {
     if (_testingAll) return;
     setState(() => _testingAll = true);
     try {
       if (state.isConnected) {
         unawaited(state.testPing());
       }
+      final source = onlyNodes ??
+          <ChainProxy>[
+            ...state.singleNodes,
+            for (final sub in state.xraySubscriptions) ...sub.nodes,
+          ];
       final targets = <({String id, String host, int port})>[
-        for (final sub in state.xraySubscriptions)
-          for (final node in sub.nodes)
-            if (_chainEndpoint(node.link) case final ep?)
-              (id: node.id, host: ep.host, port: ep.port),
+        for (final node in source)
+          if (_chainEndpoint(node.link) case final ep?)
+            (id: node.id, host: ep.host, port: ep.port),
       ];
       for (int i = 0; i < targets.length; i += 6) {
         if (!mounted) return;
@@ -484,6 +494,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
   /// the user taps the floating Connect button without pre-selecting a node.
   ChainProxy? _bestXraySubNode(AppState state) {
     final all = <ChainProxy>[
+      ...state.singleNodes,
       for (final s in state.xraySubscriptions) ...s.nodes,
     ];
     if (all.isEmpty) return null;
@@ -552,15 +563,46 @@ class _NodesHubTabState extends State<NodesHubTab> {
 
   Future<void> _quickPasteSubscription(BuildContext context, AppState state) async {
     final clip = await Clipboard.getData(Clipboard.kTextPlain);
-    final url = SubscriptionHttp.cleanUrl(clip?.text ?? '');
+    final rawText = (clip?.text ?? '').trim();
     if (!mounted) return;
+    if (rawText.isEmpty) {
+      _showHint(
+        context,
+        MiliLocale.t('کلیپ‌بورد خالی است.', 'Clipboard is empty.'),
+      );
+      return;
+    }
+    // Check if clipboard contains one or more single proxy URIs (vless://, mili://, trojan://, vmess://, ss://, etc.)
+    final parsedSingles = XraySubscription.parseBody(rawText, subId: 'clip');
+    if (parsedSingles.isNotEmpty) {
+      if (state.isAether) await state.setEngine('xray');
+      ChainProxy? firstAdded;
+      for (final n in parsedSingles) {
+        final added = await state.addSingleNode(name: n.name, link: n.link);
+        firstAdded ??= added;
+      }
+      if (!mounted) return;
+      setState(() => _selectedSubTab = _kTabSingle);
+      if (firstAdded != null && state.selectedXraySubNode == null) {
+        await state.selectXraySubNode(firstAdded);
+      }
+      _showHint(
+        context,
+        MiliLocale.t(
+          '${parsedSingles.length} نود تکی از کلیپ‌بورد اضافه شد.',
+          'Imported ${parsedSingles.length} single node(s) from clipboard.',
+        ),
+      );
+      return;
+    }
+    final url = SubscriptionHttp.cleanUrl(rawText);
     final uri = Uri.tryParse(url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') || uri.host.isEmpty) {
       _showHint(
         context,
         MiliLocale.t(
-          'لینک اشتراک معتبری (http/https) در کلیپ‌بورد یافت نشد.',
-          'No valid http/https subscription link found in clipboard.',
+          'لینک اشتراک (http/https) یا کانفیگ معتبری در کلیپ‌بورد یافت نشد.',
+          'No valid subscription URL or proxy URI found in clipboard.',
         ),
       );
       return;
@@ -791,14 +833,14 @@ class _NodesHubTabState extends State<NodesHubTab> {
   }
 
   String? _activeNodeTitle(AppState state) {
-    if (state.isAether) return 'Aether (${state.device.aetherPreset})';
+    if (state.isAether) return state.activeNodeTitle;
     if (state.isClashLike) {
       final activeGroup = _groups
           .where((g) => g.name == _selectedGroup)
           .firstOrNull;
-      return activeGroup?.now;
+      return activeGroup?.now ?? state.activeNodeTitle;
     }
-    return state.selectedXraySubNode?.name;
+    return state.selectedXraySubNode?.name ?? state.nodeChain?.name;
   }
 
   @override
@@ -818,10 +860,11 @@ class _NodesHubTabState extends State<NodesHubTab> {
 
     final cols = design.nodeColumns;
     final dense = cols >= 3;
-    final totalXrayNodes = state.xraySubscriptions.fold<int>(
-      0,
-      (sum, s) => sum + s.nodes.length,
-    );
+    final totalXrayNodes = state.singleNodes.length +
+        state.xraySubscriptions.fold<int>(
+          0,
+          (sum, s) => sum + s.nodes.length,
+        );
     final activeGroup = _groups
         .where((g) => g.name == _selectedGroup)
         .firstOrNull;
@@ -892,9 +935,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     ),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(14),
-                      onTap: () => state.isClashLike
-                          ? _showAddClashSubscriptionDialog(context, state)
-                          : _showAddXraySubscriptionDialog(context, state),
+                      onTap: () => _showAddMenuSheet(context, state),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         child: Row(
@@ -903,7 +944,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                             Icon(Symbols.add_rounded, size: 16, color: scheme.primary),
                             const SizedBox(width: 4),
                             Text(
-                              MiliLocale.t('ساب', 'Sub'),
+                              MiliLocale.t('افزودن', 'Add'),
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
@@ -1366,6 +1407,427 @@ class _NodesHubTabState extends State<NodesHubTab> {
     );
   }
 
+  Future<void> _showAddMenuSheet(BuildContext context, AppState state) async {
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Symbols.content_paste_rounded, color: scheme.primary),
+              title: Text(
+                MiliLocale.t('چسباندن از کلیپ‌بورد (لینک ساب یا نود تکی)', 'Import from clipboard (Sub or Node URI)'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                MiliLocale.t('تشخیص خودکار http/https، VLESS، MiLi-Swarm، Trojan، VMess و SS', 'Auto-detects sub links and single node URIs'),
+                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _quickPasteSubscription(context, state);
+              },
+            ),
+            ListTile(
+              leading: Icon(Symbols.add_circle_outline_rounded, color: scheme.primary),
+              title: Text(
+                MiliLocale.t('افزودن نود تکی (ویرایشگر کامل)', 'Add single node (Full editor)'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              subtitle: Text(
+                MiliLocale.t('ساخت دستی VLESS، MiLi-Swarm، Trojan، VMess، SS و Hysteria2', 'Create VLESS, MiLi-Swarm, Trojan, VMess, SS or Hysteria2'),
+                style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _openNodeEditor(context, state);
+              },
+            ),
+            ListTile(
+              leading: Icon(Symbols.rss_feed_rounded, color: scheme.primary),
+              title: Text(
+                MiliLocale.t('افزودن لینک اشتراک جدید', 'Add subscription URL'),
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                if (state.isClashLike) {
+                  _showAddClashSubscriptionDialog(context, state);
+                } else {
+                  _showAddXraySubscriptionDialog(context, state);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openNodeEditor(
+    BuildContext context,
+    AppState state, {
+    ChainProxy? existing,
+    String? subId,
+  }) async {
+    final res = await Navigator.of(context).push<NodeEditorResult>(
+      MaterialPageRoute(
+        builder: (_) => NodeEditorPage(existing: existing),
+      ),
+    );
+    if (!mounted || res == null) return;
+    if (res.deleted && existing != null) {
+      await state.deleteNode(existing.id, subId: subId);
+      if (mounted) {
+        _showHint(context, MiliLocale.t('نود «${existing.name}» حذف شد.', 'Deleted "${existing.name}".'));
+      }
+      return;
+    }
+    final edited = res.node;
+    if (edited == null) return;
+    if (existing == null) {
+      final created = await state.addSingleNode(name: edited.name, link: edited.link);
+      if (!mounted) return;
+      setState(() => _selectedSubTab = _kTabSingle);
+      await state.selectXraySubNode(created);
+      if (mounted) {
+        _showHint(context, MiliLocale.t('نود «${created.name}» اضافه و انتخاب شد.', 'Added & selected "${created.name}".'));
+      }
+    } else {
+      await state.updateNode(edited, subId: subId);
+      if (mounted) {
+        _showHint(context, MiliLocale.t('تغییرات نود «${edited.name}» ذخیره شد.', 'Saved "${edited.name}".'));
+      }
+    }
+  }
+
+  Future<void> _showEditXraySubDialog(
+    BuildContext context,
+    AppState state,
+    XraySubscription sub,
+  ) async {
+    final nameCtrl = TextEditingController(text: sub.name);
+    final urlCtrl = TextEditingController(text: sub.url);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(MiliLocale.t('ویرایش اشتراک', 'Edit Subscription')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('نام اشتراک', 'Name'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('لینک اشتراک', 'Subscription URL'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MiliLocale.t('ذخیره', 'Save')),
+          ),
+        ],
+      ),
+    );
+    final name = nameCtrl.text.trim();
+    final url = urlCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (!mounted || ok != true) return;
+    await state.updateXraySubscription(sub.id, name: name, url: url);
+    if (mounted) {
+      _showHint(context, MiliLocale.t('اشتراک «$name» ویرایش شد.', 'Updated "$name".'));
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var val = bytes.toDouble();
+    var idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx++;
+    }
+    return '${val.toStringAsFixed(val >= 100 ? 0 : 1)} ${units[idx]}';
+  }
+
+  String _maskEndpoint(String link) {
+    final ep = _chainEndpoint(link);
+    if (ep == null) return '';
+    final h = ep.host;
+    final masked = h.length <= 8
+        ? h
+        : '${h.substring(0, (h.length * 0.65).floor())}***';
+    return '$masked : ${ep.port}';
+  }
+
+  String _nodeTechBadge(String link) {
+    try {
+      final p = ProxyUri.parse(link);
+      if (p.protocol == 'mili') {
+        final mode = (p['mode'] ?? 'fast').toLowerCase();
+        final dm = (p['dialMode'] ?? p['dm'] ?? '').trim();
+        return dm.isNotEmpty ? 'SWARM / $mode / dialMode' : 'SWARM / $mode';
+      }
+      final net = (p['type'] ?? '').toLowerCase();
+      final sec = (p['security'] ?? '').toLowerCase();
+      final parts = <String>[
+        p.protocol.toUpperCase(),
+        if (net.isNotEmpty) net,
+        if (sec.isNotEmpty && sec != 'none') sec,
+      ];
+      return parts.join(' / ');
+    } catch (_) {
+      return _chainProtocol(link);
+    }
+  }
+
+  Future<void> _selectAndMaybeSwitchXrayNode(
+    BuildContext context,
+    AppState state,
+    ChainProxy node,
+  ) async {
+    await state.selectXraySubNode(node);
+    if (!mounted) return;
+    if (state.isConnected && !state.isAether) {
+      _showHint(
+        context,
+        MiliLocale.t(
+          'در حال جابه‌جایی به «${node.name}»…',
+          'Switching to "${node.name}"…',
+        ),
+      );
+      await state.reconnect();
+    } else {
+      _showHint(
+        context,
+        MiliLocale.t(
+          'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+          'Selected "${node.name}" — tap Connect',
+        ),
+      );
+    }
+  }
+
+  Widget _buildArasNodeCard(
+    BuildContext context,
+    AppState state, {
+    required ChainProxy node,
+    required String? subId,
+    required bool selected,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final ping = _xrayPings[node.id] ?? (selected ? state.pingMs : null);
+    final testing = _pingingXray.contains(node.id);
+    final code = inferCountryFromNodeName(node.name);
+    final endpoint = _maskEndpoint(node.link);
+    final techBadge = _nodeTechBadge(node.link);
+    final pingColor = (ping == null || ping <= 0)
+        ? scheme.onSurfaceVariant
+        : (ping < 500
+            ? const Color(0xFF2EAD68)
+            : (ping < 1000 ? const Color(0xFFD9952B) : const Color(0xFFD95850)));
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: selected
+            ? Color.alphaBlend(scheme.primary.withValues(alpha: 0.14), design.cardBg)
+            : design.cardBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: selected ? scheme.primary.withValues(alpha: 0.72) : design.cardBorder,
+          width: selected ? 1.5 : 0.9,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            if (design.haptics) HapticFeedback.selectionClick();
+            _selectAndMaybeSwitchXrayNode(context, state, node);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Left/Start info column (Title, masked host:port, protocol pill)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (code != null) ...[
+                            CountryFlagBadge.small(countryCode: code),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              node.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: selected ? FontWeight.w900 : FontWeight.w800,
+                                color: selected ? scheme.primary : scheme.onSurface,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (endpoint.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          endpoint,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              techBadge,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (testing)
+                            SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: scheme.primary,
+                              ),
+                            )
+                          else if (ping != null && ping > 0)
+                            Text(
+                              '$ping ms',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: pingColor,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                // ArasClient Action Icons (Ping, Share/Copy, Edit, Delete)
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          tooltip: MiliLocale.t('کپی لینک', 'Copy URI'),
+                          icon: const Icon(Symbols.share_rounded, size: 17),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: node.link));
+                            _showHint(context, MiliLocale.t('لینک نود کپی شد.', 'Node URI copied.'));
+                          },
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          tooltip: MiliLocale.t('ویرایش نود', 'Edit node'),
+                          icon: const Icon(Symbols.edit_rounded, size: 17),
+                          onPressed: () => _openNodeEditor(
+                            context,
+                            state,
+                            existing: node,
+                            subId: subId,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          tooltip: MiliLocale.t('حذف نود', 'Delete node'),
+                          icon: Icon(Symbols.delete_outline_rounded, size: 17, color: scheme.error),
+                          onPressed: () async {
+                            await state.deleteNode(node.id, subId: subId);
+                            if (mounted) {
+                              _showHint(context, MiliLocale.t('نود «${node.name}» حذف شد.', 'Deleted "${node.name}".'));
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
+                      tooltip: MiliLocale.t('تست پینگ', 'Test ping'),
+                      icon: Icon(Symbols.speed_rounded, size: 18, color: const Color(0xFFD9952B)),
+                      onPressed: () {
+                        final ep = _chainEndpoint(node.link);
+                        if (ep != null) _pingXrayKey(node.id, ep.host, ep.port);
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _buildXraySubscriptionBody(
     BuildContext context,
     AppState state,
@@ -1373,162 +1835,299 @@ class _NodesHubTabState extends State<NodesHubTab> {
     bool dense,
   ) {
     final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
     final subs = state.xraySubscriptions;
+    final singles = state.singleNodes;
+
+    // Reset tab selection cleanly if selected subscription was deleted
+    final activeSub = subs.where((s) => s.id == _selectedSubTab).firstOrNull;
+    if (_selectedSubTab != _kTabAll && _selectedSubTab != _kTabSingle && activeSub == null) {
+      _selectedSubTab = subs.isNotEmpty ? subs.first.id : _kTabAll;
+    }
+
+    final totalAll = singles.length + subs.fold<int>(0, (acc, s) => acc + s.nodes.length);
+
+    // Collect visible (node, subId) pairs for the active horizontal tab
+    final entries = <({ChainProxy node, String? subId})>[
+      if (_selectedSubTab == _kTabAll || _selectedSubTab == _kTabSingle)
+        for (final n in singles) (node: n, subId: null),
+      if (_selectedSubTab == _kTabAll)
+        for (final sub in subs)
+          for (final n in sub.nodes) (node: n, subId: sub.id)
+      else if (activeSub != null)
+        for (final n in activeSub.nodes) (node: n, subId: activeSub.id),
+    ];
+
+    final filtered = entries.where((e) {
+      if (_query.isEmpty) return true;
+      final hay = '${e.node.name} ${_nodeTechBadge(e.node.link)} ${e.node.link}'.toLowerCase();
+      return hay.contains(_query);
+    }).toList();
+
+    if (_sortByPing) {
+      filtered.sort((a, b) {
+        final pa = _xrayPings[a.node.id] ?? 999999;
+        final pb = _xrayPings[b.node.id] ?? 999999;
+        return pa.compareTo(pb);
+      });
+    }
 
     return [
-      // Focused Subscription Action Strip
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            ActionChip(
-              backgroundColor: scheme.primaryContainer,
-              side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
-              avatar: Icon(Symbols.add_link_rounded, size: 16, color: scheme.primary),
-              label: Text(
-                MiliLocale.t('افزودن ساب', 'Add Sub'),
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: scheme.primary,
+      // 1. Horizontal Scrollable Subscription Tabs (ArasClient style — NEVER stacked vertically)
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        decoration: BoxDecoration(
+          color: design.cardBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: design.cardBorder),
+        ),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _FilterPill(
+                label: '${MiliLocale.t("همه", "All")} ($totalAll)',
+                selected: _selectedSubTab == _kTabAll,
+                onTap: () => setState(() => _selectedSubTab = _kTabAll),
+              ),
+              const SizedBox(width: 6),
+              _FilterPill(
+                label: '${MiliLocale.t("نودهای تکی", "Single Nodes")} (${singles.length})',
+                selected: _selectedSubTab == _kTabSingle,
+                onTap: () => setState(() => _selectedSubTab = _kTabSingle),
+              ),
+              for (final sub in subs) ...[
+                const SizedBox(width: 6),
+                _FilterPill(
+                  label: '${sub.name} (${sub.nodes.length})',
+                  selected: _selectedSubTab == sub.id,
+                  onTap: () => setState(() => _selectedSubTab = sub.id),
                 ),
-              ),
-              onPressed: () => _showAddXraySubscriptionDialog(context, state),
-            ),
-            const SizedBox(width: 7),
-            ActionChip(
-              avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
-              label: Text(
-                MiliLocale.t('چسباندن سریع', 'Quick Paste'),
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              onPressed: () => _quickPasteSubscription(context, state),
-            ),
-            if (subs.isNotEmpty) ...[
-              const SizedBox(width: 7),
-              ActionChip(
-                avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
-                label: Text(
-                  MiliLocale.t('بروزرسانی همه', 'Refresh All'),
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                ),
-                onPressed: () async {
-                  await state.refreshXraySubscriptions();
-                  if (mounted) {
-                    _showHint(
-                      context,
-                      MiliLocale.t('اشتراک‌ها بروزرسانی شدند.', 'Subscriptions refreshed.'),
-                    );
-                  }
-                },
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 10),
 
-      if (subs.isEmpty)
+      // 2. ArasClient-Style Active Subscription Header + Action Toolbar
+      if (activeSub != null)
+        BentoSurface(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Symbols.rss_feed_rounded, size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      activeSub.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  Text(
+                    activeSub.totalBytes != null && activeSub.totalBytes! > 0
+                        ? '${_formatBytes(activeSub.usedBytes)} / ${_formatBytes(activeSub.totalBytes!)}'
+                        : (activeSub.usedBytes > 0
+                            ? '${_formatBytes(activeSub.usedBytes)} · ${MiliLocale.t("نامحدود", "Unlimited")}'
+                            : '${activeSub.nodes.length} ${MiliLocale.t("نود", "nodes")}'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              if (activeSub.usageFraction != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: activeSub.usageFraction,
+                    minHeight: 5,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  IconButton(
+                    tooltip: MiliLocale.t('بروزرسانی ساب', 'Refresh sub'),
+                    icon: const Icon(Symbols.refresh_rounded, size: 20),
+                    onPressed: () async {
+                      await state.refreshXraySubscriptions(id: activeSub.id);
+                      if (mounted) {
+                        _showHint(context, MiliLocale.t('اشتراک بروزرسانی شد.', 'Subscription refreshed.'));
+                      }
+                    },
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('ویرایش ساب', 'Edit sub'),
+                    icon: const Icon(Symbols.edit_rounded, size: 20, color: Color(0xFF2EAD68)),
+                    onPressed: () => _showEditXraySubDialog(context, state, activeSub),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('تست پینگ همه نودها', 'Ping all nodes'),
+                    icon: const Icon(Symbols.speed_rounded, size: 20, color: Color(0xFFD9952B)),
+                    onPressed: _testingAll
+                        ? null
+                        : () => _pingAllXraySubNodes(state, onlyNodes: activeSub.nodes),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('مرتب‌سازی بر اساس پینگ', 'Sort by ping'),
+                    icon: Icon(
+                      Symbols.filter_list_rounded,
+                      size: 20,
+                      color: _sortByPing ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                    onPressed: () => setState(() => _sortByPing = !_sortByPing),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('کپی لینک ساب', 'Copy sub URL'),
+                    icon: const Icon(Symbols.content_copy_rounded, size: 19),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: activeSub.url));
+                      _showHint(context, MiliLocale.t('لینک اشتراک کپی شد.', 'Subscription URL copied.'));
+                    },
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('حذف ساب', 'Delete sub'),
+                    icon: Icon(Symbols.delete_outline_rounded, size: 20, color: scheme.error),
+                    onPressed: () async {
+                      await state.removeXraySubscription(activeSub.id);
+                      if (mounted) {
+                        setState(() => _selectedSubTab = _kTabAll);
+                        _showHint(context, MiliLocale.t('اشتراک حذف شد.', 'Subscription deleted.'));
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        )
+      else
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ActionChip(
+                backgroundColor: scheme.primaryContainer,
+                side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+                avatar: Icon(Symbols.add_rounded, size: 16, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('افزودن نود تکی', 'Add Single Node'),
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: scheme.primary),
+                ),
+                onPressed: () => _openNodeEditor(context, state),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('چسباندن سریع', 'Quick Paste'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => _quickPasteSubscription(context, state),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(
+                  Symbols.sort_rounded,
+                  size: 15,
+                  color: _sortByPing ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                label: Text(
+                  _sortByPing
+                      ? MiliLocale.t('مرتب: پینگ', 'Sort: Ping')
+                      : MiliLocale.t('مرتب‌سازی پینگ', 'Sort Ping'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => setState(() => _sortByPing = !_sortByPing),
+              ),
+              if (subs.isNotEmpty) ...[
+                const SizedBox(width: 7),
+                ActionChip(
+                  avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
+                  label: Text(
+                    MiliLocale.t('بروزرسانی ساب‌ها', 'Refresh Subs'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () async {
+                    await state.refreshXraySubscriptions();
+                    if (mounted) {
+                      _showHint(context, MiliLocale.t('اشتراک‌ها بروزرسانی شدند.', 'Subscriptions refreshed.'));
+                    }
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      const SizedBox(height: 10),
+
+      // 3. Node List / Grid for the Selected Tab
+      if (totalAll == 0)
         _buildGuidedEmptyState(
           context,
           state,
-          engineLabel: 'Xray',
-          onAdd: () => _showAddXraySubscriptionDialog(context, state),
+          engineLabel: 'Xray / Swarm',
+          onAdd: () => _showAddMenuSheet(context, state),
         )
+      else if (filtered.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Center(
+            child: Text(
+              _selectedSubTab == _kTabSingle
+                  ? MiliLocale.t('هنوز نود تکی اضافه نشده — از دکمه «افزودن» استفاده کنید.', 'No single nodes yet — tap Add above.')
+                  : MiliLocale.t('نودی با این جستجو یافت نشد.', 'No matching nodes.'),
+              style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+            ),
+          ),
+        )
+      else if (cols == 1)
+        for (final entry in filtered)
+          _buildArasNodeCard(
+            context,
+            state,
+            node: entry.node,
+            subId: entry.subId,
+            selected: state.selectedXraySubNode?.id == entry.node.id,
+          )
       else
-        for (final xsub in subs) ...[
-          BentoSectionLabel(
-            '${xsub.name} (${xsub.nodes.length})',
-            icon: Symbols.rss_feed_rounded,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: MiliLocale.t('بروزرسانی', 'Refresh'),
-                  icon: const Icon(Symbols.refresh_rounded, size: 18),
-                  onPressed: () => state.refreshXraySubscriptions(id: xsub.id),
+        _buildResponsiveGrid(
+          cols: cols,
+          children: [
+            for (final entry in filtered)
+              CompactNodeCard(
+                title: entry.node.name,
+                protocol: _chainProtocol(entry.node.link),
+                selected: state.selectedXraySubNode?.id == entry.node.id,
+                pingMs: _xrayPings[entry.node.id] ??
+                    (state.selectedXraySubNode?.id == entry.node.id ? state.pingMs : null),
+                testing: _pingingXray.contains(entry.node.id),
+                dense: dense,
+                onTap: () => _selectAndMaybeSwitchXrayNode(context, state, entry.node),
+                onLongPress: () => _openNodeEditor(
+                  context,
+                  state,
+                  existing: entry.node,
+                  subId: entry.subId,
                 ),
-                IconButton(
-                  tooltip: MiliLocale.t('حذف', 'Delete'),
-                  icon: Icon(Symbols.delete_outline_rounded, size: 18, color: scheme.error),
-                  onPressed: () => state.removeXraySubscription(xsub.id),
-                ),
-              ],
-            ),
-          ),
-          if (xsub.usageFraction != null) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(99),
-                child: LinearProgressIndicator(
-                  value: xsub.usageFraction,
-                  minHeight: 5,
-                ),
+                onPingTap: () {
+                  final ep = _chainEndpoint(entry.node.link);
+                  if (ep != null) _pingXrayKey(entry.node.id, ep.host, ep.port);
+                },
               ),
-            ),
           ],
-          Builder(
-            builder: (_) {
-              final visibleNodes = xsub.nodes.where((n) {
-                if (_query.isEmpty) return true;
-                final hay = '${n.name} ${_chainProtocol(n.link)}'.toLowerCase();
-                return hay.contains(_query);
-              }).toList();
-              if (visibleNodes.isEmpty) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    MiliLocale.t('نودی با این جستجو یافت نشد.', 'No matching nodes.'),
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                  ),
-                );
-              }
-              return _buildResponsiveGrid(
-                cols: cols,
-                children: [
-                  for (final node in visibleNodes)
-                    CompactNodeCard(
-                      title: node.name,
-                      protocol: _chainProtocol(node.link),
-                      selected: state.selectedXraySubNode?.id == node.id,
-                      pingMs: _xrayPings[node.id] ??
-                          (state.selectedXraySubNode?.id == node.id ? state.pingMs : null),
-                      testing: _pingingXray.contains(node.id),
-                      dense: dense,
-                      onTap: () async {
-                        await state.selectXraySubNode(node);
-                        if (!mounted) return;
-                        if (state.isConnected && !state.isAether) {
-                          _showHint(
-                            context,
-                            MiliLocale.t(
-                              'در حال جابه‌جایی به «${node.name}»…',
-                              'Switching to "${node.name}"…',
-                            ),
-                          );
-                          await state.reconnect();
-                        } else {
-                          _showHint(
-                            context,
-                            MiliLocale.t(
-                              'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
-                              'Selected "${node.name}" — tap Connect',
-                            ),
-                          );
-                        }
-                      },
-                      onPingTap: () {
-                        final ep = _chainEndpoint(node.link);
-                        if (ep != null) _pingXrayKey(node.id, ep.host, ep.port);
-                      },
-                    ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 12),
-        ],
+        ),
     ];
   }
 
@@ -1704,31 +2303,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 dense: dense,
                 onTap: () async {
                   if (_selectedGroup == null) return;
-                  final isAutoGroup = node.name.endsWith('-AUTO') ||
-                      node.name.endsWith('-SMART') ||
-                      node.name.endsWith('-ACTIVE') ||
-                      node.name.contains('-AUTO-');
-                  final nextMode = isAutoGroup
-                      ? MihomoRouteMode.auto
-                      : MihomoRouteMode.manual;
-                  final matchingRoute = state.mihomoRoutes.groups
-                      .where((r) => r.groupName == _selectedGroup)
-                      .firstOrNull;
+                  await state.selectClashNode(node.name, groupName: _selectedGroup);
                   if (state.isConnected && state.isClashLike) {
                     final ok = await MihomoController.select(
                       _selectedGroup!,
                       node.name,
                     );
-                    if (matchingRoute != null) {
-                      final updated = state.mihomoRoutes.update(
-                        matchingRoute.id,
-                        (item) => item.copyWith(
-                          mode: nextMode,
-                          selected: node.name,
-                        ),
-                      );
-                      await state.saveMihomoRoutes(updated);
-                    }
                     if (ok && mounted) {
                       await _loadClashGroups(silent: true);
                       _showHint(
@@ -1736,15 +2316,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                         MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
                       );
                     }
-                  } else if (matchingRoute != null) {
-                    final updated = state.mihomoRoutes.update(
-                      matchingRoute.id,
-                      (item) => item.copyWith(
-                        mode: nextMode,
-                        selected: node.name,
-                      ),
-                    );
-                    await state.saveMihomoRoutes(updated);
+                  } else {
                     await _loadClashGroups(silent: true);
                     if (mounted) {
                       _showHint(

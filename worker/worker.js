@@ -1432,10 +1432,23 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
             cancel() { cleanup(); },
         });
 
-        const tryDial = async (host, port) => {
+        const tryDial = async (host, port, timeoutMs = 4500) => {
             const s = dialTcp(host, port);
-            await s.opened;
-            return s;
+            let timer = null;
+            try {
+                await Promise.race([
+                    s.opened,
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => reject(new Error('dial_timeout')), timeoutMs);
+                    }),
+                ]);
+                return s;
+            } catch (e) {
+                try { s.close?.().catch(() => {}); } catch {}
+                throw e;
+            } finally {
+                if (timer !== null) clearTimeout(timer);
+            }
         };
 
         try {
@@ -1445,7 +1458,7 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
                 let lastErr = null;
                 for (const fb of fbList) {
                     try {
-                        remote = await tryDial(fb.host, fb.port);
+                        remote = await tryDial(fb.host, fb.port, 2500);
                         lastErr = null;
                         break;
                     } catch (e) { lastErr = e; }
@@ -1459,7 +1472,7 @@ async function tryHandleSwarmChannel(request, settings, ctx) {
                     let lastErr = null;
                     for (const fb of fbList) {
                         try {
-                            remote = await tryDial(fb.host, fb.port);
+                            remote = await tryDial(fb.host, fb.port, 2500);
                             lastErr = null;
                             break;
                         } catch (e) { lastErr = e; }
