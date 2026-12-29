@@ -193,11 +193,12 @@ class MihomoConfigBuilder {
     final ownYaml = '${connection?.toYaml() ?? ''}${SubscriptionParser.renderYaml(inlinedNodes)}';
     final proxiesSection = ownYaml.trim().isEmpty ? '' : 'proxies:\n$ownYaml';
 
-    // FlClash-standard TUN DNS: always enable fake-ip on both Android and Windows TUN.
-    const dns = '''
+    // Reliable Iran/Global TUN DNS: plain IPv4 bootstrap + proxy-server-nameserver
+    // so Worker/Proxy domains resolve immediately without blocked DoH deadlocks.
+    final dns = '''
 dns:
   enable: true
-  ipv6: true
+  ipv6: ${desktopTun ? ipv6 : false}
   respect-rules: false
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
@@ -210,18 +211,18 @@ dns:
   default-nameserver:
     - 1.1.1.1
     - 8.8.8.8
-    - 223.5.5.5
+    - 178.22.122.100
+    - 10.202.10.202
   proxy-server-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://1.1.1.1/dns-query
     - 1.1.1.1
     - 8.8.8.8
-    - 223.5.5.5
+    - 178.22.122.100
+    - 10.202.10.202
   nameserver:
+    - 1.1.1.1
+    - 8.8.8.8
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
-    - 1.1.1.1
-    - 8.8.8.8
 ''';
 
     final tun = desktopTun

@@ -489,6 +489,7 @@ class ConcordConnection {
   }
 
 
+
   static String? _resolveDialMode(String setting, {required String host, required String sni}) {
     final mode = setting.trim();
     if (mode.isEmpty || mode.toLowerCase() == 'off') return null;
@@ -1062,24 +1063,24 @@ class ConcordConfigBuilder {
         }
       }
     }
-    for (final fallbackDefault in const ['1.1.1.1', '8.8.8.8', '223.5.5.5']) {
+    for (final fallbackDefault in const ['1.1.1.1', '8.8.8.8', '178.22.122.100', '10.202.10.202']) {
       if (!defaultNs.contains(fallbackDefault)) defaultNs.add(fallbackDefault);
     }
     for (final fallbackNs in const [
-      'https://1.1.1.1/dns-query',
-      'https://8.8.8.8/dns-query',
       '1.1.1.1',
       '8.8.8.8',
+      'https://1.1.1.1/dns-query',
+      'https://8.8.8.8/dns-query',
     ]) {
       if (!nameservers.contains(fallbackNs)) nameservers.add(fallbackNs);
     }
 
-    // FlClash-standard TUN DNS: always enable fake-ip so Android/Windows TUN
-    // intercepts domain lookups cleanly without leaking or deadlocking.
+    // Reliable Iran/Global TUN DNS: plain IPv4 bootstrap + proxy-server-nameserver
+    // so Worker/Proxy domains resolve immediately without blocked DoH deadlocks.
     final dnsBuf = StringBuffer()
       ..writeln('dns:')
       ..writeln('  enable: true')
-      ..writeln('  ipv6: $ipv6')
+      ..writeln('  ipv6: ${desktopTun ? ipv6 : false}')
       ..writeln('  respect-rules: false')
       ..writeln('  enhanced-mode: fake-ip')
       ..writeln('  fake-ip-range: 198.18.0.1/16')
@@ -1094,9 +1095,7 @@ class ConcordConfigBuilder {
       dnsBuf.writeln('    - ${_yaml(ns)}');
     }
     dnsBuf.writeln('  proxy-server-nameserver:');
-    dnsBuf.writeln('    - https://223.5.5.5/dns-query');
-    dnsBuf.writeln('    - https://1.1.1.1/dns-query');
-    for (final ns in defaultNs.take(3)) {
+    for (final ns in defaultNs.take(4)) {
       dnsBuf.writeln('    - ${_yaml(ns)}');
     }
     dnsBuf.writeln('  nameserver:');

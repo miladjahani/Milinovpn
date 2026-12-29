@@ -411,6 +411,7 @@ class MihomoConnection {
   // region chain proxies
 
 
+
   static String? _resolveDialMode(String setting, {required String host, required String sni}) {
     final mode = setting.trim();
     if (mode.isEmpty || mode.toLowerCase() == 'off') return null;

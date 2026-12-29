@@ -579,7 +579,7 @@ class VlessSettings {
     this.fallbackUrl,
     this.placement = 'auto',
     this.placementRegion = 'gcp:us-east4',
-    this.dialMode = 'auto',
+    this.dialMode = 'off',
   });
 
   static VlessSettings parse(Object? v) {

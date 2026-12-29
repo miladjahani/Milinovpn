@@ -12,6 +12,7 @@ import '../services/proxy_uri.dart';
 import 'node_editor_page.dart';
 import '../services/mihomo_controller.dart';
 import '../services/subscription_http.dart';
+import '../services/subscription_parser.dart';
 import '../state/app_state.dart';
 import 'concord_page.dart';
 import 'country_flag.dart';
@@ -314,6 +315,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
   static const _kTabSingle = '__single__';
   String _query = '';
   String _selectedSubTab = _kTabAll;
+  String _selectedClashTab = _kTabAll;
   bool _sortByPing = false;
   List<MihomoGroupInfo> _groups = const [];
   String? _selectedGroup;
@@ -1641,6 +1643,70 @@ class _NodesHubTabState extends State<NodesHubTab> {
     }
   }
 
+  Future<void> _showEditClashSubDialog(
+    BuildContext context,
+    AppState state,
+    MihomoSubscription sub,
+  ) async {
+    final nameCtrl = TextEditingController(text: sub.name);
+    final urlCtrl = TextEditingController(text: sub.url);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(MiliLocale.t('ویرایش اشتراک', 'Edit Subscription')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('نام اشتراک', 'Name'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: urlCtrl,
+              keyboardType: TextInputType.url,
+              decoration: InputDecoration(
+                labelText: MiliLocale.t('لینک اشتراک', 'Subscription URL'),
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MiliLocale.t('ذخیره', 'Save')),
+          ),
+        ],
+      ),
+    );
+    final name = nameCtrl.text.trim();
+    final url = urlCtrl.text.trim();
+    nameCtrl.dispose();
+    urlCtrl.dispose();
+    if (ok != true) return;
+    await state.updateClashSubscription(
+      sub.id,
+      name: name,
+      url: url,
+      isConcord: state.isConcord,
+    );
+    await state.refreshMihomoProviderInfo();
+    await _loadClashGroups(silent: true);
+    if (mounted) {
+      _showHint(context, MiliLocale.t('اشتراک ذخیره شد.', 'Subscription updated.'));
+    }
+  }
+
   Widget _buildArasNodeCard(
     BuildContext context,
     AppState state, {
@@ -2193,6 +2259,192 @@ class _NodesHubTabState extends State<NodesHubTab> {
     ];
   }
 
+  Widget _buildArasClashNodeCard(
+    BuildContext context,
+    AppState state, {
+    required MihomoNodeInfo node,
+    required String engineName,
+    required bool selected,
+    required String targetGroup,
+    ParsedSubNode? parsedMeta,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final design = MiliDesignTheme.of(context);
+    final ping = (node.delay != null && node.delay! > 0)
+        ? node.delay
+        : _clashPings[node.name];
+    final testing = _pingingClash.contains(node.name);
+    final country = inferCountryFromNodeName(node.name);
+    final proto = node.name == 'DIRECT'
+        ? 'DIRECT'
+        : node.name == 'REJECT'
+        ? 'BLOCK'
+        : (parsedMeta?.protocol.isNotEmpty == true
+            ? parsedMeta!.protocol.toUpperCase()
+            : engineName.toUpperCase());
+    final endpoint = parsedMeta != null && parsedMeta.server.isNotEmpty
+        ? '${parsedMeta.server}:${parsedMeta.port}'
+        : '';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: selected
+            ? scheme.primaryContainer.withValues(alpha: 0.45)
+            : design.cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: selected ? scheme.primary : design.cardBorder,
+            width: selected ? 1.8 : 1.0,
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () async {
+            await state.selectClashNode(node.name, groupName: targetGroup);
+            if (state.isConnected && state.isClashLike) {
+              final ok = await MihomoController.select(targetGroup, node.name);
+              if (ok && mounted) {
+                await _loadClashGroups(silent: true);
+                _showHint(
+                  context,
+                  MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
+                );
+              }
+            } else {
+              await _loadClashGroups(silent: true);
+              if (mounted) {
+                _showHint(
+                  context,
+                  MiliLocale.t(
+                    'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+                    'Selected "${node.name}" — tap Connect',
+                  ),
+                );
+              }
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (country != null) ...[
+                      CountryFlagBadge(code: country, size: 18),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        node.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                          color: selected ? scheme.primary : scheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (testing)
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.primary,
+                        ),
+                      )
+                    else if (ping != null && ping > 0)
+                      Text(
+                        '$ping ms',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: ping < 250
+                              ? design.toneGreen
+                              : (ping < 600
+                                  ? const Color(0xFFD9952B)
+                                  : scheme.error),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        proto,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    ),
+                    if (endpoint.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          endpoint,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
+                      tooltip: MiliLocale.t('کپی مشخصات نود', 'Copy node info'),
+                      icon: const Icon(Symbols.content_copy_rounded, size: 17),
+                      onPressed: () {
+                        final copyText = parsedMeta != null
+                            ? '${node.name} | ${parsedMeta.protocol} | ${parsedMeta.server}:${parsedMeta.port}'
+                            : node.name;
+                        Clipboard.setData(ClipboardData(text: copyText));
+                        _showHint(
+                          context,
+                          MiliLocale.t('مشخصات نود کپی شد.', 'Node info copied.'),
+                        );
+                      },
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 28),
+                      tooltip: MiliLocale.t('تست پینگ', 'Test ping'),
+                      icon: const Icon(Symbols.speed_rounded, size: 18, color: Color(0xFFD9952B)),
+                      onPressed: _testingAll
+                          ? null
+                          : () => state.isConnected
+                              ? _testActiveGroup()
+                              : _pingClashNode(state, node.name),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   List<Widget> _buildClashBody(
     BuildContext context,
     AppState state,
@@ -2202,203 +2454,526 @@ class _NodesHubTabState extends State<NodesHubTab> {
     final scheme = Theme.of(context).colorScheme;
     final design = MiliDesignTheme.of(context);
     final engineName = state.isConcord ? 'Concord' : 'Mihomo';
-    final subsCount = state.isConcord
-        ? state.concordSubscriptions.length
-        : state.mihomoSubscriptions.length;
+    final subs = state.isConcord
+        ? state.concordSubscriptions
+        : state.mihomoSubscriptions;
+    final subsCount = subs.length;
+    final wizards = state.wizardNodes;
+    final singles = state.singleNodes;
+
+    // Reset tab selection cleanly if selected subscription was deleted
+    final activeSub = subs.where((sub) => sub.id == _selectedClashTab).firstOrNull;
+    if (_selectedClashTab != _kTabAll &&
+        _selectedClashTab != _kTabWizard &&
+        _selectedClashTab != _kTabSingle &&
+        activeSub == null) {
+      _selectedClashTab = _kTabAll;
+    }
 
     final activeGroup = _groups
         .where((g) => g.name == _selectedGroup)
         .firstOrNull;
-    final nodes = (activeGroup?.nodes ?? const <MihomoNodeInfo>[]).where((n) {
+
+    // Build visible Clash nodes: when a specific subscription tab is selected,
+    // filter to that subscription's parsed nodes (if cached) or fall back to activeGroup.
+    final List<ParsedSubNode> cachedForActiveSub = activeSub != null
+        ? (state.cachedSubNodes[activeSub.url] ?? const <ParsedSubNode>[])
+        : const <ParsedSubNode>[];
+    final cachedSubNames = {for (final n in cachedForActiveSub) n.name};
+
+    List<MihomoNodeInfo> clashNodes;
+    if (activeSub != null && cachedForActiveSub.isNotEmpty) {
+      final liveByName = {
+        for (final n in (activeGroup?.nodes ?? const <MihomoNodeInfo>[])) n.name: n,
+      };
+      clashNodes = [
+        for (final cn in cachedForActiveSub)
+          liveByName[cn.name] ?? MihomoNodeInfo(cn.name, null),
+      ];
+    } else if (activeSub != null && cachedSubNames.isNotEmpty) {
+      clashNodes = (activeGroup?.nodes ?? const <MihomoNodeInfo>[])
+          .where((n) => cachedSubNames.contains(n.name))
+          .toList();
+    } else {
+      clashNodes = (activeGroup?.nodes ?? const <MihomoNodeInfo>[]).toList();
+    }
+
+    clashNodes = clashNodes.where((n) {
       if (_query.isEmpty) return true;
       return n.name.toLowerCase().contains(_query);
     }).toList();
 
-    return [
-      // Focused Subscription & Routing Action Strip
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            ActionChip(
-              backgroundColor: scheme.primaryContainer,
-              side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
-              avatar: Icon(Symbols.add_link_rounded, size: 16, color: scheme.primary),
-              label: Text(
-                MiliLocale.t('افزودن ساب', 'Add Sub'),
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w800,
-                  color: scheme.primary,
-                ),
-              ),
-              onPressed: () => _showAddClashSubscriptionDialog(context, state),
-            ),
-            const SizedBox(width: 7),
-            ActionChip(
-              avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
-              label: Text(
-                MiliLocale.t('چسباندن سریع', 'Quick Paste'),
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              onPressed: () => _quickPasteSubscription(context, state),
-            ),
-            const SizedBox(width: 7),
-            ActionChip(
-              avatar: Icon(Symbols.subscriptions_rounded, size: 15, color: scheme.primary),
-              label: Text(
-                '${MiliLocale.t('اشتراک‌ها', 'Subs')} ($subsCount)',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => state.isConcord
-                      ? const ConcordPage()
-                      : const MihomoPage(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 7),
-            ActionChip(
-              avatar: Icon(Symbols.alt_route_rounded, size: 15, color: design.toneTeal),
-              label: Text(
-                MiliLocale.t('مسیریابی چندنوده', 'Multi-Node Routes'),
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const MihomoRoutesPage()),
-              ),
-            ),
-            const SizedBox(width: 7),
-            ActionChip(
-              avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
-              label: Text(
-                MiliLocale.t('بروزرسانی', 'Refresh'),
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-              ),
-              onPressed: _loadingGroups
-                  ? null
-                  : () async {
-                      await state.refreshMihomoProviderInfo();
-                      await _loadClashGroups();
-                    },
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 10),
+    if (_sortByPing) {
+      clashNodes.sort((a, b) {
+        final pa = (a.delay != null && a.delay! > 0)
+            ? a.delay!
+            : (_clashPings[a.name] ?? 999999);
+        final pb = (b.delay != null && b.delay! > 0)
+            ? b.delay!
+            : (_clashPings[b.name] ?? 999999);
+        return pa.compareTo(pb);
+      });
+    }
 
-      // Proxy group pills (e.g. MILI, MILI-AI, MILI-STREAMING, ...)
-      if (_groups.isNotEmpty) ...[
-        SingleChildScrollView(
+    // Wizard / Single ChainProxy entries for ArasClient parity in Mihomo & Concord
+    final chainEntries = <({ChainProxy node, String? subId})>[
+      if (_selectedClashTab == _kTabWizard)
+        for (final n in wizards) (node: n, subId: _kTabWizard),
+      if (_selectedClashTab == _kTabSingle)
+        for (final n in singles) (node: n, subId: null),
+    ].where((e) {
+      if (_query.isEmpty) return true;
+      final hay = '${e.node.name} ${_nodeTechBadge(e.node.link)} ${e.node.link}'.toLowerCase();
+      return hay.contains(_query);
+    }).toList();
+
+    if (_sortByPing && chainEntries.isNotEmpty) {
+      chainEntries.sort((a, b) {
+        final pa = _xrayPings[a.node.id] ?? 999999;
+        final pb = _xrayPings[b.node.id] ?? 999999;
+        return pa.compareTo(pb);
+      });
+    }
+
+    final totalAll = (activeGroup?.nodes.length ?? 0);
+    final activeInfo = activeSub != null
+        ? state.mihomoProviderInfo[activeSub.url]
+        : null;
+
+    return [
+      // 1. Horizontal Scrollable Subscription & Source Tabs (ArasClient parity)
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        decoration: BoxDecoration(
+          color: design.cardBg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: design.cardBorder),
+        ),
+        child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final g in _groups) ...[
+              _FilterPill(
+                label: '${MiliLocale.t("همه", "All")} ($totalAll)',
+                selected: _selectedClashTab == _kTabAll,
+                onTap: () => setState(() => _selectedClashTab = _kTabAll),
+              ),
+              if (wizards.isNotEmpty) ...[
+                const SizedBox(width: 6),
                 _FilterPill(
-                  label: '${g.name} (${g.nodes.length})',
-                  selected: g.name == _selectedGroup,
-                  onTap: () => setState(() => _selectedGroup = g.name),
+                  label: '${MiliLocale.t("ویزارد", "Wizard")} (${wizards.length})',
+                  selected: _selectedClashTab == _kTabWizard,
+                  onTap: () => setState(() => _selectedClashTab = _kTabWizard),
                 ),
-                const SizedBox(width: 7),
+              ],
+              const SizedBox(width: 6),
+              _FilterPill(
+                label: '${MiliLocale.t("نودهای تکی", "Single Nodes")} (${singles.length})',
+                selected: _selectedClashTab == _kTabSingle,
+                onTap: () => setState(() => _selectedClashTab = _kTabSingle),
+              ),
+              for (final sub in subs) ...[
+                const SizedBox(width: 6),
+                _FilterPill(
+                  label: '${sub.name} (${(state.cachedSubNodes[sub.url] ?? const []).length})',
+                  selected: _selectedClashTab == sub.id,
+                  onTap: () => setState(() => _selectedClashTab = sub.id),
+                ),
               ],
             ],
           ),
         ),
-        const SizedBox(height: 12),
-      ],
+      ),
+      const SizedBox(height: 10),
 
-      if (_loadingGroups && _groups.isEmpty)
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 42),
-          child: Center(child: CircularProgressIndicator()),
-        )
-      else if (subsCount == 0 && nodes.isEmpty)
-        _buildGuidedEmptyState(
-          context,
-          state,
-          engineLabel: engineName,
-          onAdd: () => _showAddClashSubscriptionDialog(context, state),
-        )
-      else if (nodes.isEmpty)
+      // 2. ArasClient Subscription Header + Usage Bar + Action Toolbar (for active Clash sub)
+      if (activeSub != null)
         BentoSurface(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(12),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              M3eShapeBadge(
-                shape: design.iconShape,
-                size: 52,
-                backgroundColor: scheme.primary.withValues(alpha: 0.12),
-                child: Icon(Symbols.hub_rounded, color: scheme.primary),
+              Row(
+                children: [
+                  Icon(Symbols.rss_feed_rounded, size: 18, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      activeSub.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  Text(
+                    activeInfo != null && activeInfo.total > 0
+                        ? '${_formatBytes(activeInfo.used)} / ${_formatBytes(activeInfo.total)}'
+                        : (activeInfo != null && activeInfo.used > 0
+                            ? '${_formatBytes(activeInfo.used)} · ${MiliLocale.t("نامحدود", "Unlimited")}'
+                            : '${cachedForActiveSub.length} ${MiliLocale.t("نود", "nodes")}'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                state.isConnected
-                    ? MiliLocale.t('نودی در این گروه یافت نشد', 'No nodes in this group')
-                    : MiliLocale.t(
-                        'برای بارگذاری کامل نودهای $engineName دکمه اتصال شناور را بزنید',
-                        'Press the floating Connect button to load $engineName nodes',
-                      ),
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              if (activeInfo?.fraction != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: activeInfo!.fraction,
+                    minHeight: 5,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  IconButton(
+                    tooltip: MiliLocale.t('بروزرسانی ساب', 'Refresh sub'),
+                    icon: const Icon(Symbols.refresh_rounded, size: 20),
+                    onPressed: _loadingGroups
+                        ? null
+                        : () async {
+                            await state.refreshMihomoProviderInfo();
+                            await _loadClashGroups();
+                            if (mounted) {
+                              _showHint(context, MiliLocale.t('اشتراک بروزرسانی شد.', 'Subscription refreshed.'));
+                            }
+                          },
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('ویرایش ساب', 'Edit sub'),
+                    icon: const Icon(Symbols.edit_rounded, size: 20, color: Color(0xFF2EAD68)),
+                    onPressed: () => _showEditClashSubDialog(context, state, activeSub),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('تست پینگ همه نودها', 'Ping all nodes'),
+                    icon: const Icon(Symbols.speed_rounded, size: 20, color: Color(0xFFD9952B)),
+                    onPressed: _testingAll ? null : _testActiveGroup,
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('مرتب‌سازی بر اساس پینگ', 'Sort by ping'),
+                    icon: Icon(
+                      Symbols.filter_list_rounded,
+                      size: 20,
+                      color: _sortByPing ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                    onPressed: () => setState(() => _sortByPing = !_sortByPing),
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('کپی لینک ساب', 'Copy sub URL'),
+                    icon: const Icon(Symbols.content_copy_rounded, size: 19),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: activeSub.url));
+                      _showHint(context, MiliLocale.t('لینک اشتراک کپی شد.', 'Subscription URL copied.'));
+                    },
+                  ),
+                  IconButton(
+                    tooltip: MiliLocale.t('حذف ساب', 'Delete sub'),
+                    icon: Icon(Symbols.delete_outline_rounded, size: 20, color: scheme.error),
+                    onPressed: () async {
+                      if (state.isConcord) {
+                        await state.removeConcordSubscription(activeSub.id);
+                      } else {
+                        await state.removeMihomoSubscription(activeSub.id);
+                      }
+                      if (mounted) {
+                        setState(() => _selectedClashTab = _kTabAll);
+                        await _loadClashGroups(silent: true);
+                        _showHint(context, MiliLocale.t('اشتراک حذف شد.', 'Subscription deleted.'));
+                      }
+                    },
+                  ),
+                ],
               ),
             ],
           ),
         )
       else
-        _buildResponsiveGrid(
-          cols: cols,
-          children: [
-            for (final node in nodes)
-              CompactNodeCard(
-                title: node.name,
-                protocol: node.name == 'DIRECT'
-                    ? 'DIRECT'
-                    : node.name == 'REJECT'
-                    ? 'BLOCK'
-                    : engineName,
-                pingMs: (node.delay != null && node.delay! > 0)
-                    ? node.delay
-                    : _clashPings[node.name],
-                testing: _pingingClash.contains(node.name),
-                selected: activeGroup?.now == node.name,
-                dense: dense,
-                onTap: () async {
-                  if (_selectedGroup == null) return;
-                  await state.selectClashNode(node.name, groupName: _selectedGroup);
-                  if (state.isConnected && state.isClashLike) {
-                    final ok = await MihomoController.select(
-                      _selectedGroup!,
-                      node.name,
-                    );
-                    if (ok && mounted) {
-                      await _loadClashGroups(silent: true);
-                      _showHint(
-                        context,
-                        MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
-                      );
-                    }
-                  } else {
-                    await _loadClashGroups(silent: true);
-                    if (mounted) {
-                      _showHint(
-                        context,
-                        MiliLocale.t(
-                          'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
-                          'Selected "${node.name}" — tap Connect',
-                        ),
-                      );
-                    }
-                  }
-                },
-                onPingTap: _testingAll
-                    ? null
-                    : () => state.isConnected
-                        ? _testActiveGroup()
-                        : _pingClashNode(state, node.name),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ActionChip(
+                backgroundColor: scheme.primaryContainer,
+                side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+                avatar: Icon(Symbols.add_link_rounded, size: 16, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('افزودن ساب', 'Add Sub'),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: scheme.primary,
+                  ),
+                ),
+                onPressed: () => _showAddClashSubscriptionDialog(context, state),
               ),
-          ],
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.add_rounded, size: 15, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('افزودن نود تکی', 'Add Node'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => _openNodeEditor(context, state),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.content_paste_rounded, size: 15, color: scheme.primary),
+                label: Text(
+                  MiliLocale.t('چسباندن سریع', 'Quick Paste'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => _quickPasteSubscription(context, state),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(
+                  Symbols.sort_rounded,
+                  size: 15,
+                  color: _sortByPing ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                label: Text(
+                  _sortByPing
+                      ? MiliLocale.t('مرتب: پینگ', 'Sort: Ping')
+                      : MiliLocale.t('مرتب‌سازی پینگ', 'Sort Ping'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => setState(() => _sortByPing = !_sortByPing),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.alt_route_rounded, size: 15, color: design.toneTeal),
+                label: Text(
+                  MiliLocale.t('مسیریابی چندنوده', 'Multi-Node Routes'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MihomoRoutesPage()),
+                ),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.subscriptions_rounded, size: 15, color: scheme.primary),
+                label: Text(
+                  '${MiliLocale.t('تنظیمات ساب', 'Sub Settings')} ($subsCount)',
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => state.isConcord
+                        ? const ConcordPage()
+                        : const MihomoPage(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 7),
+              ActionChip(
+                avatar: Icon(Symbols.refresh_rounded, size: 15, color: scheme.onSurfaceVariant),
+                label: Text(
+                  MiliLocale.t('بروزرسانی', 'Refresh'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                onPressed: _loadingGroups
+                    ? null
+                    : () async {
+                        await state.refreshMihomoProviderInfo();
+                        await _loadClashGroups();
+                      },
+              ),
+            ],
+          ),
         ),
+      const SizedBox(height: 10),
+
+      // 3. Wizard or Single Nodes view (Full ArasClient NodeEditorPage parity!)
+      if (_selectedClashTab == _kTabWizard || _selectedClashTab == _kTabSingle) ...[
+        if (chainEntries.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Center(
+              child: Text(
+                _selectedClashTab == _kTabSingle
+                    ? MiliLocale.t('هنوز نود تکی اضافه نشده — از دکمه «افزودن نود تکی» استفاده کنید.', 'No single nodes yet — tap Add Node above.')
+                    : MiliLocale.t('نود ویزاردی یافت نشد.', 'No Wizard nodes found.'),
+                style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          )
+        else if (cols == 1)
+          for (final entry in chainEntries)
+            _buildArasNodeCard(
+              context,
+              state,
+              node: entry.node,
+              subId: entry.subId,
+              selected: state.selectedXraySubNode?.id == entry.node.id,
+            )
+        else
+          _buildResponsiveGrid(
+            cols: cols,
+            children: [
+              for (final entry in chainEntries)
+                CompactNodeCard(
+                  title: entry.node.name,
+                  protocol: _chainProtocol(entry.node.link),
+                  selected: state.selectedXraySubNode?.id == entry.node.id,
+                  pingMs: _xrayPings[entry.node.id] ??
+                      (state.selectedXraySubNode?.id == entry.node.id ? state.pingMs : null),
+                  testing: _pingingXray.contains(entry.node.id),
+                  dense: dense,
+                  onTap: () => _selectAndMaybeSwitchXrayNode(context, state, entry.node),
+                  onLongPress: () => _openNodeEditor(
+                    context,
+                    state,
+                    existing: entry.node,
+                    subId: entry.subId,
+                  ),
+                  onPingTap: () {
+                    final ep = _chainEndpoint(entry.node.link);
+                    if (ep != null) _pingXrayKey(entry.node.id, ep.host, ep.port);
+                  },
+                ),
+            ],
+          ),
+      ] else ...[
+        // Proxy group pills (e.g. MILI-GLOBAL, MILI-AI, MILI-STREAMING, ...)
+        if (_groups.isNotEmpty && activeSub == null) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final g in _groups) ...[
+                  _FilterPill(
+                    label: '${g.name} (${g.nodes.length})',
+                    selected: g.name == _selectedGroup,
+                    onTap: () => setState(() => _selectedGroup = g.name),
+                  ),
+                  const SizedBox(width: 7),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        if (_loadingGroups && _groups.isEmpty && clashNodes.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 42),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (subsCount == 0 && clashNodes.isEmpty && wizards.isEmpty)
+          _buildGuidedEmptyState(
+            context,
+            state,
+            engineLabel: engineName,
+            onAdd: () => _showAddClashSubscriptionDialog(context, state),
+          )
+        else if (clashNodes.isEmpty)
+          BentoSurface(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                M3eShapeBadge(
+                  shape: design.iconShape,
+                  size: 52,
+                  backgroundColor: scheme.primary.withValues(alpha: 0.12),
+                  child: Icon(Symbols.hub_rounded, color: scheme.primary),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  state.isConnected
+                      ? MiliLocale.t('نودی در این گروه یافت نشد', 'No nodes in this group')
+                      : MiliLocale.t(
+                          'برای بارگذاری کامل نودهای $engineName دکمه اتصال شناور یا بروزرسانی را بزنید',
+                          'Press Connect or Refresh to load $engineName nodes',
+                        ),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        else if (cols == 1)
+          for (final node in clashNodes)
+            _buildArasClashNodeCard(
+              context,
+              state,
+              node: node,
+              engineName: engineName,
+              targetGroup: _selectedGroup ?? 'MILI-GLOBAL',
+              selected: activeGroup?.now == node.name ||
+                  (state.isConcord
+                      ? state.selectedConcordNode == node.name
+                      : state.selectedMihomoNode == node.name),
+              parsedMeta: state.cachedSubNodes.values
+                  .expand((list) => list)
+                  .where((m) => m.name == node.name)
+                  .firstOrNull,
+            )
+        else
+          _buildResponsiveGrid(
+            cols: cols,
+            children: [
+              for (final node in clashNodes)
+                CompactNodeCard(
+                  title: node.name,
+                  protocol: node.name == 'DIRECT'
+                      ? 'DIRECT'
+                      : node.name == 'REJECT'
+                      ? 'BLOCK'
+                      : engineName,
+                  pingMs: (node.delay != null && node.delay! > 0)
+                      ? node.delay
+                      : _clashPings[node.name],
+                  testing: _pingingClash.contains(node.name),
+                  selected: activeGroup?.now == node.name ||
+                      (state.isConcord
+                          ? state.selectedConcordNode == node.name
+                          : state.selectedMihomoNode == node.name),
+                  dense: dense,
+                  onTap: () async {
+                    final targetGroup = _selectedGroup ?? 'MILI-GLOBAL';
+                    await state.selectClashNode(node.name, groupName: targetGroup);
+                    if (state.isConnected && state.isClashLike) {
+                      final ok = await MihomoController.select(
+                        targetGroup,
+                        node.name,
+                      );
+                      if (ok && mounted) {
+                        await _loadClashGroups(silent: true);
+                        _showHint(
+                          context,
+                          MiliLocale.t('نود فعال: ${node.name}', 'Active node: ${node.name}'),
+                        );
+                      }
+                    } else {
+                      await _loadClashGroups(silent: true);
+                      if (mounted) {
+                        _showHint(
+                          context,
+                          MiliLocale.t(
+                            'نود «${node.name}» انتخاب شد — دکمه اتصال را بزنید',
+                            'Selected "${node.name}" — tap Connect',
+                          ),
+                        );
+                      }
+                    }
+                  },
+                  onPingTap: _testingAll
+                      ? null
+                      : () => state.isConnected
+                          ? _testActiveGroup()
+                          : _pingClashNode(state, node.name),
+                ),
+            ],
+          ),
+      ],
     ];
   }
 

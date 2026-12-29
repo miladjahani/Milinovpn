@@ -444,12 +444,9 @@ class SubscriptionParser {
 
     if (!isCloudflarePagesOrWorker && !hasDialModeTag) return;
 
-    // Emit native MiLi-Mihomo kernel zero-copy SNI-Spoofing `dial-mode` on
-    // Mihomo (Android/Linux/Windows) and Android Concord (`!nativeConcord`).
-    // Do NOT force ECH (`ech-opts` / `ech: true`) unless the URI explicitly
-    // requests it (`ech=1` / `ech=true`), because forced ECH DNS lookup on
-    // Iran ISPs stalls TLS handshakes at 0 B/s on Cloudflare Workers/Pages.
-    if (!nativeConcord) {
+    // Emit `dial-mode` ONLY when explicitly requested in the URI (off by default
+    // so standard Cloudflare Workers/Pages nodes connect cleanly out of the box).
+    if (!nativeConcord && hasDialModeTag) {
       proxy.putIfAbsent(
         'dial-mode',
         () => explicitDialMode ?? 'mili.auto.cf',

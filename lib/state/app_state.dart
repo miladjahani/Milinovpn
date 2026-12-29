@@ -128,55 +128,93 @@ class AppState extends ChangeNotifier {
       final addr = v.cleanIps.isNotEmpty ? v.cleanIps.first.trim() : domain;
       final dm = _resolveSwarmDialMode(domain);
 
-      final vlessId = 'wiz_${entry.account.id}_${d.type.name}_vless';
-      final vlessOverride = wizardNodeOverrides[vlessId];
-      if (vlessOverride != null) {
-        out.add(vlessOverride);
-      } else {
-        final vlessName = '$kind · ${d.name} (VLESS)';
-        out.add(
-          ChainProxy(
-            id: vlessId,
-            name: vlessName,
-            link: CloudflareApi.buildVlessUri(
-              host: domain,
-              uuid: uuid,
-              address: addr,
-              port: port,
-              sni: domain,
-              fingerprint: v.tlsFingerprint,
-              proxyIps: v.proxyIps,
-              dialMode: dm,
-              remark: vlessName,
-            ),
-          ),
-        );
+      void addWiz(String suffix, String label, String link) {
+        final id = 'wiz_${entry.account.id}_${d.type.name}_$suffix';
+        final ov = wizardNodeOverrides[id];
+        out.add(ov ?? ChainProxy(id: id, name: label, link: link));
       }
 
-      final swarmId = 'wiz_${entry.account.id}_${d.type.name}_swarm';
-      final swarmOverride = wizardNodeOverrides[swarmId];
-      if (swarmOverride != null) {
-        out.add(swarmOverride);
-      } else {
-        final swarmName = '$kind · ${d.name} (Swarm)';
-        out.add(
-          ChainProxy(
-            id: swarmId,
-            name: swarmName,
-            link: CloudflareApi.buildSwarmUri(
-              host: domain,
-              uuid: uuid,
-              address: domain,
-              port: port,
-              sni: domain,
-              edgeIps: v.cleanIps,
-              relayHints: v.proxyIps,
-              dialMode: dm,
-              remark: swarmName,
-            ),
-          ),
-        );
-      }
+      // 1. VLESS WebSocket
+      addWiz(
+        'vless',
+        '$kind · ${d.name} (VLESS WS)',
+        CloudflareApi.buildVlessUri(
+          host: domain,
+          uuid: uuid,
+          address: addr,
+          port: port,
+          sni: domain,
+          fingerprint: v.tlsFingerprint,
+          proxyIps: v.proxyIps,
+          dialMode: dm,
+          remark: '$kind · ${d.name} (VLESS WS)',
+        ),
+      );
+
+      // 2. VLESS XHTTP
+      addWiz(
+        'xhttp',
+        '$kind · ${d.name} (VLESS XHTTP)',
+        CloudflareApi.buildVlessXhttpUri(
+          host: domain,
+          uuid: uuid,
+          address: addr,
+          port: port,
+          sni: domain,
+          fingerprint: v.tlsFingerprint,
+          proxyIps: v.proxyIps,
+          dialMode: dm,
+          remark: '$kind · ${d.name} (VLESS XHTTP)',
+        ),
+      );
+
+      // 3. Trojan WebSocket
+      addWiz(
+        'trojan',
+        '$kind · ${d.name} (Trojan WS)',
+        CloudflareApi.buildTrojanUri(
+          host: domain,
+          uuid: uuid,
+          address: addr,
+          port: port,
+          sni: domain,
+          fingerprint: v.tlsFingerprint,
+          proxyIps: v.proxyIps,
+          dialMode: dm,
+          remark: '$kind · ${d.name} (Trojan WS)',
+        ),
+      );
+
+      // 4. Shadowsocks WebSocket
+      addWiz(
+        'ss',
+        '$kind · ${d.name} (Shadowsocks WS)',
+        CloudflareApi.buildShadowsocksWsUri(
+          host: domain,
+          uuid: uuid,
+          address: addr,
+          port: port,
+          proxyIps: v.proxyIps,
+          remark: '$kind · ${d.name} (Shadowsocks WS)',
+        ),
+      );
+
+      // 5. MiLi-Swarm (no stale clean-IP edge override so MCI resolves live workers.dev/pages.dev IP first, matching MiLi-Panel)
+      addWiz(
+        'swarm',
+        '$kind · ${d.name} (MiLi-Swarm)',
+        CloudflareApi.buildSwarmUri(
+          host: domain,
+          uuid: uuid,
+          address: domain,
+          port: port,
+          sni: domain,
+          edgeIps: const [],
+          relayHints: v.proxyIps,
+          dialMode: dm,
+          remark: '$kind · ${d.name} (MiLi-Swarm)',
+        ),
+      );
     }
     return out;
   }
@@ -774,6 +812,32 @@ class AppState extends ChangeNotifier {
   Future<void> removeConcordSubscription(String id) => saveConcordSubscriptions(
     concordSubscriptions.where((s) => s.id != id).toList(growable: false),
   );
+
+  /// Updates the name/URL of a Mihomo or Concord subscription in place.
+  Future<void> updateClashSubscription(
+    String id, {
+    required String name,
+    required String url,
+    required bool isConcord,
+  }) {
+    final cleanName = name.trim();
+    final cleanUrl = SubscriptionHttp.cleanUrl(url);
+    final list = isConcord ? concordSubscriptions : mihomoSubscriptions;
+    final updated = [
+      for (final s in list)
+        if (s.id == id)
+          MihomoSubscription(
+            id: s.id,
+            name: cleanName.isEmpty ? s.name : cleanName,
+            url: cleanUrl.isEmpty ? s.url : cleanUrl,
+          )
+        else
+          s,
+    ];
+    return isConcord
+        ? saveConcordSubscriptions(updated)
+        : saveMihomoSubscriptions(updated);
+  }
 
   Future<void> saveXraySubscriptions(List<XraySubscription> items) async {
     xraySubscriptions = List.unmodifiable(items);
@@ -2904,7 +2968,7 @@ class AppState extends ChangeNotifier {
         address: domain,
         port: 443,
         sni: domain,
-        edgeIps: profile.vless.cleanIps,
+        edgeIps: const [],
         relayHints: profile.vless.proxyIps,
         dialMode: _resolveSwarmDialMode(domain),
         remark: 'MiLi-Swarm',

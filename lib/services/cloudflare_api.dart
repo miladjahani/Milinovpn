@@ -74,8 +74,11 @@ class CloudflareApi {
     final qp = <String, String>{
       'mode': mode,
       'frag': frag ? '1' : '0',
+      'fmin': '20',
+      'fmax': '60',
+      'fdelay': '10',
       'morph': morph ? '1' : '0',
-      'sni': cleanSni,
+      if (cleanSni != cleanHost) 'sni': cleanSni,
     };
     final cleanRelays = relayHints
         .map((e) => e.trim())
@@ -141,6 +144,109 @@ class CloudflareApi {
     final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiliConfig-VLESS' : remark.trim());
     final addrHost = cleanAddr.contains(':') && !cleanAddr.startsWith('[') ? '[$cleanAddr]' : cleanAddr;
     return 'vless://${uuid.trim()}@$addrHost:$targetPort?$query#$label';
+  }
+
+  /// Builds a VLESS-XHTTP-TLS share URI (`vless://...type=xhttp...`) for a Wizard Worker or Pages deployment.
+  static String buildVlessXhttpUri({
+    required String host,
+    required String uuid,
+    String? address,
+    int port = 443,
+    String? sni,
+    String fingerprint = 'chrome',
+    List<String> proxyIps = const [],
+    String dialMode = '',
+    String remark = 'MiliConfig-XHTTP',
+  }) {
+    final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanAddr = (address != null && address.trim().isNotEmpty) ? address.trim() : cleanHost;
+    final cleanSni = (sni != null && sni.trim().isNotEmpty) ? sni.trim() : cleanHost;
+    final targetPort = (port > 0 && port <= 65535) ? port : 443;
+    final cleanPip = proxyIps.map((e) => e.trim()).where((e) => e.isNotEmpty).firstOrNull;
+    final path = cleanPip != null
+        ? '/${uuid.trim()}/xhttp/?proxyip=${Uri.encodeQueryComponent(cleanPip)}'
+        : '/${uuid.trim()}/xhttp/';
+    final qp = <String, String>{
+      'encryption': 'none',
+      'security': 'tls',
+      'sni': cleanSni,
+      'fp': fingerprint.trim().isEmpty ? 'chrome' : fingerprint.trim(),
+      'alpn': 'h2,http/1.1',
+      'type': 'xhttp',
+      'mode': 'stream-one',
+      'host': cleanHost,
+      'path': path,
+    };
+    final dm = dialMode.trim();
+    if (dm.isNotEmpty && dm.toLowerCase() != 'off' && dm.toLowerCase() != 'none') {
+      qp['dialMode'] = dm;
+    }
+    final query = Uri(queryParameters: qp).query;
+    final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiliConfig-XHTTP' : remark.trim());
+    final addrHost = cleanAddr.contains(':') && !cleanAddr.startsWith('[') ? '[$cleanAddr]' : cleanAddr;
+    return 'vless://${uuid.trim()}@$addrHost:$targetPort?$query#$label';
+  }
+
+  /// Builds a Trojan-WS-TLS share URI (`trojan://...`) for a Wizard Worker or Pages deployment.
+  static String buildTrojanUri({
+    required String host,
+    required String uuid,
+    String? address,
+    int port = 443,
+    String? sni,
+    String fingerprint = 'chrome',
+    List<String> proxyIps = const [],
+    String dialMode = '',
+    String remark = 'MiliConfig-Trojan',
+  }) {
+    final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanAddr = (address != null && address.trim().isNotEmpty) ? address.trim() : cleanHost;
+    final cleanSni = (sni != null && sni.trim().isNotEmpty) ? sni.trim() : cleanHost;
+    final targetPort = (port > 0 && port <= 65535) ? port : 443;
+    final cleanPip = proxyIps.map((e) => e.trim()).where((e) => e.isNotEmpty).firstOrNull;
+    final path = cleanPip != null
+        ? '/${uuid.trim()}?ed=2560&proxyip=${Uri.encodeQueryComponent(cleanPip)}'
+        : '/${uuid.trim()}?ed=2560';
+    final qp = <String, String>{
+      'security': 'tls',
+      'sni': cleanSni,
+      'fp': fingerprint.trim().isEmpty ? 'chrome' : fingerprint.trim(),
+      'alpn': 'http/1.1',
+      'type': 'ws',
+      'host': cleanHost,
+      'path': path,
+    };
+    final dm = dialMode.trim();
+    if (dm.isNotEmpty && dm.toLowerCase() != 'off' && dm.toLowerCase() != 'none') {
+      qp['dialMode'] = dm;
+    }
+    final query = Uri(queryParameters: qp).query;
+    final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiliConfig-Trojan' : remark.trim());
+    final addrHost = cleanAddr.contains(':') && !cleanAddr.startsWith('[') ? '[$cleanAddr]' : cleanAddr;
+    return 'trojan://${Uri.encodeComponent(uuid.trim())}@$addrHost:$targetPort?$query#$label';
+  }
+
+  /// Builds a Shadowsocks-WS-TLS share URI (`ss://...`) for a Wizard Worker or Pages deployment.
+  static String buildShadowsocksWsUri({
+    required String host,
+    required String uuid,
+    String? address,
+    int port = 443,
+    List<String> proxyIps = const [],
+    String remark = 'MiliConfig-SS',
+  }) {
+    final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanAddr = (address != null && address.trim().isNotEmpty) ? address.trim() : cleanHost;
+    final targetPort = (port > 0 && port <= 65535) ? port : 443;
+    final cleanPip = proxyIps.map((e) => e.trim()).where((e) => e.isNotEmpty).firstOrNull;
+    final path = cleanPip != null
+        ? '/${uuid.trim()}/ss?proxyip=${Uri.encodeQueryComponent(cleanPip)}'
+        : '/${uuid.trim()}/ss';
+    final userInfo = base64UrlEncode(utf8.encode('aes-256-gcm:${uuid.trim()}')).replaceAll('=', '');
+    final plugin = 'v2ray-plugin;mode=websocket;tls;host=$cleanHost;path=$path';
+    final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiliConfig-SS' : remark.trim());
+    final addrHost = cleanAddr.contains(':') && !cleanAddr.startsWith('[') ? '[$cleanAddr]' : cleanAddr;
+    return 'ss://$userInfo@$addrHost:$targetPort/?plugin=${Uri.encodeComponent(plugin)}#$label';
   }
 
   static const envVar = 'ENV';

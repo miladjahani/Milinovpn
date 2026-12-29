@@ -71,7 +71,7 @@ class ProxyUri {
     }
 
     final uri = Uri.parse('$scheme://$body');
-    if (uri.host.isEmpty || !uri.hasPort) throw const FormatException('Link is missing host or port');
+    if (uri.host.isEmpty) throw const FormatException('Link is missing host');
 
     final params = Map<String, String>.of(uri.queryParameters);
     final userInfo = Uri.decodeComponent(uri.userInfo);
@@ -129,7 +129,7 @@ class ProxyUri {
         }
     }
 
-    return ProxyUri(protocol: protocol, server: uri.host, port: uri.port, params: params, remark: remark);
+    return ProxyUri(protocol: protocol, server: uri.host, port: uri.hasPort && uri.port > 0 ? uri.port : 443, params: params, remark: remark);
   }
 
   static ProxyUri _parseVmess(String body, String remark) {

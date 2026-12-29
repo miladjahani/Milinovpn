@@ -135,26 +135,60 @@ class XraySubscription {
     final nodes = <ChainProxy>[];
     final seenLinks = <String>{};
     var idx = 0;
+    const supportedSchemes = <String>{
+      'vless', 'vmess', 'trojan', 'ss', 'shadowsocks', 'mili',
+      'socks', 'socks5', 'http', 'https', 'hysteria2', 'hy2',
+      'tuic', 'wireguard', 'wg',
+    };
     for (final rawLine in text.split(RegExp(r'[\r\n]+'))) {
       final line = rawLine.trim();
       if (line.isEmpty || !line.contains('://')) continue;
+      final schemeEnd = line.indexOf('://');
+      final scheme = line.substring(0, schemeEnd).toLowerCase();
+      if (!supportedSchemes.contains(scheme)) continue;
       if (!seenLinks.add(line)) continue;
+
+      String? label;
       try {
         final parsed = ProxyUri.parse(line);
-        idx++;
-        final label = parsed.remark.trim().isNotEmpty
+        label = parsed.remark.trim().isNotEmpty
             ? parsed.remark.trim()
             : '${parsed.protocol.toUpperCase()} · ${parsed.server}:${parsed.port}';
-        nodes.add(
-          ChainProxy(
-            id: 'xsub_${subId}_$idx',
-            name: label,
-            link: line,
-          ),
-        );
       } catch (_) {
-        // Ignore unsupported or malformed URI lines cleanly.
+        // Sanitize unencoded spaces or special characters in `#remark` and retry.
+        final hashIdx = line.indexOf('#');
+        final sanitized = hashIdx >= 0
+            ? '${line.substring(0, hashIdx)}#${Uri.encodeComponent(line.substring(hashIdx + 1))}'
+            : line;
+        try {
+          final parsed = ProxyUri.parse(sanitized);
+          label = parsed.remark.trim().isNotEmpty
+              ? parsed.remark.trim()
+              : '${parsed.protocol.toUpperCase()} · ${parsed.server}:${parsed.port}';
+        } catch (_) {
+          // Never silently drop a valid supported-scheme subscription URI.
+          String remark = '';
+          if (hashIdx >= 0 && hashIdx + 1 < line.length) {
+            final rawRemark = line.substring(hashIdx + 1).trim();
+            try {
+              remark = Uri.decodeComponent(rawRemark).trim();
+            } catch (_) {
+              remark = rawRemark;
+            }
+          }
+          label = remark.isNotEmpty
+              ? remark
+              : '${scheme.toUpperCase()} #${idx + 1}';
+        }
       }
+      idx++;
+      nodes.add(
+        ChainProxy(
+          id: 'xsub_${subId}_$idx',
+          name: label,
+          link: line,
+        ),
+      );
     }
     return List.unmodifiable(nodes);
   }
