@@ -7,27 +7,64 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.lang.reflect.Method
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.HttpURLConnection
 import java.net.InetSocketAddress
-import java.net.URL
-import org.json.JSONObject
 import java.net.Socket
+import java.net.URL
+import java.security.SecureRandom
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import org.json.JSONObject
 
 /**
  * Native bridge to the MiLi-Swarm 0-RTT Go engine.
  *
  * Runs the bundled standalone PIE binary `libmiliswarm.so` from Android's `nativeLibraryDir`
- * (avoiding gomobile `libgojni.so` / `go.Seq` collisions with `xray.aar`), pre-resolves domain
- * hosts via Android's native DNS so Go never stalls on a missing `/etc/resolv.conf`, and falls
- * back to `mobile.Mobile` reflection if `miliswarm.aar` is present.
+ * (avoiding gomobile `libgojni.so` / `go.Seq` collisions with `xray.aar`), keeps the Worker
+ * domain for both `@host` and `sni`, and probes Cloudflare CDN Anycast IPs from Aether's
+ * `CDN_ANYCAST_POOL` in parallel (real TLS handshake, 1.8s budget) so carrier-blackholed
+ * default `workers.dev` A-records fail over automatically to clean Cloudflare edge IPs.
  */
 object MiliSwarmBridge {
     private const val TAG = "MiliSwarm"
     private const val CLASS_NAME = "mobile.Mobile"
     private const val STARTUP_TIMEOUT_MS = 12_000L
+    private const val EDGE_PROBE_TIMEOUT_MS = 1_800
+
+    /**
+     * Cloudflare CDN Anycast clean-edge pool from CluvexStudio/Aether (`CDN_ANYCAST_POOL` &
+     * `API_FRONT_ADDRESSES`). These are HTTPS CDN edge ranges serving Workers/Pages (distinct
+     * from WARP-only `162.159.192.0/24..199.0/24`).
+     */
+    private val AETHER_CDN_SEEDS = listOf(
+        "104.18.0.6",
+        "104.24.4.6",
+        "188.114.96.0",
+        "188.114.97.0",
+        "188.114.98.0",
+        "188.114.99.0",
+        "104.16.132.229",
+        "104.17.148.22",
+        "104.18.42.175",
+        "104.19.152.10",
+        "104.20.157.5",
+        "172.64.155.10",
+        "172.65.150.10",
+    )
+
+    private val AETHER_CDN_PREFIXES = listOf(
+        "104.16", "104.17", "104.18", "104.19", "104.20",
+        "104.22", "104.24", "104.25", "104.26", "104.27",
+        "172.64", "172.65", "172.66",
+    )
+
+    private val rng = SecureRandom()
 
     @Volatile
     private var proc: Process? = null
@@ -73,30 +110,146 @@ object MiliSwarmBridge {
         return true
     }
 
-    private fun resolveUriForAndroid(raw: String): String {
+    private fun probeTlsEdge(ip: String, port: Int, sniHost: String): Long? {
+        val startNs = System.nanoTime()
+        var rawSocket: Socket? = null
+        var sslSocket: SSLSocket? = null
+        return try {
+            rawSocket = Socket().apply {
+                connect(InetSocketAddress(ip, port), EDGE_PROBE_TIMEOUT_MS)
+                soTimeout = EDGE_PROBE_TIMEOUT_MS
+            }
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            sslSocket = (factory.createSocket(rawSocket, sniHost, port, true) as SSLSocket).apply {
+                soTimeout = EDGE_PROBE_TIMEOUT_MS
+                val params = sslParameters
+                if (!isIpLiteral(sniHost)) {
+                    params.serverNames = listOf(SNIHostName(sniHost))
+                }
+                sslParameters = params
+                startHandshake()
+            }
+            val rttMs = (System.nanoTime() - startNs) / 1_000_000L
+            rttMs.coerceAtLeast(1L)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                sslSocket?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                rawSocket?.close()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun buildCandidateEdges(effectiveHost: String, existingEdges: List<String>): List<Pair<String, Int>> {
+        val out = LinkedHashMap<String, Pair<String, Int>>()
+        fun add(ip: String, port: Int) {
+            val clean = ip.removePrefix("[").removeSuffix("]").trim()
+            if (clean.isEmpty() || isPoisonedOrPrivateIp(clean)) return
+            out.putIfAbsent("$clean:$port", clean to port)
+        }
+
+        // 1. Any explicit edge IPs from the URI.
+        for (raw in existingEdges) {
+            val (h, p) = splitEdgeHostPort(raw, 443)
+            if (isIpLiteral(h)) add(h, p)
+        }
+
+        // 2. Worker domain's resolved DNS A-record(s).
+        if (!isIpLiteral(effectiveHost)) {
+            for (ip in resolveHostToIps(effectiveHost)) {
+                add(ip, 443)
+            }
+        }
+
+        // 3. Aether CDN_ANYCAST_POOL seeds + 3 fresh random IPs from the pool prefixes.
+        for (seed in AETHER_CDN_SEEDS) {
+            add(seed, 443)
+        }
+        repeat(3) {
+            val prefix = AETHER_CDN_PREFIXES[rng.nextInt(AETHER_CDN_PREFIXES.size)]
+            val o3 = 1 + rng.nextInt(250)
+            val o4 = 1 + rng.nextInt(250)
+            add("$prefix.$o3.$o4", 443)
+        }
+        return out.values.toList()
+    }
+
+    private fun selectCleanEdges(
+        context: Context,
+        effectiveHost: String,
+        existingEdges: List<String>,
+    ): List<String> {
+        val candidates = buildCandidateEdges(effectiveHost, existingEdges)
+        if (candidates.isEmpty()) return emptyList()
+
+        val pool = Executors.newFixedThreadPool(minOf(10, candidates.size))
+        return try {
+            val tasks = candidates.map { (ip, port) ->
+                Callable {
+                    val rtt = probeTlsEdge(ip, port, effectiveHost)
+                    if (rtt != null) Triple(ip, port, rtt) else null
+                }
+            }
+            val futures = pool.invokeAll(tasks, (EDGE_PROBE_TIMEOUT_MS + 400).toLong(), TimeUnit.MILLISECONDS)
+            val winners = futures.mapNotNull { f ->
+                try {
+                    if (f.isDone && !f.isCancelled) f.get() else null
+                } catch (_: Throwable) {
+                    null
+                }
+            }.sortedBy { it.third }
+
+            if (winners.isNotEmpty()) {
+                val top = winners.take(4)
+                val summary = top.joinToString(", ") { "${it.first}:${it.second}(${it.third}ms)" }
+                Log.i(TAG, "Clean TLS edges selected: $summary")
+                CoreLog.append(context, CoreLog.XRAY, "[Swarm] Clean Aether CDN edges: $summary")
+                top.map { formatHostPort(it.first, it.second) }
+            } else {
+                // Fallback to Aether primary seeds if all probes timed out (e.g. strict DPI needing fragment).
+                val fallback = AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) }
+                CoreLog.append(
+                    context,
+                    CoreLog.XRAY,
+                    "[Swarm] TLS probe fallback to Aether CDN pool: ${fallback.joinToString(",")}",
+                )
+                fallback
+            }
+        } catch (_: Throwable) {
+            AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun resolveUriForAndroid(context: Context, raw: String): String {
         return try {
             val parsed = Uri.parse(raw)
             val rawHost = parsed.host?.trim().orEmpty()
             if (rawHost.isEmpty()) return raw
-            val rawPort = if (parsed.port > 0) parsed.port else 443
             val user = parsed.encodedUserInfo ?: ""
             val sni = parsed.getQueryParameter("sni")?.trim().orEmpty()
 
-            // Always use the Worker domain for both @host and sni; resolve the Worker domain
-            // itself via Android DNS so Swarm dials the Worker directly at maximum speed.
+            // Always use the Worker domain for both @host and sni; dial verified clean
+            // Cloudflare Anycast edge IPs from Aether's CDN_ANYCAST_POOL via edge=.
             val effectiveHost = if (isIpLiteral(rawHost) && sni.isNotEmpty() && !isIpLiteral(sni)) {
                 sni
             } else {
                 rawHost
             }
 
-            val resolvedEdges = mutableListOf<String>()
-            if (!isIpLiteral(effectiveHost)) {
-                val ip = resolveHostToIp(effectiveHost)
-                if (ip != null) {
-                    resolvedEdges.add(formatHostPort(ip, 443))
-                }
-            }
+            val existingEdges = parsed.getQueryParameter("edge")
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
+
+            val resolvedEdges = selectCleanEdges(context, effectiveHost, existingEdges)
 
             val qp = LinkedHashMap<String, String>()
             for (name in parsed.queryParameterNames) {
@@ -139,15 +292,16 @@ object MiliSwarmBridge {
         return false
     }
 
-    private fun resolveViaDoh(host: String): String? =
+    private fun resolveViaDoh(host: String): List<String> =
         try {
             val url = URL("https://1.1.1.1/dns-query?name=${Uri.encode(host)}&type=A")
             val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
+                connectTimeout = 2500
+                readTimeout = 2500
                 setRequestProperty("Accept", "application/dns-json")
             }
             try {
+                val found = mutableListOf<String>()
                 if (conn.responseCode == 200) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val answers = JSONObject(body).optJSONArray("Answer")
@@ -157,30 +311,32 @@ object MiliSwarmBridge {
                             if (obj.optInt("type") == 1) {
                                 val data = obj.optString("data").trim()
                                 if (data.isNotEmpty() && !isPoisonedOrPrivateIp(data)) {
-                                    return data
+                                    found.add(data)
                                 }
                             }
                         }
                     }
                 }
-                null
+                found
             } finally {
                 conn.disconnect()
             }
         } catch (_: Throwable) {
-            null
+            emptyList()
         }
 
-    private fun resolveHostToIp(host: String): String? {
+    private fun resolveHostToIps(host: String): List<String> {
+        val found = mutableListOf<String>()
         try {
             val addrs = InetAddress.getAllByName(host)
-            val validV4 = addrs
+            addrs
                 .filterIsInstance<Inet4Address>()
                 .mapNotNull { it.hostAddress }
-                .firstOrNull { !isPoisonedOrPrivateIp(it) }
-            if (validV4 != null) return validV4
+                .filter { !isPoisonedOrPrivateIp(it) }
+                .forEach { found.add(it) }
         } catch (_: Throwable) {
         }
+        if (found.isNotEmpty()) return found.distinct()
         return resolveViaDoh(host)
     }
 
@@ -225,7 +381,7 @@ object MiliSwarmBridge {
         aiSocks: String,
     ) {
         stop()
-        val effectiveUri = resolveUriForAndroid(uri)
+        val effectiveUri = resolveUriForAndroid(context, uri)
         val dataDir = File(context.filesDir, "miliswarm-data").apply { mkdirs() }
         val cmd = mutableListOf(
             bin.absolutePath,

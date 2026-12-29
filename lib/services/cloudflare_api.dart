@@ -171,7 +171,7 @@ class CloudflareApi {
       request.headers['Content-Type'] = contentType ?? 'text/plain';
       request.body = body;
     }
-    return _decode(await http.Response.fromStream(await _client.send(request).timeout(const Duration(seconds: 30))));
+    return _decode(await http.Response.fromStream(await _client.send(request).timeout(const Duration(seconds: 60))));
   }
 
   Future<dynamic> _sendMultipart(String method, String path, void Function(http.MultipartRequest) build) async {
@@ -216,6 +216,32 @@ class CloudflareApi {
 
   // region workers
 
+  Future<T> _retryTransient<T>(Future<T> Function() action, {int attempts = 3}) async {
+    Object? lastError;
+    for (var i = 0; i < attempts; i++) {
+      try {
+        return await action();
+      } on CloudflareException catch (e) {
+        if (_isAuthError(e)) rethrow;
+        final m = e.message.toLowerCase();
+        final transient = m.contains('not found') ||
+            m.contains('10007') ||
+            m.contains('timeout') ||
+            m.contains('rate limit') ||
+            m.contains('internal error') ||
+            m.contains('api error 5') ||
+            m.contains('api error 429');
+        if (!transient || i == attempts - 1) rethrow;
+        lastError = e;
+      } catch (e) {
+        if (i == attempts - 1) rethrow;
+        lastError = e;
+      }
+      await Future<void>.delayed(Duration(milliseconds: 1500 * (i + 1)));
+    }
+    throw lastError!;
+  }
+
   /// Returns the account's workers.dev subdomain, registering a random one if it has none yet.
   Future<String> ensureSubdomain(String accountId) async {
     try {
@@ -223,11 +249,26 @@ class CloudflareApi {
       final sub = '${result['subdomain'] ?? ''}';
       if (sub.isNotEmpty) return sub;
     } on CloudflareException catch (e) {
-      if (!e.message.contains('10007')) rethrow; // 10007: no subdomain registered
+      final m = e.message.toLowerCase();
+      final missing = m.contains('10007') || m.contains('not found') || m.contains('404') || m.contains('does not exist');
+      if (!missing) rethrow;
     }
     final name = _randomName(10);
-    final result = await _send('PUT', '/accounts/$accountId/workers/subdomain', json: {'subdomain': name}) as Map;
-    return '${result['subdomain']}';
+    try {
+      final result = await _send('PUT', '/accounts/$accountId/workers/subdomain', json: {'subdomain': name}) as Map;
+      // Allow Cloudflare edge propagation for brand-new workers.dev subdomains.
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      return '${result['subdomain']}';
+    } on CloudflareException catch (e) {
+      if (_isAuthError(e)) rethrow;
+      // Subdomain may have been registered concurrently; re-read once before failing.
+      try {
+        final existing = await _send('GET', '/accounts/$accountId/workers/subdomain') as Map;
+        final sub = '${existing['subdomain'] ?? ''}';
+        if (sub.isNotEmpty) return sub;
+      } catch (_) {}
+      rethrow;
+    }
   }
 
   /// Uploads the worker script with its ENV binding (replacing every other binding), and its
@@ -467,14 +508,16 @@ class CloudflareApi {
     String placementRegion = '',
   }) async {
     final subdomain = await ensureSubdomain(accountId);
-    await uploadScript(
-      accountId,
-      name,
-      env,
-      placement: placement,
-      placementRegion: placementRegion,
+    await _retryTransient(
+      () => uploadScript(
+        accountId,
+        name,
+        env,
+        placement: placement,
+        placementRegion: placementRegion,
+      ),
     );
-    await enableWorkersDev(accountId, name);
+    await _retryTransient(() => enableWorkersDev(accountId, name));
     return '$name.$subdomain.workers.dev';
   }
 
@@ -488,8 +531,11 @@ class CloudflareApi {
         envVar: {'type': 'plain_text', 'value': env},
       },
     };
-    final project = create
-        ? await _send(
+    dynamic project;
+    if (create) {
+      try {
+        project = await _retryTransient(
+          () => _send(
             'POST',
             '/accounts/$accountId/pages/projects',
             json: {
@@ -499,19 +545,41 @@ class CloudflareApi {
                 'production': production,
               },
             },
-          )
-        : await _send(
+          ),
+        );
+      } on CloudflareException catch (e) {
+        final m = e.message.toLowerCase();
+        if (m.contains('already exists') || m.contains('8000002')) {
+          project = await _send(
             'PATCH',
             '/accounts/$accountId/pages/projects/$name',
             json: {
               'deployment_configs': {'production': production},
             },
           );
-    await uploadPagesDeployment(accountId, name);
+        } else {
+          rethrow;
+        }
+      }
+      // Brief pause so Cloudflare registers the brand-new Pages project before direct upload.
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+    } else {
+      project = await _retryTransient(
+        () => _send(
+          'PATCH',
+          '/accounts/$accountId/pages/projects/$name',
+          json: {
+            'deployment_configs': {'production': production},
+          },
+        ),
+      );
+    }
+    await _retryTransient(() => uploadPagesDeployment(accountId, name));
     return '${(project as Map)['subdomain']}';
   }
 
-  static String _currentCompatibilityDate() => DateTime.now().toUtc().toIso8601String().substring(0, 10);
+  // Fixed, verified compatibility date so drifted phone clocks never cause 400 errors.
+  static String _currentCompatibilityDate() => '2025-12-01';
 
   Future<void> attachCustomDomain(ActiveWorker w, String hostname) => w.type == WorkerType.pages
       ? _attachPagesDomain(w.accountId, w.name, w.host, hostname)
@@ -580,10 +648,13 @@ class CloudflareApi {
 
 final _random = Random.secure();
 
-/// Random lowercase alphanumeric name.
+/// Random lowercase alphanumeric name (always starts with a letter for CF subdomain rules).
 String _randomName(int length) {
+  const letters = 'abcdefghijklmnopqrstuvwxyz';
   const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  return List.generate(length, (_) => chars[_random.nextInt(chars.length)]).join();
+  final first = letters[_random.nextInt(letters.length)];
+  if (length <= 1) return first;
+  return first + List.generate(length - 1, (_) => chars[_random.nextInt(chars.length)]).join();
 }
 
 String generateUuid() {

@@ -1582,7 +1582,7 @@ class _ExitPathCard extends StatelessWidget {
         mode == ConnectionMode.serverless &&
         state.serverlessMode == ServerlessMode.dns;
     final choices = switch (mode) {
-      ConnectionMode.psiphon || ConnectionMode.tor || ConnectionMode.node =>
+      ConnectionMode.psiphon || ConnectionMode.tor =>
         const <ExitNode>[],
       ConnectionMode.serverless => serverlessDns
           ? const <ExitNode>[]
@@ -1590,11 +1590,11 @@ class _ExitPathCard extends StatelessWidget {
               ExitNode.worker,
               ExitNode.psiphon,
               if (state.serverlessMode == ServerlessMode.packet) ExitNode.tor,
-              if (state.usableChains.isNotEmpty) ExitNode.chain,
+              if (state.exitChainChoices.isNotEmpty) ExitNode.chain,
             ],
       _ => [
           ExitNode.worker,
-          if (state.usableChains.isNotEmpty) ExitNode.chain,
+          if (state.exitChainChoices.isNotEmpty) ExitNode.chain,
           ExitNode.psiphon,
           ExitNode.tor,
         ],
@@ -1634,8 +1634,8 @@ class _ExitPathCard extends StatelessWidget {
                   )
                 : mode == ConnectionMode.node
                 ? MiliLocale.t(
-                    'در حالت نود، خود نود مقصد نهایی است: ${state.nodeChain?.name ?? '—'}',
-                    'In Node mode the node is the final destination: ${state.nodeChain?.name ?? '—'}',
+                    'نود ورودی: ${state.nodeChain?.name ?? '—'} — می‌توانید آن را مستقیم یا در زنجیره با نود دیگر، پروتون، Psiphon یا Tor اجرا کنید.',
+                    'Entry node: ${state.nodeChain?.name ?? '—'} — run directly or chain with another node, Proton, Psiphon, or Tor.',
                   )
                 : MiliLocale.t(
                     'اتصال فعلی را با Psiphon، Tor یا زنجیره پروکسی ترکیب کنید. TCP و UDP تا حد امکان از مسیر انتخاب‌شده عبور می‌کنند.',
@@ -1665,13 +1665,13 @@ class _ExitPathCard extends StatelessWidget {
               ],
             ),
           ],
-          if (exit == ExitNode.chain && state.usableChains.isNotEmpty) ...[
+          if (exit == ExitNode.chain && state.exitChainChoices.isNotEmpty) ...[
             const SizedBox(height: 9),
             Wrap(
               spacing: 7,
               runSpacing: 7,
               children: [
-                for (final chain in state.usableChains)
+                for (final chain in state.exitChainChoices)
                   BettboxChip(
                     icon: Symbols.link_rounded,
                     label: chain.name,

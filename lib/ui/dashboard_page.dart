@@ -3296,7 +3296,6 @@ Future<void> _showQuickRouteSheet(
     builder: (ctx, setSheetState) {
       final scheme = Theme.of(ctx).colorScheme;
       final design = MiliDesignTheme.of(ctx);
-      final chains = state.profile.chains;
 
       Widget pill({
         required String label,
@@ -3647,7 +3646,53 @@ Future<void> _showQuickRouteSheet(
                     ],
                   ),
                 ],
-                if (!state.isClashLike && state.mode != ConnectionMode.node) ...[
+                if (!state.isClashLike && state.mode == ConnectionMode.node) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: design.insetBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: design.cardBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Symbols.dns_rounded, size: 16, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          state.nodeChain != null
+                              ? MiliLocale.t(
+                                  'نود ورودی فعال: ${state.nodeChain!.name}',
+                                  'Active entry node: ${state.nodeChain!.name}',
+                                )
+                              : MiliLocale.t(
+                                  'هنوز نودی انتخاب نشده — از تب نودها یک نود انتخاب کنید.',
+                                  'No node selected yet — pick one from the Nodes tab.',
+                                ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface.withValues(alpha: 0.88),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          onOpenNodesHub();
+                        },
+                        child: Text(MiliLocale.t('انتخاب نود', 'Pick node')),
+                      ),
+                    ],
+                  ),
+                ),
+                ],
+                if (!state.isClashLike) ...[
                 const SizedBox(height: 14),
                 Text(
                   MiliLocale.t('خروجی و زنجیره (Exit / Chain)', 'Exit & chain'),
@@ -3736,10 +3781,10 @@ Future<void> _showQuickRouteSheet(
                     ),
                   ],
                 ),
-                if (state.exitNode == ExitNode.chain && chains.isNotEmpty) ...[
+                if (state.exitNode == ExitNode.chain && state.exitChainChoices.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Text(
-                    MiliLocale.t('انتخاب نود زنجیره', 'Select chain node'),
+                    MiliLocale.t('انتخاب نود زنجیره خروجی', 'Select exit chain node'),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
@@ -3751,7 +3796,7 @@ Future<void> _showQuickRouteSheet(
                     spacing: 7,
                     runSpacing: 7,
                     children: [
-                      for (final c in chains.take(10))
+                      for (final c in state.exitChainChoices.take(12))
                         pill(
                           label: c.name.isEmpty ? c.id : c.name,
                           icon: Symbols.dns_rounded,
@@ -3761,51 +3806,6 @@ Future<void> _showQuickRouteSheet(
                     ],
                   ),
                 ],
-                ] else if (!state.isClashLike && state.mode == ConnectionMode.node) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: design.insetBg,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: design.cardBorder),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Symbols.dns_rounded, size: 16, color: scheme.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          state.nodeChain != null
-                              ? MiliLocale.t(
-                                  'نود فعال: ${state.nodeChain!.name}',
-                                  'Active node: ${state.nodeChain!.name}',
-                                )
-                              : MiliLocale.t(
-                                  'هنوز نودی انتخاب نشده — از تب نودها یک نود انتخاب کنید.',
-                                  'No node selected yet — pick one from the Nodes tab.',
-                                ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface.withValues(alpha: 0.88),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      TextButton(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          onOpenNodesHub();
-                        },
-                        child: Text(MiliLocale.t('انتخاب نود', 'Pick node')),
-                      ),
-                    ],
-                  ),
-                ),
                 ],
             ],
           ),

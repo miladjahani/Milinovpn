@@ -50,32 +50,42 @@ class CloudflareClient extends http.BaseClient {
 
   final List<CloudflareRoute>? routes;
   final _owned = <http.Client>[];
-  http.Client? _direct, _tunnel, _ech, _tor;
+  http.Client? _direct, _tunnel, _tor;
 
   http.Client _own(http.Client client) {
     _owned.add(client);
     return client;
   }
 
+  static const _echApiEdges = <String>[
+    '188.114.97.0:443',
+    '104.18.0.6:443',
+    '104.24.4.6:443',
+    '188.114.96.0:443',
+    '188.114.98.0:443',
+    '188.114.99.0:443',
+  ];
+
   late final List<CloudflareRoute> _defaultRoutes = [
     () async => _direct ??= _own(
-      proxiedClient(null, connectTimeout: const Duration(seconds: 8)),
+      proxiedClient(null, connectTimeout: const Duration(seconds: 6)),
     ),
     () async {
       final port = tunnelPort?.call();
       return port == null ? null : _tunnel ??= _own(proxiedClient(port));
     },
-    () async {
-      await _startGateway();
-      return _ech ??= _own(
-        EchClient(
-          dial: {
-            'api.cloudflareclient.com': '188.114.96.0:443', // WARP and MASQUE
-            'api.cloudflare.com': '188.114.97.0:443',
-          },
-        ),
-      );
-    },
+    for (final edge in _echApiEdges)
+      () async {
+        await _startGateway();
+        return _own(
+          EchClient(
+            dial: {
+              'api.cloudflareclient.com': edge, // WARP and MASQUE
+              'api.cloudflare.com': edge,
+            },
+          ),
+        );
+      },
   ];
 
   @override
@@ -96,11 +106,15 @@ class CloudflareClient extends http.BaseClient {
 
     Object? first;
     StackTrace? firstStack;
-    for (final route in chain) {
+    for (var i = 0; i < chain.length; i++) {
       try {
-        final client = await route();
+        final client = await chain[i]();
         if (client == null) continue;
-        return await client.send(copy());
+        // Cap direct route tightly so a stalled TLS handshake falls through to ECH fast.
+        final perRouteTimeout = tor != null
+            ? const Duration(seconds: 35)
+            : (i == 0 ? const Duration(seconds: 10) : const Duration(seconds: 20));
+        return await client.send(copy()).timeout(perRouteTimeout);
       } catch (e, st) {
         if (first == null) {
           if (!_isTransportError(e)) rethrow;

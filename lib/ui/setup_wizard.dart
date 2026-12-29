@@ -965,10 +965,30 @@ class _InstallStepState extends State<_InstallStep> {
       if (!widget.addingAccount) AppScope.read(context).setSetupInProgress(true);
     }
     setState(() => _busy = true);
-    await Future.wait([for (final item in items.toList()) _install(item)]);
+    final list = items.toList();
+    final cfItems = list.where((i) => i == _Item.workers || i == _Item.pages).toList();
+    final otherItems = list.where((i) => i != _Item.workers && i != _Item.pages).toList();
+
+    // Run Worker then Pages sequentially (prevents new-account subdomain/ECH contention)
+    // while WARP/MASQUE/Proton register in parallel.
+    Future<void> runCfSequential() async {
+      for (var idx = 0; idx < cfItems.length; idx++) {
+        if (!mounted) return;
+        await _install(cfItems[idx]);
+        if (idx + 1 < cfItems.length) {
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+        }
+      }
+    }
+
+    await Future.wait([
+      if (cfItems.isNotEmpty) runCfSequential(),
+      for (final item in otherItems) _install(item),
+    ]);
     if (!mounted) return;
-    // The account is added only with both its workers deployed.
-    if (!_saved && _deployed.length == WorkerType.values.length) {
+    // Save the account as soon as at least one Cloudflare deployment (Worker or Pages) succeeds
+    // so a working deployment is never lost if the other hits a transient error.
+    if (_deployed.isNotEmpty) {
       try {
         await AppScope.read(context).addCfAccount(
           token: widget.token.token,

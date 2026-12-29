@@ -311,12 +311,11 @@ class XrayConfigBuilder {
   static ExitNode exitFor(
     ConnectionMode mode,
     DeviceSettings device,
-    List<ChainProxy> chains,
-  ) {
+    List<ChainProxy> chains, {
+    ChainProxy? primaryNode,
+  }) {
     if (mode == ConnectionMode.psiphon) return ExitNode.psiphon;
     if (mode == ConnectionMode.tor) return ExitNode.tor;
-    // The node itself is the connection; there is no separate exit behind it.
-    if (mode == ConnectionMode.node) return ExitNode.worker;
     if (mode == ConnectionMode.serverless &&
         serverlessModeOf(device) == ServerlessMode.dns) {
       return ExitNode.worker;
@@ -329,7 +328,7 @@ class XrayConfigBuilder {
     }
     if (node == ExitNode.chain &&
         (mode == ConnectionMode.serverless ||
-            chainFor(mode, device, chains) == null)) {
+            exitChainFor(mode, device, chains, primaryNode: primaryNode) == null)) {
       return ExitNode.worker;
     }
     return node;
@@ -344,7 +343,7 @@ class XrayConfigBuilder {
       if (ChainInfo.of(c.link)?.canChainOver(mode) ?? false) c,
   ];
 
-  /// The chain proxy [mode] exits through: the one chosen for it, or else the first it can carry.
+  /// The chain proxy [mode] uses as its primary node (Node mode) or exit (other modes).
   static ChainProxy? chainFor(
     ConnectionMode mode,
     DeviceSettings device,
@@ -352,6 +351,36 @@ class XrayConfigBuilder {
   ) {
     final usable = chainsFor(mode, chains);
     final id = device.exitChains[mode.name];
+    return usable.where((c) => c.id == id).firstOrNull ?? usable.firstOrNull;
+  }
+
+  /// Usable exit chain proxies for [mode]. In Node mode this excludes the active primary node
+  /// (preventing self-loops) and skips `mili://` (which is an entry engine, not an exit hop).
+  static List<ChainProxy> exitChainsFor(
+    ConnectionMode mode,
+    DeviceSettings device,
+    List<ChainProxy> chains, {
+    ChainProxy? primaryNode,
+  }) {
+    final excludeId = mode == ConnectionMode.node
+        ? (primaryNode ?? chainFor(ConnectionMode.node, device, chains))?.id
+        : null;
+    return [
+      for (final c in chainsFor(mode, chains))
+        if (c.id != excludeId && !c.link.trim().toLowerCase().startsWith('mili://')) c,
+    ];
+  }
+
+  /// Selected exit chain proxy for [mode] (uses `device.exitChains['node_exit']` in Node mode).
+  static ChainProxy? exitChainFor(
+    ConnectionMode mode,
+    DeviceSettings device,
+    List<ChainProxy> chains, {
+    ChainProxy? primaryNode,
+  }) {
+    final usable = exitChainsFor(mode, device, chains, primaryNode: primaryNode);
+    final key = mode == ConnectionMode.node ? 'node_exit' : mode.name;
+    final id = device.exitChains[key];
     return usable.where((c) => c.id == id).firstOrNull ?? usable.firstOrNull;
   }
 
@@ -469,7 +498,7 @@ class XrayConfigBuilder {
     ConnectionMode mode, {
     ConnectionVariant variant = ConnectionVariant.normal,
   }) {
-    _exit = exitFor(mode, device, profile.chains);
+    _exit = exitFor(mode, device, profile.chains, primaryNode: overrideNode);
     _mode = mode;
     _exitType = mode == ConnectionMode.psiphon || mode == ConnectionMode.tor;
     return _build(mode, variant);
@@ -515,19 +544,27 @@ class XrayConfigBuilder {
     return _buildBestPing(p, isFragment, chain);
   }
 
-  /// A chain proxy used as the only outbound, like a standalone client (no worker, no exit
-  /// dialer). The first outbound is routing's default, so all traffic goes through it.
+  /// A manual/subscription node used as the entry outbound, optionally chained through
+  /// another chain proxy, Psiphon, or Tor exit.
   Future<XrayBuild> _buildNode() async {
     final chain = overrideNode ?? chainFor(ConnectionMode.node, device, profile.chains);
     if (chain == null) {
       throw StateError('Add a node or subscription in Nodes first.');
     }
     final outbound = _chainOutboundFor(chain, tag: 'proxy', direct: true);
+    final exitOutbounds = _chainOutbounds();
     final nodeServer = ProxyUri.parse(chain.link).server;
+    final exitHop = _exit == ExitNode.chain
+        ? exitChainFor(ConnectionMode.node, device, profile.chains, primaryNode: chain)
+        : null;
+    final exitServer = exitHop != null ? ProxyUri.parse(exitHop.link).server : '';
     final config = await _buildConfig(
-      outbounds: [outbound],
+      outbounds: [...exitOutbounds, outbound],
       isBalancer: false,
-      outboundAddrs: [if (nodeServer.isNotEmpty) nodeServer],
+      outboundAddrs: [
+        if (nodeServer.isNotEmpty) nodeServer,
+        if (exitServer.isNotEmpty) exitServer,
+      ],
     );
     return XrayBuild(config);
   }
@@ -2087,7 +2124,10 @@ class XrayConfigBuilder {
   /// The chain proxy chosen for this connection type, when it's the exit node.
   Map<String, dynamic>? _chainOutbound() {
     if (_exit != ExitNode.chain) return null;
-    final chain = chainFor(_mode, device, profile.chains);
+    final primary = _mode == ConnectionMode.node
+        ? (overrideNode ?? chainFor(ConnectionMode.node, device, profile.chains))
+        : null;
+    final chain = exitChainFor(_mode, device, profile.chains, primaryNode: primary);
     if (chain == null) {
       throw StateError('Add a chain proxy in Settings → Chain proxies first.');
     }

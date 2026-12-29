@@ -85,10 +85,12 @@ class MihomoConnection {
       case ConnectionMode.warp:
         entries = _warp(profile, device);
       case ConnectionMode.node:
+        final primaryNode = overrideNode ??
+            XrayConfigBuilder.chainFor(ConnectionMode.node, device, profile.chains);
         final orderedChains = <ChainProxy>[
-          if (overrideNode != null) overrideNode,
+          if (primaryNode != null) primaryNode,
           for (final c in profile.chains)
-            if (overrideNode == null || c.id != overrideNode.id) c,
+            if (primaryNode == null || c.id != primaryNode.id) c,
         ];
         final chains = _chains(orderedChains, 'NODE');
         if (chains.isEmpty) {
@@ -97,12 +99,7 @@ class MihomoConnection {
             'connection type for Mihomo.',
           );
         }
-        return MihomoConnection(
-          entries: chains,
-          label: 'Node',
-          notes: const [],
-          preferFirstActive: overrideNode != null,
-        );
+        entries = chains;
       case ConnectionMode.masque:
         throw StateError(
           'Mihomo has no MASQUE support. Choose the Xray engine for MASQUE, '
@@ -122,15 +119,25 @@ class MihomoConnection {
     }
 
     // A chain proxy, Psiphon, or Tor chosen as the exit runs through the connection.
-    final exit = XrayConfigBuilder.exitFor(mode, device, profile.chains);
+    final primaryNode = mode == ConnectionMode.node
+        ? (overrideNode ??
+            XrayConfigBuilder.chainFor(ConnectionMode.node, device, profile.chains))
+        : null;
+    final exit = XrayConfigBuilder.exitFor(
+      mode,
+      device,
+      profile.chains,
+      primaryNode: primaryNode,
+    );
     final exits = <MihomoProxy>[];
     ExitNode? processExit;
     final chainNotes = <String>[];
     if (exit == ExitNode.chain) {
-      final chain = XrayConfigBuilder.chainFor(
+      final chain = XrayConfigBuilder.exitChainFor(
         mode,
         device,
         profile.chains,
+        primaryNode: primaryNode,
       );
       if (chain != null) {
         final proxy = _chainProxy(chain, 'CHAIN', 1);
@@ -193,6 +200,7 @@ class MihomoConnection {
       label: mode.label,
       notes: notes,
       exitType: processExit,
+      preferFirstActive: mode == ConnectionMode.node && primaryNode != null,
     );
   }
 

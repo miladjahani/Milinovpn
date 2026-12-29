@@ -468,22 +468,41 @@ class AppState extends ChangeNotifier {
 
   void setAppMode(AppMode value) => write('device.appMode', value.name);
 
+  /// The proxy node used by Node mode (a manual or subscription node).
+  /// Prefers the active Xray subscription node over saved chain proxies.
+  ChainProxy? get nodeChain =>
+      selectedXraySubNode ??
+      XrayConfigBuilder.chainFor(ConnectionMode.node, device, profile.chains);
+
   /// The exit node in use with the current type (chosen per type; Serverless has no chain proxy).
-  ExitNode get exitNode =>
-      XrayConfigBuilder.exitFor(mode, device, profile.chains);
+  ExitNode get exitNode => XrayConfigBuilder.exitFor(
+    mode,
+    device,
+    profile.chains,
+    primaryNode: mode == ConnectionMode.node ? nodeChain : null,
+  );
 
   void setExitNode(ExitNode value) =>
       write('device.exit.nodes.${mode.name}', value.name);
 
-  /// The chain proxies the current type can carry, and the one it exits through.
+  /// All usable nodes for the current connection mode.
   List<ChainProxy> get usableChains =>
       XrayConfigBuilder.chainsFor(mode, profile.chains);
-  ChainProxy? get exitChain =>
-      XrayConfigBuilder.chainFor(mode, device, profile.chains);
 
-  /// The proxy node used by Node mode (a standalone client connection).
-  /// Prefers the active Xray subscription node over fallback chain proxies.
-  ChainProxy? get nodeChain => selectedXraySubNode ?? exitChain;
+  /// Usable exit chain proxies (in Node mode, excludes the active primary node and mili://).
+  List<ChainProxy> get exitChainChoices => XrayConfigBuilder.exitChainsFor(
+    mode,
+    device,
+    profile.chains,
+    primaryNode: mode == ConnectionMode.node ? nodeChain : null,
+  );
+
+  ChainProxy? get exitChain => XrayConfigBuilder.exitChainFor(
+    mode,
+    device,
+    profile.chains,
+    primaryNode: mode == ConnectionMode.node ? nodeChain : null,
+  );
 
   void setNode(ChainProxy chain) {
     selectedXraySubNode = null;
@@ -491,8 +510,12 @@ class AppState extends ChangeNotifier {
     write('device.exit.chains.node', chain.id);
   }
 
-  void setExitChain(ChainProxy chain) =>
-      write('device.exit.chains.${mode.name}', chain.id);
+  void setExitChain(ChainProxy chain) => write(
+    mode == ConnectionMode.node
+        ? 'device.exit.chains.node_exit'
+        : 'device.exit.chains.${mode.name}',
+    chain.id,
+  );
 
   /// Adds chain proxies (Settings → Chain proxies).
   void addChains(List<ChainProxy> chains) => write('chains', [
