@@ -1393,8 +1393,8 @@ class XrayConfigBuilder {
     }
 
     final isSwarmActive =
-        (mode == ConnectionMode.worker && device.workerProtocol == 'mili_swarm') ||
-        (mode == ConnectionMode.node &&
+        (device.connectionType == 'worker' && device.workerProtocol == 'mili_swarm') ||
+        (device.connectionType == 'node' &&
             (overrideNode?.link.trim().toLowerCase().startsWith('mili://') ?? false));
     if (!isServerlessPacket && !isServerlessDns) {
       servers.add(
