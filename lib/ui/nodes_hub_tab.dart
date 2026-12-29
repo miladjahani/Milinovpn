@@ -310,6 +310,7 @@ class NodesHubTab extends StatefulWidget {
 class _NodesHubTabState extends State<NodesHubTab> {
   final TextEditingController _search = TextEditingController();
   static const _kTabAll = '__all__';
+  static const _kTabWizard = AppState.wizardSubId;
   static const _kTabSingle = '__single__';
   String _query = '';
   String _selectedSubTab = _kTabAll;
@@ -368,6 +369,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
       }
       final source = onlyNodes ??
           <ChainProxy>[
+            ...state.wizardNodes,
             ...state.singleNodes,
             for (final sub in state.xraySubscriptions) ...sub.nodes,
           ];
@@ -494,6 +496,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
   /// the user taps the floating Connect button without pre-selecting a node.
   ChainProxy? _bestXraySubNode(AppState state) {
     final all = <ChainProxy>[
+      ...state.wizardNodes,
       ...state.singleNodes,
       for (final s in state.xraySubscriptions) ...s.nodes,
     ];
@@ -1484,7 +1487,12 @@ class _NodesHubTabState extends State<NodesHubTab> {
     if (res.deleted && existing != null) {
       await state.deleteNode(existing.id, subId: subId);
       if (mounted) {
-        _showHint(context, MiliLocale.t('نود «${existing.name}» حذف شد.', 'Deleted "${existing.name}".'));
+        _showHint(
+          context,
+          subId == _kTabWizard
+              ? MiliLocale.t('نود «${existing.name}» به پیش‌فرض ویزارد برگشت.', 'Reset "${existing.name}" to Wizard defaults.')
+              : MiliLocale.t('نود «${existing.name}» حذف شد.', 'Deleted "${existing.name}".'),
+        );
       }
       return;
     }
@@ -1735,6 +1743,31 @@ class _NodesHubTabState extends State<NodesHubTab> {
                               ),
                             ),
                           ),
+                          if (subId == _kTabWizard) ...[
+                            const SizedBox(width: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: (state.isWizardNodeOverridden(node.id)
+                                        ? const Color(0xFFD9952B)
+                                        : const Color(0xFF2EAD68))
+                                    .withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                state.isWizardNodeOverridden(node.id)
+                                    ? MiliLocale.t('ویرایش‌شده', 'Edited')
+                                    : MiliLocale.t('ویزارد', 'Wizard'),
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: state.isWizardNodeOverridden(node.id)
+                                      ? const Color(0xFFD9952B)
+                                      : const Color(0xFF2EAD68),
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(width: 8),
                           if (testing)
                             SizedBox(
@@ -1792,19 +1825,34 @@ class _NodesHubTabState extends State<NodesHubTab> {
                             subId: subId,
                           ),
                         ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          tooltip: MiliLocale.t('حذف نود', 'Delete node'),
-                          icon: Icon(Symbols.delete_outline_rounded, size: 17, color: scheme.error),
-                          onPressed: () async {
-                            await state.deleteNode(node.id, subId: subId);
-                            if (mounted) {
-                              _showHint(context, MiliLocale.t('نود «${node.name}» حذف شد.', 'Deleted "${node.name}".'));
-                            }
-                          },
-                        ),
+                        if (subId != _kTabWizard)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            tooltip: MiliLocale.t('حذف نود', 'Delete node'),
+                            icon: Icon(Symbols.delete_outline_rounded, size: 17, color: scheme.error),
+                            onPressed: () async {
+                              await state.deleteNode(node.id, subId: subId);
+                              if (mounted) {
+                                _showHint(context, MiliLocale.t('نود «${node.name}» حذف شد.', 'Deleted "${node.name}".'));
+                              }
+                            },
+                          )
+                        else if (state.isWizardNodeOverridden(node.id))
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            tooltip: MiliLocale.t('بازگردانی پیش‌فرض ویزارد', 'Reset to Wizard default'),
+                            icon: const Icon(Symbols.restart_alt_rounded, size: 17, color: Color(0xFFD9952B)),
+                            onPressed: () async {
+                              await state.deleteNode(node.id, subId: subId);
+                              if (mounted) {
+                                _showHint(context, MiliLocale.t('نود «${node.name}» به پیش‌فرض ویزارد برگشت.', 'Reset "${node.name}" to Wizard defaults.'));
+                              }
+                            },
+                          ),
                       ],
                     ),
                     IconButton(
@@ -1838,17 +1886,23 @@ class _NodesHubTabState extends State<NodesHubTab> {
     final design = MiliDesignTheme.of(context);
     final subs = state.xraySubscriptions;
     final singles = state.singleNodes;
+    final wizards = state.wizardNodes;
 
     // Reset tab selection cleanly if selected subscription was deleted
     final activeSub = subs.where((s) => s.id == _selectedSubTab).firstOrNull;
-    if (_selectedSubTab != _kTabAll && _selectedSubTab != _kTabSingle && activeSub == null) {
+    if (_selectedSubTab != _kTabAll &&
+        _selectedSubTab != _kTabWizard &&
+        _selectedSubTab != _kTabSingle &&
+        activeSub == null) {
       _selectedSubTab = subs.isNotEmpty ? subs.first.id : _kTabAll;
     }
 
-    final totalAll = singles.length + subs.fold<int>(0, (acc, s) => acc + s.nodes.length);
+    final totalAll = wizards.length + singles.length + subs.fold<int>(0, (acc, s) => acc + s.nodes.length);
 
     // Collect visible (node, subId) pairs for the active horizontal tab
     final entries = <({ChainProxy node, String? subId})>[
+      if (_selectedSubTab == _kTabAll || _selectedSubTab == _kTabWizard)
+        for (final n in wizards) (node: n, subId: _kTabWizard),
       if (_selectedSubTab == _kTabAll || _selectedSubTab == _kTabSingle)
         for (final n in singles) (node: n, subId: null),
       if (_selectedSubTab == _kTabAll)
@@ -1890,6 +1944,14 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 selected: _selectedSubTab == _kTabAll,
                 onTap: () => setState(() => _selectedSubTab = _kTabAll),
               ),
+              if (wizards.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                _FilterPill(
+                  label: '${MiliLocale.t("ویزارد", "Wizard")} (${wizards.length})',
+                  selected: _selectedSubTab == _kTabWizard,
+                  onTap: () => setState(() => _selectedSubTab = _kTabWizard),
+                ),
+              ],
               const SizedBox(width: 6),
               _FilterPill(
                 label: '${MiliLocale.t("نودهای تکی", "Single Nodes")} (${singles.length})',

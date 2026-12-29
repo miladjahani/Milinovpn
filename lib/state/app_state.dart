@@ -63,8 +63,10 @@ class AppState extends ChangeNotifier {
   static const _kMihomoSubs = 'mihomoSubscriptions';
   static const _kConcordSubs = 'concordSubscriptions';
   static const _kXraySubs = 'xraySubscriptions';
+  static const wizardSubId = '__wizard__';
   static const _kSelectedXraySubNodeId = 'selectedXraySubNodeId';
   static const _kSingleNodes = 'singleNodesV1';
+  static const _kWizardNodeOverrides = 'wizardNodeOverridesV1';
   static const _kSelectedMihomoNode = 'selectedMihomoNode';
   static const _kSelectedConcordNode = 'selectedConcordNode';
   static const _kMultiNodeSavedGroupIds = 'multiNodeSavedGroupIds';
@@ -104,7 +106,93 @@ class AppState extends ChangeNotifier {
   List<MihomoSubscription> concordSubscriptions = [];
   List<XraySubscription> xraySubscriptions = [];
   List<ChainProxy> singleNodes = [];
+  Map<String, ChainProxy> wizardNodeOverrides = const {};
   ChainProxy? selectedXraySubNode;
+
+  bool isWizardNodeOverridden(String nodeId) =>
+      wizardNodeOverrides.containsKey(nodeId);
+
+  /// Default Worker and Pages nodes generated from Wizard deployments, with any
+  /// user edits from NodeEditorPage layered on top so Wizard nodes behave
+  /// identically to manually imported/subscription nodes in the Xray Nodes Hub.
+  List<ChainProxy> get wizardNodes {
+    final out = <ChainProxy>[];
+    for (final entry in deployments) {
+      final d = entry.deployment;
+      final uuid = entry.account.uuid.trim();
+      final domain = (d.customDomain ?? d.host).trim();
+      if (uuid.isEmpty || domain.isEmpty) continue;
+      final kind = d.type == WorkerType.pages ? 'Pages' : 'Worker';
+      final v = d.vless;
+      final port = v.ports.isNotEmpty ? v.ports.first : 443;
+      final addr = v.cleanIps.isNotEmpty ? v.cleanIps.first.trim() : domain;
+      final dm = _resolveSwarmDialMode(domain);
+
+      final vlessId = 'wiz_${entry.account.id}_${d.type.name}_vless';
+      final vlessOverride = wizardNodeOverrides[vlessId];
+      if (vlessOverride != null) {
+        out.add(vlessOverride);
+      } else {
+        final vlessName = '$kind · ${d.name} (VLESS)';
+        out.add(
+          ChainProxy(
+            id: vlessId,
+            name: vlessName,
+            link: CloudflareApi.buildVlessUri(
+              host: domain,
+              uuid: uuid,
+              address: addr,
+              port: port,
+              sni: domain,
+              fingerprint: v.tlsFingerprint,
+              proxyIps: v.proxyIps,
+              dialMode: dm,
+              remark: vlessName,
+            ),
+          ),
+        );
+      }
+
+      final swarmId = 'wiz_${entry.account.id}_${d.type.name}_swarm';
+      final swarmOverride = wizardNodeOverrides[swarmId];
+      if (swarmOverride != null) {
+        out.add(swarmOverride);
+      } else {
+        final swarmName = '$kind · ${d.name} (Swarm)';
+        out.add(
+          ChainProxy(
+            id: swarmId,
+            name: swarmName,
+            link: CloudflareApi.buildSwarmUri(
+              host: domain,
+              uuid: uuid,
+              address: domain,
+              port: port,
+              sni: domain,
+              edgeIps: v.cleanIps,
+              relayHints: v.proxyIps,
+              dialMode: dm,
+              remark: swarmName,
+            ),
+          ),
+        );
+      }
+    }
+    return out;
+  }
+
+  Future<void> saveWizardNodeOverrides(Map<String, ChainProxy> items) async {
+    wizardNodeOverrides = Map.unmodifiable(items);
+    notifyListeners();
+    try {
+      await _secrets.write(
+        key: _kWizardNodeOverrides,
+        value: jsonEncode({
+          for (final e in wizardNodeOverrides.entries) e.key: e.value.toJson(),
+        }),
+      );
+    } catch (_) {}
+  }
   String? selectedMihomoNode;
   String? selectedConcordNode;
 
@@ -809,7 +897,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> updateNode(ChainProxy updated, {String? subId}) async {
-    if (subId == null) {
+    if (subId == wizardSubId) {
+      final next = Map<String, ChainProxy>.from(wizardNodeOverrides);
+      next[updated.id] = updated;
+      await saveWizardNodeOverrides(next);
+    } else if (subId == null) {
       final next = [
         for (final n in singleNodes) n.id == updated.id ? updated : n,
       ];
@@ -833,6 +925,17 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteNode(String nodeId, {String? subId}) async {
+    if (subId == wizardSubId) {
+      final next = Map<String, ChainProxy>.from(wizardNodeOverrides);
+      next.remove(nodeId);
+      await saveWizardNodeOverrides(next);
+      if (selectedXraySubNode?.id == nodeId) {
+        final fresh = wizardNodes.where((n) => n.id == nodeId).firstOrNull;
+        selectedXraySubNode = fresh;
+        notifyListeners();
+      }
+      return;
+    }
     if (selectedXraySubNode?.id == nodeId) {
       selectedXraySubNode = null;
       if (_ready) unawaited(_prefs.remove(_kSelectedXraySubNodeId));
@@ -1556,14 +1659,35 @@ class AppState extends ChangeNotifier {
           ]);
         }
       }
+      final rawWizOverrides = await _secrets.read(key: _kWizardNodeOverrides);
+      if (rawWizOverrides != null && rawWizOverrides.trim().isNotEmpty) {
+        final decoded = jsonDecode(rawWizOverrides);
+        if (decoded is Map) {
+          final parsed = <String, ChainProxy>{};
+          for (final entry in decoded.entries) {
+            if (ChainProxy.parse(entry.value) case final node?) {
+              parsed[entry.key.toString()] = node;
+            }
+          }
+          wizardNodeOverrides = Map.unmodifiable(parsed);
+        }
+      }
       selectedMihomoNode = _prefs.getString(_kSelectedMihomoNode);
       selectedConcordNode = _prefs.getString(_kSelectedConcordNode);
       final savedSubNodeId = _prefs.getString(_kSelectedXraySubNodeId);
       if (savedSubNodeId != null && savedSubNodeId.isNotEmpty) {
-        for (final n in singleNodes) {
+        for (final n in wizardNodes) {
           if (n.id == savedSubNodeId) {
             selectedXraySubNode = n;
             break;
+          }
+        }
+        if (selectedXraySubNode == null) {
+          for (final n in singleNodes) {
+            if (n.id == savedSubNodeId) {
+              selectedXraySubNode = n;
+              break;
+            }
           }
         }
         if (selectedXraySubNode == null) {

@@ -1392,10 +1392,16 @@ class XrayConfigBuilder {
       }
     }
 
+    final isSwarmActive =
+        (mode == ConnectionMode.worker && device.workerProtocol == 'mili_swarm') ||
+        (mode == ConnectionMode.node &&
+            (overrideNode?.link.trim().toLowerCase().startsWith('mili://') ?? false));
     if (!isServerlessPacket && !isServerlessDns) {
       servers.add(
         _dnsServer(
-          isWarp ? _tunnelRemoteDns : _vless.remoteDns.server,
+          isSwarmActive
+              ? 'tcp://8.8.8.8'
+              : (isWarp ? _tunnelRemoteDns : _vless.remoteDns.server),
           tag: 'remote-dns',
         ),
       );

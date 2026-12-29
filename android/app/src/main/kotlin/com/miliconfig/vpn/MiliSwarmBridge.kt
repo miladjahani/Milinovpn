@@ -154,7 +154,12 @@ object MiliSwarmBridge {
         }
     }
 
-    private fun buildCandidateEdges(effectiveHost: String, existingEdges: List<String>): List<Pair<String, Int>> {
+    private fun buildCandidateEdges(
+        effectiveHost: String,
+        targetPort: Int,
+        existingEdges: List<String>,
+        resolvedHostIps: List<String>,
+    ): List<Pair<String, Int>> {
         val out = LinkedHashMap<String, Pair<String, Int>>()
         fun add(ip: String, port: Int) {
             val clean = ip.removePrefix("[").removeSuffix("]").trim()
@@ -164,26 +169,24 @@ object MiliSwarmBridge {
 
         // 1. Any explicit edge IPs from the URI.
         for (raw in existingEdges) {
-            val (h, p) = splitEdgeHostPort(raw, 443)
+            val (h, p) = splitEdgeHostPort(raw, targetPort)
             if (isIpLiteral(h)) add(h, p)
         }
 
         // 2. Worker domain's resolved DNS A-record(s).
-        if (!isIpLiteral(effectiveHost)) {
-            for (ip in resolveHostToIps(effectiveHost)) {
-                add(ip, 443)
-            }
+        for (ip in resolvedHostIps) {
+            add(ip, targetPort)
         }
 
         // 3. Aether CDN_ANYCAST_POOL seeds + 3 fresh random IPs from the pool prefixes.
         for (seed in AETHER_CDN_SEEDS) {
-            add(seed, 443)
+            add(seed, targetPort)
         }
         repeat(3) {
             val prefix = AETHER_CDN_PREFIXES[rng.nextInt(AETHER_CDN_PREFIXES.size)]
             val o3 = 1 + rng.nextInt(250)
             val o4 = 1 + rng.nextInt(250)
-            add("$prefix.$o3.$o4", 443)
+            add("$prefix.$o3.$o4", targetPort)
         }
         return out.values.toList()
     }
@@ -191,16 +194,37 @@ object MiliSwarmBridge {
     private fun selectCleanEdges(
         context: Context,
         effectiveHost: String,
+        sniHost: String,
+        targetPort: Int,
         existingEdges: List<String>,
-    ): Pair<List<String>, Boolean> {
-        val candidates = buildCandidateEdges(effectiveHost, existingEdges)
-        if (candidates.isEmpty()) return emptyList<String>() to false
+    ): List<String> {
+        val resolvedHostIps = if (!isIpLiteral(effectiveHost)) resolveHostToIps(effectiveHost) else emptyList()
+        val candidates = buildCandidateEdges(effectiveHost, targetPort, existingEdges, resolvedHostIps)
+        if (candidates.isEmpty()) return emptyList()
+
+        // Fallback priority when unfragmented HEAD / probe times out (e.g. MCI strict DPI):
+        // keep user/resolved workers.dev IPs FIRST (matching working desktop behavior),
+        // then append Aether CDN seeds as backup edges.
+        fun buildDpiFallback(): List<String> {
+            val out = LinkedHashSet<String>()
+            for (raw in existingEdges) {
+                val (h, p) = splitEdgeHostPort(raw, targetPort)
+                if (isIpLiteral(h) && !isPoisonedOrPrivateIp(h)) out.add(formatHostPort(h, p))
+            }
+            for (ip in resolvedHostIps) {
+                out.add(formatHostPort(ip, targetPort))
+            }
+            for (seed in AETHER_CDN_SEEDS.take(3)) {
+                out.add(formatHostPort(seed, targetPort))
+            }
+            return out.take(5)
+        }
 
         val pool = Executors.newFixedThreadPool(minOf(10, candidates.size))
         return try {
             val tasks = candidates.map { (ip, port) ->
                 Callable {
-                    val rtt = probeTlsEdge(ip, port, effectiveHost)
+                    val rtt = probeTlsEdge(ip, port, sniHost)
                     if (rtt != null) Triple(ip, port, rtt) else null
                 }
             }
@@ -216,21 +240,20 @@ object MiliSwarmBridge {
             if (winners.isNotEmpty()) {
                 val top = winners.take(4)
                 val summary = top.joinToString(", ") { "${it.first}:${it.second}(${it.third}ms)" }
-                Log.i(TAG, "Clean TLS edges selected (plain TLS OK): $summary")
-                CoreLog.append(context, CoreLog.XRAY, "[Swarm] Clean Aether CDN edges (frag=0): $summary")
-                top.map { formatHostPort(it.first, it.second) } to true
+                Log.i(TAG, "Clean TLS edges selected: $summary")
+                CoreLog.append(context, CoreLog.XRAY, "[Swarm] Clean CDN edges: $summary")
+                top.map { formatHostPort(it.first, it.second) }
             } else {
-                // Fallback to Aether primary seeds if all probes timed out (e.g. strict DPI needing fragment).
-                val fallback = AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) }
+                val fallback = buildDpiFallback()
                 CoreLog.append(
                     context,
                     CoreLog.XRAY,
-                    "[Swarm] TLS probe fallback to Aether CDN pool (frag=1): ${fallback.joinToString(",")}",
+                    "[Swarm] DPI fallback (host DNS first, frag=1): ${fallback.joinToString(",")}",
                 )
-                fallback to false
+                fallback
             }
         } catch (_: Throwable) {
-            AETHER_CDN_SEEDS.take(4).map { formatHostPort(it, 443) } to false
+            buildDpiFallback()
         } finally {
             pool.shutdownNow()
         }
@@ -242,15 +265,15 @@ object MiliSwarmBridge {
             val rawHost = parsed.host?.trim().orEmpty()
             if (rawHost.isEmpty()) return raw
             val user = parsed.encodedUserInfo ?: ""
-            val sni = parsed.getQueryParameter("sni")?.trim().orEmpty()
+            val sniParam = parsed.getQueryParameter("sni")?.trim().orEmpty()
+            val targetPort = if (parsed.port in 1..65535) parsed.port else 443
 
-            // Always use the Worker domain for both @host and sni; dial verified clean
-            // Cloudflare Anycast edge IPs from Aether's CDN_ANYCAST_POOL via edge=.
-            val effectiveHost = if (isIpLiteral(rawHost) && sni.isNotEmpty() && !isIpLiteral(sni)) {
-                sni
+            val effectiveHost = if (isIpLiteral(rawHost) && sniParam.isNotEmpty() && !isIpLiteral(sniParam)) {
+                sniParam
             } else {
                 rawHost
             }
+            val effectiveSni = if (sniParam.isNotEmpty() && !isIpLiteral(sniParam)) sniParam else effectiveHost
 
             val existingEdges = parsed.getQueryParameter("edge")
                 ?.split(',')
@@ -258,7 +281,7 @@ object MiliSwarmBridge {
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList()
 
-            val (resolvedEdges, plainTlsOk) = selectCleanEdges(context, effectiveHost, existingEdges)
+            val resolvedEdges = selectCleanEdges(context, effectiveHost, effectiveSni, targetPort, existingEdges)
 
             val qp = LinkedHashMap<String, String>()
             for (name in parsed.queryParameterNames) {
@@ -266,14 +289,11 @@ object MiliSwarmBridge {
                 if (name == "edge" || name == "sni") continue
                 qp[name] = v
             }
-            qp["sni"] = effectiveHost
-            val explicitDialMode = (qp["dialMode"] ?: qp["dialmode"] ?: qp["dm"] ?: "").trim()
-            val dialModeActive = explicitDialMode.isNotEmpty() &&
-                !explicitDialMode.equals("off", ignoreCase = true) &&
-                !explicitDialMode.equals("none", ignoreCase = true)
-            // Keep frag=1 when dialMode is active or when plain HTTP-over-TLS probe fell back;
-            // disable frag only when unfragmented HTTP-over-TLS succeeded AND no dialMode is set.
-            qp["frag"] = if (plainTlsOk && !dialModeActive) "0" else "1"
+            qp["sni"] = effectiveSni
+            // Never strip frag=1 on Android: MCI needs fragmented ClientHello even if a tiny
+            // HEAD probe passed; miliswarm-client already falls back to unfragmented if needed.
+            val explicitFrag = qp["frag"]?.trim().orEmpty()
+            qp["frag"] = if (explicitFrag == "0" || explicitFrag.equals("false", ignoreCase = true)) "0" else "1"
             if (resolvedEdges.isNotEmpty()) {
                 qp["edge"] = resolvedEdges.distinct().joinToString(",")
             }
@@ -287,7 +307,6 @@ object MiliSwarmBridge {
                 effectiveHost
             }
             val frag = parsed.encodedFragment?.let { "#$it" } ?: ""
-            val targetPort = if (parsed.port in 1..65535) parsed.port else 443
             "mili://$user@$hostSpec:$targetPort?$encodedQuery$frag"
         } catch (_: Throwable) {
             raw

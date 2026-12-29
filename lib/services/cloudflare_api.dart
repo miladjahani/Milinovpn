@@ -69,11 +69,13 @@ class CloudflareApi {
     String dialMode = '',
   }) {
     final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanSni = (sni != null && sni.trim().isNotEmpty) ? sni.trim() : cleanHost;
+    final targetPort = (port > 0 && port <= 65535) ? port : 443;
     final qp = <String, String>{
       'mode': mode,
       'frag': frag ? '1' : '0',
       'morph': morph ? '1' : '0',
-      'sni': cleanHost,
+      'sni': cleanSni,
     };
     final cleanRelays = relayHints
         .map((e) => e.trim())
@@ -97,7 +99,48 @@ class CloudflareApi {
     }
     final query = Uri(queryParameters: qp).query;
     final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiLi-Swarm' : remark.trim());
-    return 'mili://${uuid.trim()}@$cleanHost:443?$query#$label';
+    return 'mili://${uuid.trim()}@$cleanHost:$targetPort?$query#$label';
+  }
+
+  /// Builds a standard VLESS-WS-TLS share URI (`vless://...`) for a Wizard Worker or Pages deployment.
+  static String buildVlessUri({
+    required String host,
+    required String uuid,
+    String? address,
+    int port = 443,
+    String? sni,
+    String fingerprint = 'chrome',
+    String alpn = 'http/1.1',
+    List<String> proxyIps = const [],
+    String dialMode = '',
+    String remark = 'MiliConfig-VLESS',
+  }) {
+    final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
+    final cleanAddr = (address != null && address.trim().isNotEmpty) ? address.trim() : cleanHost;
+    final cleanSni = (sni != null && sni.trim().isNotEmpty) ? sni.trim() : cleanHost;
+    final targetPort = (port > 0 && port <= 65535) ? port : 443;
+    final cleanPip = proxyIps.map((e) => e.trim()).where((e) => e.isNotEmpty).firstOrNull;
+    final path = cleanPip != null
+        ? '/${uuid.trim()}?ed=2560&proxyip=${Uri.encodeQueryComponent(cleanPip)}'
+        : '/${uuid.trim()}?ed=2560';
+    final qp = <String, String>{
+      'encryption': 'none',
+      'security': 'tls',
+      'sni': cleanSni,
+      'fp': fingerprint.trim().isEmpty ? 'chrome' : fingerprint.trim(),
+      'alpn': alpn.trim().isEmpty ? 'http/1.1' : alpn.trim(),
+      'type': 'ws',
+      'host': cleanHost,
+      'path': path,
+    };
+    final dm = dialMode.trim();
+    if (dm.isNotEmpty && dm.toLowerCase() != 'off' && dm.toLowerCase() != 'none') {
+      qp['dialMode'] = dm;
+    }
+    final query = Uri(queryParameters: qp).query;
+    final label = Uri.encodeComponent(remark.trim().isEmpty ? 'MiliConfig-VLESS' : remark.trim());
+    final addrHost = cleanAddr.contains(':') && !cleanAddr.startsWith('[') ? '[$cleanAddr]' : cleanAddr;
+    return 'vless://${uuid.trim()}@$addrHost:$targetPort?$query#$label';
   }
 
   static const envVar = 'ENV';
