@@ -75,7 +75,7 @@ class _SheetHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 12, 12),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 8, 12, 12),
       child: Column(
         children: [
           Center(
@@ -868,7 +868,7 @@ class _CoreStatusSheetState extends State<_CoreStatusSheet> {
     try {
       await Future.wait([VpnChannel.clearLog(), VpnChannel.clearCache()]);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
           SnackBar(
             content: Text(
               MiliLocale.t('لاگ‌ها و کش موقت پاک شد', 'Logs and temporary cache cleared'),
@@ -878,7 +878,7 @@ class _CoreStatusSheetState extends State<_CoreStatusSheet> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
           SnackBar(content: Text('$error')),
         );
       }
@@ -901,7 +901,7 @@ class _CoreStatusSheetState extends State<_CoreStatusSheet> {
     ].join('\n');
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(content: Text(MiliLocale.t('وضعیت کپی شد', 'Status copied'))),
       );
     }
@@ -1067,7 +1067,7 @@ class _CoreStatusSheetState extends State<_CoreStatusSheet> {
                           : () async {
                               await state.reconnect();
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
+                                ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                                   SnackBar(
                                     content: Text(
                                       MiliLocale.t(
@@ -1344,7 +1344,7 @@ class _IpDnsSheetState extends State<_IpDnsSheet> {
     ].join('\n');
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(content: Text(MiliLocale.t('اطلاعات کپی شد', 'Details copied'))),
       );
     }

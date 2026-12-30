@@ -12,7 +12,9 @@ import 'exit_locations_page.dart';
 import 'expressive.dart';
 import 'fragments_page.dart';
 import 'concord_page.dart';
+import 'aether_settings_page.dart';
 import 'concord_settings_page.dart';
+import 'mihomo_settings_page.dart';
 import 'interface_settings_page.dart';
 import 'log_page.dart';
 import 'mili_hub_page.dart';
@@ -318,6 +320,30 @@ class _MiliBettboxSettingsTabState extends State<MiliBettboxSettingsTab> {
                     disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'concord_settings'),
                     onTap: () => _push(context, const ConcordSettingsPage()),
                   ),
+                  Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
+                  _AppRow(
+                    icon: Symbols.tune_rounded,
+                    title: MiliLocale.t('تنظیمات اختصاصی Mihomo', 'Mihomo settings'),
+                    subtitle: MiliLocale.t(
+                      'حالت اجرا، پورت، IPv6 و بررسی سلامت نودها',
+                      'Run mode, port, IPv6 and node health checks',
+                    ),
+                    disabled: !EngineCapabilities.supportsSetting(state.engine, 'mihomo_settings'),
+                    disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'mihomo_settings'),
+                    onTap: () => _push(context, const MihomoSettingsPage()),
+                  ),
+                  Divider(height: 1, color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.55)),
+                  _AppRow(
+                    icon: Symbols.waves_rounded,
+                    title: MiliLocale.t('تنظیمات اختصاصی Aether', 'Aether settings'),
+                    subtitle: MiliLocale.t(
+                      'پروفایل‌های هوشمند H3/Stealth، Carrier و تونل ترکیبی',
+                      'Smart H3/Stealth profiles, carrier and hybrid tunnel',
+                    ),
+                    disabled: !EngineCapabilities.supportsSetting(state.engine, 'aether_settings'),
+                    disabledBadge: EngineCapabilities.settingDisabledBadge(state.engine, 'aether_settings'),
+                    onTap: () => _push(context, const AetherSettingsPage()),
+                  ),
                   Divider(
                     height: 1,
                     color: Theme.of(context).colorScheme.outlineVariant
@@ -381,7 +407,7 @@ class _SettingsHero extends StatelessWidget {
     final connected = state.isConnected;
     return BentoSurface(
       highlight: true,
-      padding: const EdgeInsets.fromLTRB(18, 18, 16, 17),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 18, 16, 17),
       child: Row(
         children: [
           const BentoOrb(Symbols.tune_rounded, size: 58),
@@ -622,7 +648,7 @@ class _UpdateCardState extends State<_UpdateCard> {
       final update = await widget.state.checkForUpdate();
       if (!mounted) return;
       if (update == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
           SnackBar(
             content: Text(
               MiliLocale.t('شما آخرین نسخه را دارید', 'You are up to date'),
@@ -634,7 +660,7 @@ class _UpdateCardState extends State<_UpdateCard> {
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(content: Text('$error')),
       );
     }

@@ -83,7 +83,7 @@ class _AboutPageState extends State<AboutPage> {
       final update = await AppScope.read(context).checkForUpdate();
       if (!mounted) return;
       if (update == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
           SnackBar(
             content: Text(
               MiliLocale.t('شما آخرین نسخه را دارید', 'You are up to date'),
@@ -97,7 +97,7 @@ class _AboutPageState extends State<AboutPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('$error')));
+      )..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text('$error')));
     } finally {
       if (mounted) setState(() => _checking = false);
     }

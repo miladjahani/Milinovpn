@@ -324,7 +324,7 @@ class MiliLiveScanner {
         );
         if (traceRes.statusCode == 200) {
           final body = await traceRes
-              .transform(utf8.decoder)
+              .transform(const Utf8Decoder(allowMalformed: true))
               .join()
               .timeout(const Duration(seconds: 6));
           for (final line in body.split('\n')) {

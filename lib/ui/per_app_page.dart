@@ -5,6 +5,7 @@ import '../models/settings.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
+import 'mili_i18n.dart';
 
 class PerAppPage extends StatefulWidget {
   const PerAppPage({super.key});
@@ -32,11 +33,11 @@ class _PerAppPageState extends State<PerAppPage> {
 
     return Scaffold(
       appBar: ExpressiveSubpageHeader(
-        title: 'تفکیک برنامه‌ها / Per-app proxy',
-        subtitle: 'انتخاب برنامه‌های عبوری یا مستثنی از VPN',
+        title: MiliLocale.t('تفکیک برنامه‌ها', 'Per-app proxy'),
+        subtitle: MiliLocale.t('انتخاب برنامه‌های عبوری یا مستثنی از VPN', 'Choose which apps use or bypass the VPN'),
         actions: [
           IconButton(
-            tooltip: _showSystem ? 'Hide system apps' : 'Show system apps',
+            tooltip: _showSystem ? MiliLocale.t('مخفی کردن برنامه‌های سیستمی', 'Hide system apps') : MiliLocale.t('نمایش برنامه‌های سیستمی', 'Show system apps'),
             icon: Icon(
               _showSystem ? Symbols.android_rounded : Symbols.apps_rounded,
             ),
@@ -52,18 +53,18 @@ class _PerAppPageState extends State<PerAppPage> {
             child: DropdownMenu<PerAppMode>(
               initialSelection: mode,
               expandedInsets: EdgeInsets.zero,
-              dropdownMenuEntries: const [
+              dropdownMenuEntries: [
                 DropdownMenuEntry(
                   value: PerAppMode.off,
-                  label: 'Proxy all apps',
+                  label: MiliLocale.t('پروکسی همه برنامه‌ها', 'Proxy all apps'),
                 ),
                 DropdownMenuEntry(
                   value: PerAppMode.include,
-                  label: 'Proxy selected apps',
+                  label: MiliLocale.t('فقط برنامه‌های انتخاب‌شده', 'Proxy selected apps'),
                 ),
                 DropdownMenuEntry(
                   value: PerAppMode.exclude,
-                  label: 'Exclude selected apps',
+                  label: MiliLocale.t('استثنا کردن برنامه‌های انتخاب‌شده', 'Exclude selected apps'),
                 ),
               ],
               onSelected: (v) {
@@ -74,9 +75,9 @@ class _PerAppPageState extends State<PerAppPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Symbols.search_rounded),
-                hintText: 'Search apps',
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Symbols.search_rounded),
+                hintText: MiliLocale.t('جستجوی برنامه', 'Search apps'),
                 isDense: true,
               ),
               onChanged: (v) => setState(() => _query = v.toLowerCase()),
@@ -89,7 +90,7 @@ class _PerAppPageState extends State<PerAppPage> {
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
                   return Center(
-                    child: Text('Could not list apps: ${snapshot.error}'),
+                    child: Text(MiliLocale.t('خطا در دریافت لیست برنامه‌ها: ${snapshot.error}', 'Could not list apps: ${snapshot.error}')),
                   );
                 }
                 if (!snapshot.hasData) {

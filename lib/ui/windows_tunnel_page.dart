@@ -186,7 +186,7 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
               ),
               if (tunnel.note != null)
                 Padding(
-                  padding: const EdgeInsets.only(left: 30, bottom: 6),
+                  padding: const EdgeInsetsDirectional.only(start: 30, bottom: 6),
                   child: Text(
                     tunnel.note!,
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -215,7 +215,7 @@ class _WindowsTunnelSheetState extends State<_WindowsTunnelSheet> {
               ),
               if (!_checking && state != null && state.checked && !state.passed)
                 Padding(
-                  padding: const EdgeInsets.only(left: 30, bottom: 6),
+                  padding: const EdgeInsetsDirectional.only(start: 30, bottom: 6),
                   child: Text(
                     MiliLocale.t(
                       'کارت ساخته نشده یا مسیر پیش‌فرض هنوز از کارت فیزیکی بیرون می‌رود؛ برنامه به‌جای ادعای تونل، پروکسی سیستم را روشن می‌کند. با اجرای دوباره به‌عنوان ادمین دوباره امتحان کنید.',

@@ -144,7 +144,7 @@ class _BettboxTileCardState extends State<BettboxTileCard> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 13, 12, 6),
+                            padding: const EdgeInsetsDirectional.fromSTEB(16, 13, 12, 6),
                             child: Row(
                               children: [
                                 if (widget.icon != null) ...[
@@ -357,7 +357,9 @@ class _BettboxLineChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BettboxLineChartPainter oldDelegate) =>
-      oldDelegate.revision != revision || oldDelegate.color != color;
+      oldDelegate.revision != revision ||
+      oldDelegate.color != color ||
+      oldDelegate.baselineColor != baselineColor;
 }
 
 /// Dual-series smooth cubic-Bezier area chart (Download + Upload) for Speed Test
@@ -489,7 +491,8 @@ class _BettboxDualLineChartPainter extends CustomPainter {
   bool shouldRepaint(_BettboxDualLineChartPainter oldDelegate) =>
       oldDelegate.revision != revision ||
       oldDelegate.downloadColor != downloadColor ||
-      oldDelegate.uploadColor != uploadColor;
+      oldDelegate.uploadColor != uploadColor ||
+      oldDelegate.baselineColor != baselineColor;
 }
 
 

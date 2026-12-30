@@ -327,7 +327,9 @@ class MihomoVpnService : VpnService() {
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer("1.1.1.1")
                 .addDnsServer("8.8.8.8")
-            builder.addAddress(TUN_IPV6, 126).addRoute("::", 0)
+            if (MihomoCore.isIpv6Enabled(this)) {
+                builder.addAddress(TUN_IPV6, 126).addRoute("::", 0)
+            }
             val options = ConfigStore.loadOptions(this)
             val filteredApps = options.apps.filter { it != packageName }
             if (options.perAppMode == "include" && filteredApps.isNotEmpty()) {

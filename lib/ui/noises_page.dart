@@ -83,16 +83,16 @@ class _NoisesPageState extends State<NoisesPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete UDP noise'),
-        content: const Text('Are you sure?'),
+        title: Text(MiliLocale.t('حذف نویز UDP؟', 'Delete UDP noise')),
+        content: Text(MiliLocale.t('آیا مطمئن هستید؟', 'Are you sure?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: Text(MiliLocale.t('حذف', 'Delete')),
           ),
         ],
       ),
@@ -117,7 +117,7 @@ class _NoisesPageState extends State<NoisesPage> {
     });
     setState(() => _dirty = false);
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('UDP noises saved')));
+        ..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('تنظیمات نویز UDP ذخیره شد', 'UDP noises saved'))));
   }
 
   Future<bool> _confirmDiscard() async {
@@ -125,16 +125,16 @@ class _NoisesPageState extends State<NoisesPage> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Discard changes?'),
-        content: const Text('Your noise changes have not been saved.'),
+        title: Text(MiliLocale.t('لغو تغییرات؟', 'Discard changes?')),
+        content: Text(MiliLocale.t('تغییرات نویز ذخیره نشده‌اند.', 'Your noise changes have not been saved.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep editing'),
+            child: Text(MiliLocale.t('ادامه ویرایش', 'Keep editing')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Discard'),
+            child: Text(MiliLocale.t('لغو تغییرات', 'Discard')),
           ),
         ],
       ),
@@ -171,7 +171,7 @@ class _NoisesPageState extends State<NoisesPage> {
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _add,
           icon: const Icon(Symbols.add_circle_outline_rounded),
-          label: const Text('Add noise'),
+          label: Text(MiliLocale.t('افزودن نویز', 'Add noise')),
         ),
         body: Form(
           key: _formKey,
@@ -258,7 +258,7 @@ class _ResetCard extends StatelessWidget {
                 Expanded(
                   child: TextFormField(
                     controller: min,
-                    decoration: const InputDecoration(labelText: 'Min'),
+                    decoration: InputDecoration(labelText: MiliLocale.t('حداقل', 'Min')),
                     keyboardType: TextInputType.number,
                     inputFormatters: digits,
                     onChanged: (_) => onChanged(),
@@ -282,7 +282,7 @@ class _ResetCard extends StatelessWidget {
                 Expanded(
                   child: TextFormField(
                     controller: max,
-                    decoration: const InputDecoration(labelText: 'Max'),
+                    decoration: InputDecoration(labelText: MiliLocale.t('حداکثر', 'Max')),
                     keyboardType: TextInputType.number,
                     inputFormatters: digits,
                     onChanged: (_) => onChanged(),
@@ -436,7 +436,7 @@ class _NoiseCard extends StatelessWidget {
                 ),
                 if (onDelete != null)
                   IconButton(
-                    tooltip: 'Delete',
+                    tooltip: MiliLocale.t('حذف', 'Delete'),
                     icon: const Icon(Symbols.delete_outline_rounded),
                     onPressed: onDelete,
                   )
@@ -450,7 +450,7 @@ class _NoiseCard extends StatelessWidget {
                 DropdownButtonFormField<String>(
                   borderRadius: BorderRadius.circular(kMenuRadius),
                   initialValue: noise.type,
-                  decoration: const InputDecoration(labelText: 'Mode'),
+                  decoration: InputDecoration(labelText: MiliLocale.t('حالت', 'Mode')),
                   items: [
                     for (final e in _NoisesPageState.modes.entries)
                       DropdownMenuItem(value: e.key, child: Text(e.value)),
@@ -467,13 +467,13 @@ class _NoiseCard extends StatelessWidget {
                     key: ValueKey(noise.packetType),
                     borderRadius: BorderRadius.circular(kMenuRadius),
                     initialValue: noise.packetType,
-                    decoration: const InputDecoration(labelText: 'Packet preset'),
+                    decoration: InputDecoration(labelText: MiliLocale.t('پریست بسته', 'Packet preset')),
                     items: [
                       for (final name in noiseExpPresets.keys)
                         DropdownMenuItem(value: name, child: Text(name)),
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: 'None',
-                        child: Text('None'),
+                        child: Text(MiliLocale.t('هیچ‌کدام', 'None')),
                       ),
                     ],
                     onChanged: (value) {
@@ -491,7 +491,7 @@ class _NoiseCard extends StatelessWidget {
                   minLines: 1,
                   maxLines: noise.type == 'exp' ? 4 : 1,
                   decoration: InputDecoration(
-                    labelText: 'Packet',
+                    labelText: MiliLocale.t('بسته (Packet)', 'Packet'),
                     helperText: noise.type == 'exp'
                         ? '<b 0x…> bytes · <r N> random · <rc N> ASCII · <rd N> digits\n'
                               '<t> timestamp · <c> counter · <n> nonce · N can be a range like 8-16'
@@ -499,13 +499,13 @@ class _NoiseCard extends StatelessWidget {
                     helperMaxLines: 2,
                     suffixIcon: noise.type != 'exp'
                         ? IconButton(
-                            tooltip: 'Generate',
+                            tooltip: MiliLocale.t('تولید تصادفی', 'Generate'),
                             icon: const Icon(Symbols.refresh_rounded),
                             onPressed: _generate,
                           )
                         : noise.packetType == 'None'
                         ? IconButton(
-                            tooltip: 'Generate',
+                            tooltip: MiliLocale.t('تولید تصادفی', 'Generate'),
                             icon: const Icon(Symbols.refresh_rounded),
                             onPressed: () {
                               noise.packet.text = generateCustomNoiseExp();
@@ -528,7 +528,7 @@ class _NoiseCard extends StatelessWidget {
                 const SizedBox(height: kFieldGap),
                 TextFormField(
                   controller: noise.count,
-                  decoration: const InputDecoration(labelText: 'Count'),
+                  decoration: InputDecoration(labelText: MiliLocale.t('تعداد', 'Count')),
                   keyboardType: TextInputType.number,
                   inputFormatters: digits,
                   onChanged: (_) => onChanged(),
@@ -543,8 +543,8 @@ class _NoiseCard extends StatelessWidget {
                     Expanded(
                       child: TextFormField(
                         controller: noise.delayMin,
-                        decoration: const InputDecoration(
-                          labelText: 'Delay min',
+                        decoration: InputDecoration(
+                          labelText: MiliLocale.t('حداقل تاخیر', 'Delay min'),
                         ),
                         keyboardType: TextInputType.number,
                         inputFormatters: digits,
@@ -569,8 +569,8 @@ class _NoiseCard extends StatelessWidget {
                     Expanded(
                       child: TextFormField(
                         controller: noise.delayMax,
-                        decoration: const InputDecoration(
-                          labelText: 'Delay max',
+                        decoration: InputDecoration(
+                          labelText: MiliLocale.t('حداکثر تاخیر', 'Delay max'),
                         ),
                         keyboardType: TextInputType.number,
                         inputFormatters: digits,

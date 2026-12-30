@@ -138,9 +138,9 @@ class _IpPoolTabState extends State<_IpPoolTab> {
     if (ips.isEmpty) return;
     final state = AppScope.read(context);
     state.write('vless.cleanIps', ips);
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
-        content: Text('Applied ${ips.length} clean IP(s) ($label) to VLESS Clean IPs'),
+        content: Text(MiliLocale.t('${ips.length} آی‌پی تمیز ($label) روی آی‌پی‌های تمیز VLESS اعمال شد', 'Applied ${ips.length} clean IP(s) ($label) to VLESS Clean IPs')),
       ),
     );
   }
@@ -203,16 +203,16 @@ class _IpPoolTabState extends State<_IpPoolTab> {
                               );
                             },
                             icon: const Icon(Symbols.shuffle_rounded, size: 18),
-                            label: const Text('Random 10'),
+                            label: Text(MiliLocale.t('۱۰ عدد تصادفی', 'Random 10')),
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       TextField(
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
                           prefixIcon: Icon(Symbols.search_rounded, size: 20),
-                          hintText: 'Filter by IP or country code (e.g. DE, NL, US)…',
+                          hintText: MiliLocale.t('فیلتر بر اساس IP یا کد کشور (مثلاً DE, NL, US)…', 'Filter by IP or country code (e.g. DE, NL, US)…'),
                         ),
                         onChanged: (v) => setState(() => _query = v.trim()),
                       ),
@@ -228,16 +228,16 @@ class _IpPoolTabState extends State<_IpPoolTab> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(right: 8),
+                    padding: const EdgeInsetsDirectional.only(end: 8),
                     child: FilterChip(
                       selected: _selectedCountry.isEmpty,
-                      label: const Text('All'),
+                      label: Text(MiliLocale.t('همه', 'All')),
                       onSelected: (_) => setState(() => _selectedCountry = ''),
                     ),
                   ),
                   for (final c in data.countries)
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsetsDirectional.only(end: 8),
                       child: FilterChip(
                         selected: _selectedCountry == c.code,
                         avatar: CountryFlagBadge.small(countryCode: c.code),
@@ -271,22 +271,22 @@ class _IpPoolTabState extends State<_IpPoolTab> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      subtitle: Text('Region: ${item.country} · Tap pin for Fixed IP'),
+                      subtitle: Text(MiliLocale.t('منطقه: ${item.country} · برای پین آی‌پی ثابت ضربه بزنید', 'Region: ${item.country} · Tap pin for Fixed IP')),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
-                            tooltip: 'Copy IP',
+                            tooltip: MiliLocale.t('کپی آی‌پی', 'Copy IP'),
                             icon: const Icon(Symbols.content_copy_rounded, size: 19),
                             onPressed: () {
                               Clipboard.setData(ClipboardData(text: item.ip));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Copied ${item.ip}')),
+                              ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+                                SnackBar(content: Text(MiliLocale.t('${item.ip} کپی شد', 'Copied ${item.ip}'))),
                               );
                             },
                           ),
                           IconButton(
-                            tooltip: 'Lock as Fixed IP',
+                            tooltip: MiliLocale.t('قفل به عنوان آی‌پی ثابت', 'Lock as Fixed IP'),
                             icon: Icon(
                               Symbols.push_pin_rounded,
                               size: 19,
@@ -332,8 +332,8 @@ class _PresetsTabState extends State<_PresetsTab> {
       delays: [Range(p.intervalMin, p.intervalMax)],
     );
     state.write('fragments', [frag.toJson()]);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Applied fragment preset: ${p.name}')),
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+      SnackBar(content: Text(MiliLocale.t('پریست فرگمنت اعمال شد: ${p.name}', 'Applied fragment preset: ${p.name}'))),
     );
   }
 
@@ -347,8 +347,8 @@ class _PresetsTabState extends State<_PresetsTab> {
     );
     state.write('udpNoises', [noise.toJson()]);
     state.write('device.mtu', p.mtu);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Applied WARP obfuscation profile: ${p.name}')),
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+      SnackBar(content: Text(MiliLocale.t('پروفایل مبهم‌سازی WARP اعمال شد: ${p.name}', 'Applied WARP obfuscation profile: ${p.name}'))),
     );
   }
 
@@ -356,13 +356,13 @@ class _PresetsTabState extends State<_PresetsTab> {
     final state = AppScope.read(context);
     if (d.url.startsWith('https://')) {
       state.write('vless.remoteDns', d.url);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Set Remote DNS to ${d.name}')),
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+        SnackBar(content: Text(MiliLocale.t('DNS از راه دور روی ${d.name} تنظیم شد', 'Set Remote DNS to ${d.name}'))),
       );
     } else {
       state.write('general.antiSanctionDns', d.url);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Set Anti-Sanction DNS to ${d.name}')),
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+        SnackBar(content: Text(MiliLocale.t('DNS ضده‌تحریم روی ${d.name} تنظیم شد', 'Set Anti-Sanction DNS to ${d.name}'))),
       );
     }
   }
@@ -385,7 +385,7 @@ class _PresetsTabState extends State<_PresetsTab> {
           children: [
             _SectionLabel(
               icon: Symbols.broken_image_rounded,
-              title: 'Mili TCP Fragment Presets',
+              title: MiliLocale.t('پریست‌های فرگمنت TCP میلی', 'Mili TCP Fragment Presets'),
               color: scheme.primary,
             ),
             for (final f in bundle.fragments)
@@ -399,14 +399,14 @@ class _PresetsTabState extends State<_PresetsTab> {
                   isThreeLine: true,
                   trailing: FilledButton.tonal(
                     onPressed: () => _applyFragment(context, f),
-                    child: const Text('Apply'),
+                    child: Text(MiliLocale.t('اعمال', 'Apply')),
                   ),
                 ),
               ),
             const SizedBox(height: 12),
             _SectionLabel(
               icon: Symbols.graphic_eq_rounded,
-              title: 'Mili WARP OBF Profiles',
+              title: MiliLocale.t('پروفایل‌های WARP OBF میلی', 'Mili WARP OBF Profiles'),
               color: scheme.secondary,
             ),
             for (final w in bundle.warpProfiles)
@@ -420,14 +420,14 @@ class _PresetsTabState extends State<_PresetsTab> {
                   isThreeLine: true,
                   trailing: FilledButton.tonal(
                     onPressed: () => _applyWarpProfile(context, w),
-                    child: const Text('Apply'),
+                    child: Text(MiliLocale.t('اعمال', 'Apply')),
                   ),
                 ),
               ),
             const SizedBox(height: 12),
             _SectionLabel(
               icon: Symbols.dns_rounded,
-              title: 'Mili DNS & Anti-Sanction Presets',
+              title: MiliLocale.t('پریست‌های DNS و ضده‌تحریم میلی', 'Mili DNS & Anti-Sanction Presets'),
               color: scheme.primary,
             ),
             Card(
@@ -447,7 +447,7 @@ class _PresetsTabState extends State<_PresetsTab> {
                       ),
                       trailing: TextButton(
                         onPressed: () => _applyDns(context, bundle.dnsPresets[i]),
-                        child: const Text('Use'),
+                        child: Text(MiliLocale.t('استفاده', 'Use')),
                       ),
                     ),
                   ],
@@ -566,8 +566,8 @@ class _PanelSyncTabState extends State<_PanelSyncTab> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _panelUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Mili Panel URL',
+                  decoration: InputDecoration(
+                    labelText: MiliLocale.t('آدرس پنل میلی', 'Mili Panel URL'),
                     hintText: 'https://your-panel.workers.dev',
                     prefixIcon: Icon(Symbols.link_rounded),
                   ),
@@ -584,7 +584,7 @@ class _PanelSyncTabState extends State<_PanelSyncTab> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Symbols.sync_rounded),
-                    label: const Text('Pull Live /ips'),
+                    label: Text(MiliLocale.t('دریافت زنده /ips', 'Pull Live /ips')),
                   ),
                 ),
               ],
@@ -620,8 +620,8 @@ class _PanelSyncTabState extends State<_PanelSyncTab> {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _subUrlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Subscription URL',
+                  decoration: InputDecoration(
+                    labelText: MiliLocale.t('آدرس اشتراک (Subscription)', 'Subscription URL'),
                     hintText: 'https://your-panel.workers.dev/sub/...',
                     prefixIcon: Icon(Symbols.rss_feed_rounded),
                   ),
@@ -638,7 +638,7 @@ class _PanelSyncTabState extends State<_PanelSyncTab> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Symbols.download_rounded),
-                    label: const Text('Import Subscription Nodes'),
+                    label: Text(MiliLocale.t('وارد کردن نودهای اشتراک', 'Import Subscription Nodes')),
                   ),
                 ),
               ],

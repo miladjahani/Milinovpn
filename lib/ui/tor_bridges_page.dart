@@ -4,6 +4,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../services/tor_bridges.dart';
 import '../state/app_state.dart';
 import 'expressive.dart';
+import 'mili_i18n.dart';
 import 'prefs.dart';
 
 /// Settings → Tor → Get bridges: pick bridge types, get bridges from Tor Project, and
@@ -41,12 +42,12 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
   void _install() {
     final added = AppScope.read(context).installTorBridges(_bridges!);
     final skipped = _bridges!.length - added;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           added == 0
-              ? 'These bridges are already installed'
-              : 'Installed $added bridge${added == 1 ? '' : 's'}${skipped > 0 ? ' ($skipped already there)' : ''}',
+              ? MiliLocale.t('این پل‌ها از قبل نصب شده‌اند', 'These bridges are already installed')
+              : MiliLocale.t('$added پل نصب شد${skipped > 0 ? ' ($skipped مورد تکراری)' : ''}', 'Installed $added bridge${added == 1 ? '' : 's'}${skipped > 0 ? ' ($skipped already there)' : ''}'),
         ),
       ),
     );
@@ -60,8 +61,8 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
     final bridges = _bridges;
     return Scaffold(
       appBar: ExpressiveSubpageHeader(
-        title: 'دریافت پل‌های تور / Tor bridges',
-        subtitle: 'پل‌های تازه از توزیع‌کننده رسمی Tor Project',
+        title: MiliLocale.t('دریافت پل‌های تور', 'Tor bridges'),
+        subtitle: MiliLocale.t('پل‌های تازه از توزیع‌کننده رسمی Tor Project', 'Fresh bridges from the official Tor Project distributor'),
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
@@ -69,11 +70,11 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
             child: Text(
-              'Fresh bridges from Tor Project specifically for Iran, handed out by its official bridge distributor.',
+              MiliLocale.t('پل‌های تازه از پروژه Tor مخصوص ایران، دریافت‌شده از توزیع‌کننده رسمی.', 'Fresh bridges from Tor Project specifically for Iran, handed out by its official bridge distributor.'),
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
-          const SectionHeader('Bridge types'),
+          SectionHeader(MiliLocale.t('نوع پل‌ها', 'Bridge types')),
           SettingsCard(
             children: [
               for (final MapEntry(key: type, value: label) in TorBridgeFetcher.transports.entries)
@@ -92,7 +93,7 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
               icon: _loading
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Symbols.download_rounded),
-              label: Text(_loading ? 'Getting bridges…' : 'Get bridges'),
+              label: Text(_loading ? MiliLocale.t('در حال دریافت پل‌ها…', 'Getting bridges…') : MiliLocale.t('دریافت پل‌ها', 'Get bridges')),
               onPressed: _loading || _types.isEmpty ? null : _get,
             ),
           ),
@@ -102,7 +103,7 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
               child: Text(_error!, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
             ),
           if (bridges != null) ...[
-            SectionHeader('${bridges.length} bridge${bridges.length == 1 ? '' : 's'}'),
+            SectionHeader(MiliLocale.t('${bridges.length} پل', '${bridges.length} bridge${bridges.length == 1 ? '' : 's'}')),
             SettingsCard(
               children: [
                 for (final line in bridges)
@@ -120,7 +121,7 @@ class _TorBridgesPageState extends State<TorBridgesPage> {
               padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
               child: FilledButton.icon(
                 icon: const Icon(Symbols.add_circle_rounded),
-                label: const Text('Install'),
+                label: Text(MiliLocale.t('نصب پل‌ها', 'Install')),
                 onPressed: _install,
               ),
             ),

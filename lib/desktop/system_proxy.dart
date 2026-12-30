@@ -14,20 +14,41 @@ class SystemProxy {
   /// Clears a proxy this app left behind when the last session crashed. Only the
   /// app's own loopback entries are touched, and only when the marker exists.
   static Future<void> recover() async {
-    if (!Platform.isWindows) return;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!prefs.containsKey(_kWindowsEnabled)) return;
-      final current = await _winSettings();
-      if (current.enable && current.server.contains('127.0.0.1:')) {
-        await disable();
-      } else {
-        // Nothing of ours is active: drop the stale marker.
-        await prefs.remove(_kWindowsEnabled);
-        await prefs.remove(_kWindowsProxy);
+    if (Platform.isWindows) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!prefs.containsKey(_kWindowsEnabled)) return;
+        final current = await _winSettings();
+        if (current.enable && current.server.contains('127.0.0.1:')) {
+          await disable();
+        } else {
+          // Nothing of ours is active: drop the stale marker.
+          await prefs.remove(_kWindowsEnabled);
+          await prefs.remove(_kWindowsProxy);
+        }
+      } catch (_) {
+        // No registry access: the next enable/disable still restores what it saved.
       }
-    } catch (_) {
-      // No registry access: the next enable/disable still restores what it saved.
+      return;
+    }
+    if (Platform.isLinux) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (!prefs.containsKey(_kLinuxMode)) return;
+        final mode = _unquote(
+          await _gsettings(['get', 'org.gnome.system.proxy', 'mode']),
+        );
+        final host = _unquote(
+          await _gsettings(['get', 'org.gnome.system.proxy.http', 'host']),
+        );
+        if (mode == 'manual' && host == '127.0.0.1') {
+          await disable();
+        } else {
+          await prefs.remove(_kLinuxMode);
+        }
+      } catch (_) {
+        // gsettings unavailable in headless/non-GNOME session.
+      }
     }
   }
 

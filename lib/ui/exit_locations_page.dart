@@ -154,7 +154,7 @@ class _CloudflareExitTabState extends State<_CloudflareExitTab> {
 
   void _copyHost(String host) {
     Clipboard.setData(ClipboardData(text: host));
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(MiliLocale.t('آدرس کپی شد', 'Host copied')),
       ),
@@ -177,7 +177,7 @@ class _CloudflareExitTabState extends State<_CloudflareExitTab> {
     Clipboard.setData(
       ClipboardData(text: const JsonEncoder.withIndent('  ').convert(data)),
     );
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t(
@@ -363,7 +363,7 @@ class _DeploymentLocationCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isPages = deployment.type == WorkerType.pages;
     return BentoSurface(
-      padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
+      padding: const EdgeInsetsDirectional.fromSTEB(14, 13, 8, 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

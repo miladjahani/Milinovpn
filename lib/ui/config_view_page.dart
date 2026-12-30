@@ -254,7 +254,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
                   content: text,
                 );
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
+                ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                   SnackBar(
                     content: Text(
                       MiliLocale.t(
@@ -266,7 +266,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
                 );
               } catch (e) {
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
+                ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                   SnackBar(content: Text('$e')),
                 );
               }
@@ -280,7 +280,7 @@ class _ConfigViewPageState extends State<ConfigViewPage> {
               if (text == null || !context.mounted) return;
               await Clipboard.setData(ClipboardData(text: text));
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
+              ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                 SnackBar(
                   content: Text(
                     MiliLocale.t(

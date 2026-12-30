@@ -82,7 +82,7 @@ class _FragmentsPageState extends State<FragmentsPage> {
     );
     setState(() => _dirty = false);
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Fragments saved')));
+        ..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('تنظیمات فرگمنت ذخیره شد', 'Fragments saved'))));
   }
 
   Future<bool> _confirm(String title, String body, String action) async {
@@ -94,7 +94,7 @@ class _FragmentsPageState extends State<FragmentsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
@@ -124,8 +124,8 @@ class _FragmentsPageState extends State<FragmentsPage> {
       },
       child: Scaffold(
         appBar: ExpressiveSubpageHeader(
-          title: 'تنظیمات فرگمنت / TCP fragments',
-          subtitle: 'تکه‌سازی ClientHello برای عبور از DPI',
+          title: MiliLocale.t('تنظیمات فرگمنت', 'TCP fragments'),
+          subtitle: MiliLocale.t('تکه‌سازی ClientHello برای عبور از DPI', 'Split ClientHello packets to bypass DPI'),
           actions: [
             TextButton(
               onPressed: _dirty ? _save : null,
@@ -136,7 +136,7 @@ class _FragmentsPageState extends State<FragmentsPage> {
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _add,
           icon: const Icon(Symbols.add_circle_outline_rounded),
-          label: const Text('Add fragment'),
+          label: Text(MiliLocale.t('افزودن فرگمنت', 'Add fragment')),
         ),
         body: Form(
           key: _formKey,
@@ -302,7 +302,7 @@ class _FragmentCardState extends State<_FragmentCard> {
                   ),
                 ),
                 PopupMenuButton<String>(
-                  tooltip: 'Preset',
+                  tooltip: MiliLocale.t('پریست آماده', 'Preset'),
                   icon: const Icon(Symbols.tune_rounded),
                   onSelected: (name) {
                     final (length, delay) = _FragmentsPageState.presets[name]!;
@@ -320,7 +320,7 @@ class _FragmentCardState extends State<_FragmentCard> {
                 ),
                 if (widget.onDelete != null)
                   IconButton(
-                    tooltip: 'Delete',
+                    tooltip: MiliLocale.t('حذف', 'Delete'),
                     icon: const Icon(Symbols.delete_outline_rounded),
                     onPressed: widget.onDelete,
                   ),
@@ -333,7 +333,7 @@ class _FragmentCardState extends State<_FragmentCard> {
                 DropdownButtonFormField<FragmentPackets>(
                   borderRadius: BorderRadius.circular(kMenuRadius),
                   initialValue: f.packets,
-                  decoration: const InputDecoration(labelText: 'Packets'),
+                  decoration: InputDecoration(labelText: MiliLocale.t('بسته‌ها (Packets)', 'Packets')),
                   items: [
                     for (final p in FragmentPackets.values)
                       DropdownMenuItem(value: p, child: Text(p.label)),
@@ -342,7 +342,7 @@ class _FragmentCardState extends State<_FragmentCard> {
                       _update(() => f.packets = v ?? FragmentPackets.tlsHello),
                 ),
                 _RangeList(
-                  title: 'Lengths',
+                  title: MiliLocale.t('طول تکه‌ها (Lengths)', 'Lengths'),
                   addLabel: 'Add length',
                   itemLabel: 'Length',
                   ranges: f.lengths,
@@ -350,7 +350,7 @@ class _FragmentCardState extends State<_FragmentCard> {
                   onChanged: () => _update(() {}),
                 ),
                 _RangeList(
-                  title: 'Delays (ms)',
+                  title: MiliLocale.t('تاخیرها (ms)', 'Delays (ms)'),
                   addLabel: 'Add delay',
                   itemLabel: 'Delay',
                   ranges: f.delays,
@@ -358,11 +358,11 @@ class _FragmentCardState extends State<_FragmentCard> {
                   onChanged: () => _update(() {}),
                 ),
                 const SizedBox(height: kFieldGap),
-                Text('Max split', style: theme.textTheme.labelLarge),
+                Text(MiliLocale.t('حداکثر تقسیم', 'Max split'), style: theme.textTheme.labelLarge),
                 const SizedBox(height: 8),
                 _RangeRow(
                   range: f.maxSplit,
-                  label: 'Max split',
+                  label: MiliLocale.t('حداکثر تقسیم', 'Max split'),
                   minValue: 0,
                   optional: true,
                   onChanged: widget.onChanged,
@@ -479,7 +479,7 @@ class _RangeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final digits = [FilteringTextInputFormatter.digitsOnly];
     InputDecoration deco(String text) =>
-        InputDecoration(labelText: text, hintText: optional ? 'None' : null);
+        InputDecoration(labelText: text, hintText: optional ? MiliLocale.t('ندارد', 'None') : null);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -509,7 +509,7 @@ class _RangeRow extends StatelessWidget {
         ),
         if (onRemove != null)
           IconButton(
-            tooltip: 'Remove',
+            tooltip: MiliLocale.t('حذف', 'Remove'),
             icon: const Icon(Symbols.remove_circle_outline_rounded),
             onPressed: onRemove,
           ),

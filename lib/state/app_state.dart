@@ -71,6 +71,7 @@ class AppState extends ChangeNotifier {
   static const _kSelectedConcordNode = 'selectedConcordNode';
   static const _kMultiNodeSavedGroupIds = 'multiNodeSavedGroupIds';
   static const _kMihomoRoutes = 'mihomoRoutes';
+  static const _kConcordRoutes = 'concordRoutes';
   static const _kUiStudio = 'ui_studio_prefs_v1';
   static const _kMihomoProviderInfo = 'mihomoProviderInfo';
   static const _kCachedSubNodes = 'cachedSubNodes';
@@ -237,6 +238,10 @@ class AppState extends ChangeNotifier {
   /// The Mihomo engine's routes (AI, streaming, development, social, global),
   /// each with its own node. Not secret: it holds names and domains only.
   MihomoRoutes mihomoRoutes = MihomoRoutes.defaults;
+  MihomoRoutes concordRoutes = MihomoRoutes.defaults;
+
+  /// Routes active for the current Clash-like engine (Concord vs Mihomo).
+  MihomoRoutes get activeClashRoutes => isConcord ? concordRoutes : mihomoRoutes;
 
   /// The usage and expiry the subscription panels last reported, by URL.
   Map<String, MihomoProviderInfo> mihomoProviderInfo = const {};
@@ -923,11 +928,11 @@ class AppState extends ChangeNotifier {
         selectedMihomoNode = null;
         if (_ready) await _prefs.remove(_kSelectedMihomoNode);
       }
-      final updated = mihomoRoutes.update(
+      final updated = activeClashRoutes.update(
         'global',
         (item) => item.copyWith(mode: MihomoRouteMode.auto, selected: null),
       );
-      await saveMihomoRoutes(updated);
+      await saveActiveClashRoutes(updated);
     }
     await updateDevice('connection.type', 'node');
     notifyListeners();
@@ -948,15 +953,16 @@ class AppState extends ChangeNotifier {
         clean.endsWith('-ACTIVE') ||
         clean.contains('-AUTO-');
     final nextMode = isAutoGroup ? MihomoRouteMode.auto : MihomoRouteMode.manual;
+    final routes = activeClashRoutes;
     final targetGroup = groupName != null
-        ? mihomoRoutes.groups.where((r) => r.groupName == groupName).firstOrNull
-        : mihomoRoutes.group('global');
+        ? routes.groups.where((r) => r.groupName == groupName).firstOrNull
+        : routes.group('global');
     if (targetGroup != null) {
-      final updated = mihomoRoutes.update(
+      final updated = routes.update(
         targetGroup.id,
         (item) => item.copyWith(mode: nextMode, selected: clean),
       );
-      await saveMihomoRoutes(updated);
+      await saveActiveClashRoutes(updated);
     } else {
       notifyListeners();
     }
@@ -1095,7 +1101,7 @@ class AppState extends ChangeNotifier {
     if (isClashLike) {
       final directPick = (isConcord ? selectedConcordNode : selectedMihomoNode)?.trim();
       if (directPick != null && directPick.isNotEmpty) return directPick;
-      final globalPick = mihomoRoutes.group('global').selected?.trim();
+      final globalPick = activeClashRoutes.group('global').selected?.trim();
       final isStale = globalPick != null &&
           ((!isConcord && globalPick.startsWith('CONCORD-WORKER-')) ||
               (isConcord && globalPick.startsWith('MILI-WORKER-')));
@@ -1176,42 +1182,43 @@ class AppState extends ChangeNotifier {
 
   /// True when at least one non-global category route is enabled (Mihomo / Concord).
   bool get multiNodeRoutingEnabled =>
-      mihomoRoutes.groups.any((g) => !g.isGlobal && g.enabled);
+      activeClashRoutes.groups.any((g) => !g.isGlobal && g.enabled);
 
   /// Toggles concurrent multi-node category routing ON or OFF for Mihomo / Concord,
   /// preserving the user's previously enabled category subset across OFF -> ON toggles.
   Future<void> setMultiNodeRoutingEnabled(bool enabled) async {
+    final current = activeClashRoutes;
     if (!enabled) {
       final activeIds = [
-        for (final g in mihomoRoutes.groups)
+        for (final g in current.groups)
           if (!g.isGlobal && g.enabled) g.id,
       ];
       if (_ready && activeIds.isNotEmpty) {
         await _prefs.setStringList(_kMultiNodeSavedGroupIds, activeIds);
       }
       final updated = MihomoRoutes([
-        for (final g in mihomoRoutes.groups)
+        for (final g in current.groups)
           g.isGlobal ? g : g.copyWith(enabled: false),
       ]);
-      await saveMihomoRoutes(updated);
+      await saveActiveClashRoutes(updated);
     } else {
       final savedIds = _ready
           ? (_prefs.getStringList(_kMultiNodeSavedGroupIds) ?? const <String>[])
           : const <String>[];
       final nonGlobalIds = {
-        for (final g in mihomoRoutes.groups)
+        for (final g in current.groups)
           if (!g.isGlobal) g.id,
       };
       final validSaved = savedIds.where(nonGlobalIds.contains).toSet();
       final updated = MihomoRoutes([
-        for (final g in mihomoRoutes.groups)
+        for (final g in current.groups)
           g.isGlobal
               ? g
               : g.copyWith(
                   enabled: validSaved.isEmpty ? true : validSaved.contains(g.id),
                 ),
       ]);
-      await saveMihomoRoutes(updated);
+      await saveActiveClashRoutes(updated);
     }
     if (isConnected && isClashLike) {
       unawaited(reconnect());
@@ -1221,11 +1228,28 @@ class AppState extends ChangeNotifier {
   /// Replaces the Mihomo routes and keeps the next connection in step. Only a
   /// structural change (a route's on/off, preset, lock, mode or domains) needs
   /// a reconnect; a node selection is pushed to the live core instead.
+  Future<void> saveActiveClashRoutes(MihomoRoutes value) =>
+      isConcord ? saveConcordRoutes(value) : saveMihomoRoutes(value);
+
+  Future<void> saveConcordRoutes(MihomoRoutes value) async {
+    final previous = concordRoutes;
+    concordRoutes = value;
+    await _prefs.setString(_kConcordRoutes, value.encode());
+    if (isConnected && runningEngine == 'concord') {
+      if (_routeStructureChanged(previous, value)) {
+        needsReconnect = true;
+      } else {
+        await _applyMihomoRouteSelections();
+      }
+    }
+    notifyListeners();
+  }
+
   Future<void> saveMihomoRoutes(MihomoRoutes value) async {
     final previous = mihomoRoutes;
     mihomoRoutes = value;
     await _prefs.setString(_kMihomoRoutes, value.encode());
-    if (isConnected && isClashLike) {
+    if (isConnected && runningEngine == 'mihomo') {
       if (_routeStructureChanged(previous, value)) {
         needsReconnect = true;
       } else {
@@ -1293,7 +1317,7 @@ class AppState extends ChangeNotifier {
     if (!MihomoController.isSupported) return;
     final isConcord = runningEngine == 'concord';
     final globalTarget = _globalAutoTarget(isConcord: isConcord);
-    for (final route in mihomoRoutes.groups) {
+    for (final route in activeClashRoutes.groups) {
       if (!route.isGlobal && !route.enabled) continue;
       if (route.mode == MihomoRouteMode.direct || route.mode == MihomoRouteMode.reject) {
         continue;
@@ -1482,12 +1506,12 @@ class AppState extends ChangeNotifier {
     final groups = <MihomoGroupInfo>[
       MihomoGroupInfo(
         name: MihomoConfigBuilder.groupName,
-        now: mihomoRoutes.group('global').selected ?? allNames.first,
+        now: activeClashRoutes.group('global').selected ?? allNames.first,
         nodes: baseNodes,
         isSelector: true,
       ),
     ];
-    for (final route in mihomoRoutes.groups) {
+    for (final route in activeClashRoutes.groups) {
       if (route.isGlobal || !route.enabled) continue;
       if (route.mode == MihomoRouteMode.direct ||
           route.mode == MihomoRouteMode.reject) {
@@ -1669,7 +1693,7 @@ class AppState extends ChangeNotifier {
     ConcordConnection? connection,
   }) => ConcordConfigBuilder.build(
     concordSubscriptions,
-    routes: mihomoRoutes,
+    routes: concordRoutes,
     xrayProfile: profile,
     connection: connection,
     desktopTun: desktopTun,
@@ -1704,6 +1728,10 @@ class AppState extends ChangeNotifier {
         .updated('vless', null);
     device = DeviceSettings.fromJson(_decodeMap(_prefs.getString(_kDevice)));
     mihomoRoutes = MihomoRoutes.decode(_prefs.getString(_kMihomoRoutes));
+    final rawConcordRoutes = _prefs.getString(_kConcordRoutes);
+    concordRoutes = rawConcordRoutes != null
+        ? MihomoRoutes.decode(rawConcordRoutes)
+        : mihomoRoutes;
     uiStudio.value = UiStudioPrefs.decode(_prefs.getString(_kUiStudio));
     mihomoProviderInfo = MihomoProviderInfo.decodeMap(
       _prefs.getString(_kMihomoProviderInfo),
@@ -2351,9 +2379,10 @@ class AppState extends ChangeNotifier {
     final groups = await MihomoController.groups();
     if (!isConnected || !_isClashEngine(runningEngine)) return;
     final next = <String, ({String? node, IpInfo? ip})>{};
-    final portMap = MihomoConfigBuilder.listenerPortsFor(mihomoRoutes);
+    final routes = runningEngine == 'concord' ? concordRoutes : mihomoRoutes;
+    final portMap = MihomoConfigBuilder.listenerPortsFor(routes);
     for (final entry in portMap.entries) {
-      final route = mihomoRoutes.group(entry.key);
+      final route = routes.group(entry.key);
       if (!route.enabled) continue;
       String? node;
       for (final group in groups) {

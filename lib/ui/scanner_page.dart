@@ -79,7 +79,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
   void _applyCleanIps(List<String> ips, String label) {
     if (ips.isEmpty) return;
     AppScope.read(context).write('vless.cleanIps', ips);
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t(
@@ -101,7 +101,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
         )
         .toList();
     AppScope.read(context).write('vless.proxyIps', formatted);
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t(
@@ -383,7 +383,7 @@ class _ExpressiveScannerTabState extends State<ExpressiveScannerTab> {
           children: [
             BentoSurface(
               highlight: true,
-              padding: const EdgeInsets.fromLTRB(17, 17, 15, 16),
+              padding: const EdgeInsetsDirectional.fromSTEB(17, 17, 15, 16),
               child: Row(
                 children: [
                   const BentoOrb(Symbols.radar_rounded, size: 60),
@@ -1751,7 +1751,7 @@ class _PoolSheetState extends State<_PoolSheet> {
                         tooltip: MiliLocale.t('کپی', 'Copy'),
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: item.ip));
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                             SnackBar(
                               content: Text(
                                 MiliLocale.t(
@@ -1794,7 +1794,7 @@ class _ScannerSheetHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 8, 8, 10),
+      padding: const EdgeInsetsDirectional.fromSTEB(18, 8, 8, 10),
       child: Column(
         children: [
           Center(

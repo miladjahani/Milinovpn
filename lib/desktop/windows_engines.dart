@@ -471,8 +471,8 @@ class WindowsTor {
     );
     _process = process;
     _stopping = false;
-    process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_add);
-    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen(_add);
+    process.stdout.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(_add);
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(_add);
     unawaited(
       process.exitCode.then((code) {
         if (!identical(_process, process)) return;
@@ -559,7 +559,7 @@ class WindowsTor {
       final timer = Timer(const Duration(seconds: 3), () => finish(null));
       sub = socket
           .cast<List<int>>()
-          .transform(utf8.decoder)
+          .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .listen(
             (line) {
@@ -692,8 +692,8 @@ class WindowsMihomo {
     );
     _process = process;
     _stopping = false;
-    process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_add);
-    process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen(_add);
+    process.stdout.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(_add);
+    process.stderr.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen(_add);
     unawaited(
       process.exitCode.then((code) {
         if (!identical(_process, process)) return;
@@ -874,11 +874,11 @@ class WindowsConcord {
     _process = process;
     _stopping = false;
     process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     process.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     unawaited(
@@ -1040,11 +1040,11 @@ class WindowsAether {
     _process = process;
     _stopping = false;
     process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     process.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     unawaited(
@@ -1117,6 +1117,12 @@ class WindowsAether {
         } catch (_) {}
       }
     }
+    if (!Platform.isWindows) {
+      try {
+        final work = WindowsEngines.runtimeDir('aether').path;
+        await Process.run('pkill', ['-9', '-f', work]).timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
     _stopping = false;
   }
 
@@ -1187,11 +1193,11 @@ class WindowsSwarm {
     _process = process;
     _stopping = false;
     process.stdout
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     process.stderr
-        .transform(utf8.decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_add);
     unawaited(
@@ -1265,6 +1271,12 @@ class WindowsSwarm {
           await process.exitCode.timeout(const Duration(seconds: 2));
         } catch (_) {}
       }
+    }
+    if (!Platform.isWindows) {
+      try {
+        final work = WindowsEngines.runtimeDir('miliswarm').path;
+        await Process.run('pkill', ['-9', '-f', work]).timeout(const Duration(seconds: 2));
+      } catch (_) {}
     }
     _stopping = false;
   }

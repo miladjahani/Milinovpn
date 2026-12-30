@@ -344,7 +344,7 @@ class _PingButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: state.pinging ? null : state.testPing,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(0, 2, 8, 2),
+          padding: const EdgeInsetsDirectional.fromSTEB(0, 2, 8, 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

@@ -154,7 +154,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => AlertDialog(
-          title: const Text('Select CIDRs'),
+          title: Text(MiliLocale.t('انتخاب رنج‌های CIDR', 'Select CIDRs')),
           content: SizedBox(
             width: 420,
             height: 420,
@@ -162,7 +162,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
               spacing: 12,
               children: [
                 TextField(
-                  decoration: const InputDecoration(labelText: 'Search CIDRs'),
+                  decoration: InputDecoration(labelText: MiliLocale.t('جستجوی CIDR', 'Search CIDRs')),
                   onChanged: (value) =>
                       update(() => query = value.trim().toLowerCase()),
                 ),
@@ -221,11 +221,11 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: Text(MiliLocale.t('انصراف', 'Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, selected),
-              child: const Text('Apply'),
+              child: Text(MiliLocale.t('اعمال', 'Apply')),
             ),
           ],
         ),
@@ -682,7 +682,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       );
     }
     final skipped = picked.length - added;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           added == 0
@@ -792,7 +792,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                 spacing: 16,
                 children: [
                   _DropdownSetting<String>(
-                    label: 'Mode',
+                    label: MiliLocale.t('حالت اسکن', 'Mode'),
                     values: [
                       'normal',
                       _protocol == ScanProtocol.masqueH3 ||
@@ -856,16 +856,16 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                   ),
                   _NumberInput(
                     controller: _probeCount,
-                    label: 'Probes count',
+                    label: MiliLocale.t('تعداد پروب', 'Probes count'),
                     enabled: !_running,
                   ),
                   _NumberInput(
                     controller: _probeInterval,
-                    label: 'Probes interval (ms)',
+                    label: MiliLocale.t('فاصله پروب (ms)', 'Probes interval (ms)'),
                     enabled: !_running,
                   ),
                   _DropdownSetting<int>(
-                    label: 'Attempts count',
+                    label: MiliLocale.t('تعداد تلاش', 'Attempts count'),
                     value: _attemptCount,
                     values: const [1, 2, 3, 4, 5],
                     enabled: !_running,
@@ -873,17 +873,17 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                   ),
                   _NumberInput(
                     controller: _attemptInterval,
-                    label: 'Attempts interval (ms)',
+                    label: MiliLocale.t('فاصله تلاش (ms)', 'Attempts interval (ms)'),
                     enabled: !_running,
                   ),
                   _NumberInput(
                     controller: _outputCount,
-                    label: 'Outputs count',
+                    label: MiliLocale.t('تعداد خروجی', 'Outputs count'),
                     enabled: !_running,
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Custom CIDRs'),
+                    title: Text(MiliLocale.t('رنج‌های CIDR دلخواه', 'Custom CIDRs')),
                     value: _customCidrs,
                     onChanged: _running
                         ? null
@@ -893,7 +893,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       enabled: !_loadingCidrs && !_running,
-                      title: Text('Select CIDRs'),
+                      title: Text(MiliLocale.t('انتخاب رنج‌های CIDR', 'Select CIDRs')),
                       trailing: const Icon(Symbols.chevron_right_rounded),
                       subtitle: Text(
                         '${_selectedCidrs.length} of ${_cidrs.length} CIDRs selected',
@@ -918,7 +918,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Symbols.network_check_rounded),
-                  label: Text(_loadingCidrs ? 'Loading CIDRs…' : 'Start scan'),
+                  label: Text(_loadingCidrs ? MiliLocale.t('بارگذاری CIDRها…', 'Loading CIDRs…') : MiliLocale.t('شروع اسکن', 'Start scan')),
                   onPressed: _running || _loadingCidrs || !supported
                       ? null
                       : () => _start(state),
@@ -930,13 +930,13 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                           ? Symbols.play_arrow_rounded
                           : Symbols.pause_rounded,
                     ),
-                    label: Text(_paused ? 'Resume' : 'Pause'),
+                    label: Text(_paused ? MiliLocale.t('ادامه', 'Resume') : MiliLocale.t('توقف موقت', 'Pause')),
                     onPressed: _togglePause,
                   ),
                 if (_running)
                   OutlinedButton.icon(
                     icon: const Icon(Symbols.stop_rounded),
-                    label: const Text('Stop'),
+                    label: Text(MiliLocale.t('توقف', 'Stop')),
                     onPressed: _stop,
                   ),
               ],
@@ -946,7 +946,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
             ListTile(
               title: Text(_phase!),
               subtitle: _total > 0
-                  ? Text('$_completed / $_total candidates')
+                  ? Text(MiliLocale.t('$_completed / $_total کاندید', '$_completed / $_total candidates'))
                   : null,
               trailing: _running
                   ? const SizedBox(
@@ -969,9 +969,9 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
           if (!_running &&
               (_phase == 'Finished' || _phase == 'Stopped') &&
               resultList.isEmpty)
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(24, 12, 24, 0),
-              child: Text('No candidates passed all attempts.'),
+              child: Text(MiliLocale.t('هیچ آی‌پی‌ای همه تست‌ها را پاس نکرد.', 'No candidates passed all attempts.')),
             ),
           if (_protocol.isMasque && !_running)
             Padding(
@@ -1180,7 +1180,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
                           : '${picked.ip}:$p';
                       await state.updateDevice('aether.peer', peer);
                       if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                         SnackBar(
                           content: Text(
                             MiliLocale.t(

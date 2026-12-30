@@ -298,7 +298,7 @@ class SectionHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 22, 18, 8),
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 22, 18, 8),
       child: Row(
         children: [
           if (icon != null) ...[

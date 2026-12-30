@@ -184,12 +184,12 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
                       spacing: 9,
                       runSpacing: 9,
                       children: [
-                        for (final (size, label, ratio) in const [
-                          (BentoSize(1, 1), 'کوچک', '1 × 1'),
-                          (BentoSize(1, 2), 'بلند', '1 × 2'),
-                          (BentoSize(2, 1), 'پهن', '2 × 1'),
-                          (BentoSize(2, 2), 'بزرگ', '2 × 2'),
-                          (BentoSize(2, 3), 'قهرمان', '2 × 3'),
+                        for (final (size, label, ratio) in [
+                          (const BentoSize(1, 1), MiliLocale.t('کوچک', 'Small'), '1 × 1'),
+                          (const BentoSize(1, 2), MiliLocale.t('بلند', 'Tall'), '1 × 2'),
+                          (const BentoSize(2, 1), MiliLocale.t('پهن', 'Wide'), '2 × 1'),
+                          (const BentoSize(2, 2), MiliLocale.t('بزرگ', 'Large'), '2 × 2'),
+                          (const BentoSize(2, 3), MiliLocale.t('قهرمان', 'Hero'), '2 × 3'),
                         ]) ...[
                           SizedBox(
                             width:
@@ -830,7 +830,7 @@ class _DashboardHeading extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 2, 2, 12),
+      padding: const EdgeInsetsDirectional.fromSTEB(4, 2, 2, 12),
       child: Row(
         children: [
           Expanded(
@@ -1932,7 +1932,7 @@ class _ConnectionCard extends StatelessWidget {
                 onOpenNodesHub: onManageNodes,
               ),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(11, 9, 9, 9),
+                padding: const EdgeInsetsDirectional.fromSTEB(11, 9, 9, 9),
                 child: Row(
                   children: [
                     Icon(Symbols.hub_rounded, size: 18, color: scheme.primary),
@@ -3483,7 +3483,7 @@ Future<void> _showQuickRouteSheet(
                         final ok = state.selectDeploymentType(WorkerType.pages);
                         state.write('device.connection.type', 'worker');
                         if (!ok && context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                             SnackBar(
                               content: Text(
                                 MiliLocale.t(
@@ -3620,7 +3620,7 @@ Future<void> _showQuickRouteSheet(
                                 selected: protoOk && state.device.workerProtocol == id,
                                 onTap: () {
                                   if (!protoOk) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
+                                    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
                                       SnackBar(
                                         content: Text(
                                           MiliLocale.t(

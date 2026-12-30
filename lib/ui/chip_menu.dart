@@ -105,7 +105,7 @@ class ChipMenu<T> extends StatelessWidget {
           customBorder: const StadiumBorder(),
           onTap: enabled ? () => controller.isOpen ? controller.close() : controller.open() : null,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+            padding: const EdgeInsetsDirectional.fromSTEB(12, 6, 6, 6),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

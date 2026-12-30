@@ -305,23 +305,36 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     if (_protocol == 'vmess') {
       if (id.isEmpty) return null;
       final payload = <String, dynamic>{
+        ..._extraParams,
         'v': '2',
         'ps': remark,
         'add': address,
         'port': '$port',
         'id': id,
-        'aid': '0',
+        'aid': _extraParams['aid'] ?? '0',
         'scy': _encryptionCtrl.text.trim().isEmpty
             ? 'auto'
             : _encryptionCtrl.text.trim(),
         'net': _network,
-        'type': 'none',
+        'type': _extraParams['headerType'] ?? 'none',
         'host': _hostCtrl.text.trim(),
         'path': _pathCtrl.text.trim(),
         'tls': _security == 'none' ? '' : _security,
         'sni': _sniCtrl.text.trim(),
         'alpn': _alpn,
         'fp': _fingerprint,
+        if (_allowInsecure) 'allowInsecure': '1',
+        if (_finalMaskCtrl.text.trim().isNotEmpty)
+          'finalMask': _finalMaskCtrl.text.trim(),
+        if (_dialModeCtrl.text.trim().isNotEmpty)
+          'dialMode': _dialModeCtrl.text.trim(),
+        if (_browserDialer) 'browserDialer': '1',
+        if (_cipherSuitesCtrl.text.trim().isNotEmpty)
+          'cipherSuites': _cipherSuitesCtrl.text.trim(),
+        if (_echConfigCtrl.text.trim().isNotEmpty)
+          'echConfigList': _echConfigCtrl.text.trim(),
+        if (_echOutboundCtrl.text.trim().isNotEmpty)
+          'echOutbound': _echOutboundCtrl.text.trim(),
         if (_peerCertNameCtrl.text.trim().isNotEmpty)
           'vcn': _peerCertNameCtrl.text.trim(),
         if (_certSha256Ctrl.text.trim().isNotEmpty)
@@ -337,11 +350,41 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
           ? 'aes-256-gcm'
           : _encryptionCtrl.text.trim();
       final userInfo = base64UrlEncode(utf8.encode('$method:$id')).replaceAll('=', '');
-      final qp = <String, String>{
-        ..._extraParams,
-        if (_dialModeCtrl.text.trim().isNotEmpty)
-          'dialMode': _dialModeCtrl.text.trim(),
-      };
+      final qp = <String, String>{..._extraParams};
+      if (_network == 'ws' &&
+          !qp.containsKey('plugin') &&
+          (_hostCtrl.text.trim().isNotEmpty || _pathCtrl.text.trim().isNotEmpty)) {
+        final parts = <String>['v2ray-plugin', 'mode=websocket'];
+        if (_security == 'tls') parts.add('tls');
+        if (_hostCtrl.text.trim().isNotEmpty) {
+          parts.add('host=${_hostCtrl.text.trim()}');
+        }
+        if (_pathCtrl.text.trim().isNotEmpty) {
+          parts.add('path=${_pathCtrl.text.trim()}');
+        }
+        qp['plugin'] = parts.join(';');
+      }
+      if (_sniCtrl.text.trim().isNotEmpty) qp['sni'] = _sniCtrl.text.trim();
+      if (_allowInsecure) qp['allowInsecure'] = '1';
+      if (_finalMaskCtrl.text.trim().isNotEmpty) {
+        qp['finalMask'] = _finalMaskCtrl.text.trim();
+      }
+      if (_dialModeCtrl.text.trim().isNotEmpty) {
+        qp['dialMode'] = _dialModeCtrl.text.trim();
+      }
+      if (_browserDialer) qp['browserDialer'] = '1';
+      if (_echConfigCtrl.text.trim().isNotEmpty) {
+        qp['echConfigList'] = _echConfigCtrl.text.trim();
+      }
+      if (_echOutboundCtrl.text.trim().isNotEmpty) {
+        qp['echOutbound'] = _echOutboundCtrl.text.trim();
+      }
+      if (_peerCertNameCtrl.text.trim().isNotEmpty) {
+        qp['vcn'] = _peerCertNameCtrl.text.trim();
+      }
+      if (_certSha256Ctrl.text.trim().isNotEmpty) {
+        qp['pcs'] = _certSha256Ctrl.text.trim();
+      }
       final qStr = qp.isEmpty ? '' : '?${Uri(queryParameters: qp).query}';
       return 'ss://$userInfo@$hostPart:$port$qStr#$encodedRemark';
     }

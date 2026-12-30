@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/settings.dart';
+import 'mili_i18n.dart';
 import 'prefs.dart';
 import 'theme.dart';
 
@@ -30,11 +31,11 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
 
   bool _validate() {
     final nameError = _nameController.text.trim().isEmpty
-        ? 'Name is required'
+        ? MiliLocale.t('نام الزامی است', 'Name is required')
         : null;
     final server = _serverController.text.trim();
     final serverError = server.isEmpty
-        ? 'Server address is required'
+        ? MiliLocale.t('آدرس سرور الزامی است', 'Server address is required')
         : validateCustomDnsAddress(server);
     String? bootstrapError;
 
@@ -47,7 +48,7 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
 
       for (final bootstrap in bootstraps) {
         if (!isIp(bootstrap)) {
-          bootstrapError = 'Invalid IP address: $bootstrap';
+          bootstrapError = MiliLocale.t('آدرس IP نامعتبر: $bootstrap', 'Invalid IP address: $bootstrap');
           break;
         }
       }
@@ -64,7 +65,7 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add Custom Server'),
+      title: Text(MiliLocale.t('افزودن سرور DNS سفارشی', 'Add Custom Server')),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -72,8 +73,8 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
             TextField(
               controller: _nameController,
               decoration: InputDecoration(
-                labelText: 'Name',
-                hintText: 'e.g. My DNS',
+                labelText: MiliLocale.t('نام', 'Name'),
+                hintText: MiliLocale.t('مثلاً DNS من', 'e.g. My DNS'),
                 errorText: _nameError,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(kInputRadius),
@@ -84,11 +85,10 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
             TextField(
               controller: _serverController,
               decoration: InputDecoration(
-                labelText: 'Server',
-                hintText: 'e.g., 8.8.8.8 or https://dns.google/dns-query',
+                labelText: MiliLocale.t('آدرس سرور', 'Server'),
+                hintText: MiliLocale.t('مثلاً 8.8.8.8 یا https://dns.google/dns-query', 'e.g., 8.8.8.8 or https://dns.google/dns-query'),
                 errorText: _serverError,
-                helperText:
-                    'IP (UDP), tcp://IP, https://host/path, or quic://host',
+                helperText: MiliLocale.t('IP (UDP)، tcp://IP، https://host/path یا quic://host', 'IP (UDP), tcp://IP, https://host/path, or quic://host'),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(kInputRadius),
                 ),
@@ -99,10 +99,10 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
               controller: _bootstrapController,
               maxLines: 3,
               decoration: InputDecoration(
-                labelText: 'Bootstrap IPs (Optional)',
+                labelText: MiliLocale.t('آی‌پی‌های Bootstrap (اختیاری)', 'Bootstrap IPs (Optional)'),
                 hintText: '8.8.8.8\n8.8.4.4',
                 errorText: _bootstrapError,
-                helperText: 'One IP per line',
+                helperText: MiliLocale.t('در هر خط یک آی‌پی', 'One IP per line'),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(kInputRadius),
                 ),
@@ -114,7 +114,7 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(MiliLocale.t('انصراف', 'Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -134,7 +134,7 @@ class _AddDnsServerDialogState extends State<AddDnsServerDialog> {
               Navigator.of(context).pop(server);
             }
           },
-          child: const Text('Add'),
+          child: Text(MiliLocale.t('افزودن', 'Add')),
         ),
       ],
     );

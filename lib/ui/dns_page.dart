@@ -97,8 +97,8 @@ class _DnsPageState extends State<DnsPage> {
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to load DNS servers: $e')),
+        ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
+          SnackBar(content: Text(MiliLocale.t('خطا در بارگذاری سرورهای DNS: $e', 'Failed to load DNS servers: $e'))),
         );
       }
     }
@@ -423,7 +423,7 @@ class _DnsPageState extends State<DnsPage> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: Text(MiliLocale.t('بستن', 'Close')),
         ),
       ],
     ),
@@ -513,7 +513,7 @@ class _DnsPageState extends State<DnsPage> {
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 96),
         children: [
-          const SectionHeader('Settings'),
+          SectionHeader(MiliLocale.t('تنظیمات', 'Settings')),
           Card(
             margin: const EdgeInsets.symmetric(horizontal: 12),
             shape: roundedShape(
@@ -533,7 +533,7 @@ class _DnsPageState extends State<DnsPage> {
                 children: [
                   DropdownButtonFormField<String>(
                     initialValue: _selectedType,
-                    decoration: const InputDecoration(labelText: 'Protocol'),
+                    decoration: InputDecoration(labelText: MiliLocale.t('پروتکل', 'Protocol')),
                     items: const [
                       DropdownMenuItem(value: 'udp', child: Text('UDP DNS')),
                       DropdownMenuItem(value: 'tcp', child: Text('TCP DNS')),
@@ -547,7 +547,7 @@ class _DnsPageState extends State<DnsPage> {
                   TextField(
                     controller: _testUrlController,
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(labelText: 'Test URL'),
+                    decoration: InputDecoration(labelText: MiliLocale.t('آدرس تست', 'Test URL')),
                     onChanged: (_) => _saveCustomServers(),
                   ),
                 ],
@@ -556,7 +556,7 @@ class _DnsPageState extends State<DnsPage> {
           ),
           if (privateServers.isNotEmpty) ...[
             const SizedBox(height: 16),
-            const SectionHeader('Private Servers'),
+            SectionHeader(MiliLocale.t('سرورهای خصوصی', 'Private Servers')),
             SettingsCard(
               children: [
                 for (final server in privateServers)
@@ -587,7 +587,7 @@ class _DnsPageState extends State<DnsPage> {
               ],
             ),
           ],
-          const SectionHeader('Public Servers'),
+          SectionHeader(MiliLocale.t('سرورهای عمومی', 'Public Servers')),
           SettingsCard(
             children: [
               for (final server in _dnsServers.where(
@@ -628,7 +628,7 @@ class _DnsPageState extends State<DnsPage> {
           ),
           const SizedBox(height: 16),
           if (visibleCustomServers.isNotEmpty) ...[
-            const SectionHeader('Custom Servers'),
+            SectionHeader(MiliLocale.t('سرورهای سفارشی', 'Custom Servers')),
             SettingsCard(
               children: [
                 for (final server in visibleCustomServers)
@@ -710,12 +710,12 @@ class _DnsServerTile extends StatelessWidget {
           IconButton(
             icon: const Icon(Symbols.info_rounded),
             onPressed: onInfo,
-            tooltip: 'Show address',
+            tooltip: MiliLocale.t('نمایش آدرس', 'Show address'),
           ),
           IconButton(
             icon: const Icon(Symbols.bolt_rounded),
             onPressed: onTest,
-            tooltip: 'Test DNS server',
+            tooltip: MiliLocale.t('تست سرور DNS', 'Test DNS server'),
           ),
         ],
       ),
@@ -764,12 +764,12 @@ class _CustomDnsServerTile extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Delete',
+            tooltip: MiliLocale.t('حذف', 'Delete'),
             icon: const Icon(Symbols.delete_rounded),
             onPressed: onDelete,
           ),
           IconButton(
-            tooltip: 'Show address',
+            tooltip: MiliLocale.t('نمایش آدرس', 'Show address'),
             icon: const Icon(Symbols.info_rounded),
             onPressed: () => showDialog<void>(
               context: context,
@@ -779,7 +779,7 @@ class _CustomDnsServerTile extends StatelessWidget {
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('Close'),
+                    child: Text(MiliLocale.t('بستن', 'Close')),
                   ),
                 ],
               ),

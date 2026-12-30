@@ -234,7 +234,7 @@ class _FontPicker extends StatelessWidget {
                       duration: motion
                           ? const Duration(milliseconds: 170)
                           : Duration.zero,
-                      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 10, 10),
                       decoration: BoxDecoration(
                         color: selected == entry.key
                             ? scheme.primaryContainer

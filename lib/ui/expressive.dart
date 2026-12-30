@@ -153,7 +153,7 @@ class _BentoSurfaceState extends State<BentoSurface> {
     return RepaintBoundary(
       child: widget.blur
           ? ClipRRect(
-              borderRadius: BorderRadius.circular(widget.radius),
+              borderRadius: BorderRadius.circular(effectiveRadius),
               child: BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
                 child: card,

@@ -81,7 +81,7 @@ class EngineCapabilities {
       // Concord-only management & core settings
       'concord_subs' || 'concord_settings' => engine == 'concord',
       // Mihomo-only subscription manager (if shown separately)
-      'mihomo_subs' => engine == 'mihomo',
+      'mihomo_subs' || 'mihomo_settings' => engine == 'mihomo',
       // Aether-only settings
       'aether_settings' => engine == 'aether',
       // Everything else is shared across all cores
@@ -95,7 +95,7 @@ class EngineCapabilities {
     return switch (settingId) {
       'fragments' || 'noises' || 'tor' => MiliLocale.t('فقط Xray', 'Xray only'),
       'concord_subs' || 'concord_settings' => MiliLocale.t('فقط Concord', 'Concord only'),
-      'mihomo_subs' => MiliLocale.t('فقط Mihomo', 'Mihomo only'),
+      'mihomo_subs' || 'mihomo_settings' => MiliLocale.t('فقط Mihomo', 'Mihomo only'),
       'aether_settings' => MiliLocale.t('فقط Aether', 'Aether only'),
       _ => MiliLocale.t('غیرفعال برای این هسته', 'Inactive'),
     };

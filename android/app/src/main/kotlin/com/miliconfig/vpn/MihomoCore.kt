@@ -176,6 +176,14 @@ object MihomoCore {
 
     fun isConfigured(): Boolean = configured
 
+    fun isIpv6Enabled(context: Context): Boolean = try {
+        val file = File(File(context.filesDir, DIR), PROFILE)
+        if (!file.exists()) false
+        else Regex("(?m)^ipv6:\\s*true\\b").containsMatchIn(file.readText())
+    } catch (_: Exception) {
+        false
+    }
+
     fun startTun(context: Context, fd: Int, callback: TunInterface): String = synchronized(lock) {
         ensureLoaded(context)
         // A stale TUN would keep the old fd and the old profile alive.

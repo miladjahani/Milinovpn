@@ -83,7 +83,7 @@ class _LogPageState extends State<LogPage> {
   Future<void> _copy() async {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: _lines.join('\n')));
-    messenger.showSnackBar(const SnackBar(content: Text('Log copied')));
+    messenger..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('لاگ کپی شد', 'Log copied'))));
   }
 
   Future<void> _clear() async {
@@ -155,8 +155,8 @@ class _LogPageState extends State<LogPage> {
         children: [
           ListTile(
             leading: const Icon(Symbols.tune_rounded),
-            title: const Text('Log level'),
-            subtitle: Text(state.isConnected ? 'Changes apply when you reconnect.' : 'Applies to the next connection.'),
+            title: Text(MiliLocale.t('سطح ثبت لاگ', 'Log level')),
+            subtitle: Text(state.isConnected ? MiliLocale.t('تغییرات در اتصال بعدی اعمال می‌شود.', 'Changes apply when you reconnect.') : MiliLocale.t('در اتصال بعدی اعمال می‌شود.', 'Applies to the next connection.')),
             trailing: ChipMenu(
               values: _levels.keys.toList(),
               selected: level,
@@ -182,10 +182,10 @@ class _LogPageState extends State<LogPage> {
                       padding: const EdgeInsets.all(32),
                       child: Text(
                         _log != 'xray'
-                            ? 'Nothing logged yet.'
+                            ? MiliLocale.t('هنوز لاگی ثبت نشده است.', 'Nothing logged yet.')
                             : level == 'none'
-                            ? 'Logging is off. Choose a log level, then connect.'
-                            : 'No log yet. Connect to see what Xray reports.',
+                            ? MiliLocale.t('ثبت لاگ خاموش است. یک سطح لاگ انتخاب کنید و متصل شوید.', 'Logging is off. Choose a log level, then connect.')
+                            : MiliLocale.t('هنوز لاگی وجود ندارد. برای مشاهده گزارش هسته متصل شوید.', 'No log yet. Connect to see what Xray reports.'),
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                       ),

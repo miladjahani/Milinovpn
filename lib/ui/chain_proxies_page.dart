@@ -11,6 +11,7 @@ import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
 import 'chip_menu.dart';
 import 'expressive.dart';
+import 'mili_i18n.dart';
 import 'prefs.dart';
 
 /// Settings → Chain proxies: the saved configs a connection can exit through (picked per
@@ -25,11 +26,11 @@ class ChainProxiesPage extends StatelessWidget {
     try {
       final chains = parseChainProxies(text, fileName: fileName);
       AppScope.read(context).addChains(chains);
-      messenger.showSnackBar(
-        SnackBar(content: Text(chains.length == 1 ? 'Added ${chains.single.name}' : 'Added ${chains.length} configs')),
+      messenger..hideCurrentSnackBar()..showSnackBar(
+        SnackBar(content: Text(chains.length == 1 ? MiliLocale.t('${chains.single.name} اضافه شد', 'Added ${chains.single.name}') : MiliLocale.t('${chains.length} کانفیگ اضافه شد', 'Added ${chains.length} configs'))),
       );
     } on FormatException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      messenger..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -43,20 +44,20 @@ class ChainProxiesPage extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Symbols.content_paste_rounded),
-              title: const Text('Import from clipboard'),
-              subtitle: const Text('v2ray links or WireGuard configs'),
+              title: Text(MiliLocale.t('افزودن از کلیپ‌بورد', 'Import from clipboard')),
+              subtitle: Text(MiliLocale.t('لینک‌های v2ray یا کانفیگ WireGuard', 'v2ray links or WireGuard configs')),
               onTap: () => Navigator.of(context).pop('clipboard'),
             ),
             // The camera scanner needs the Android build's native scanner.
             if (isAndroidPlatform)
               ListTile(
                 leading: const Icon(Symbols.qr_code_rounded),
-                title: const Text('Scan QR code'),
+                title: Text(MiliLocale.t('اسکن کد QR', 'Scan QR code')),
                 onTap: () => Navigator.of(context).pop('qr'),
               ),
             ListTile(
               leading: const Icon(Symbols.folder_rounded),
-              title: const Text('Import WireGuard config file'),
+              title: Text(MiliLocale.t('افزودن فایل کانفیگ WireGuard', 'Import WireGuard config file')),
               onTap: () => Navigator.of(context).pop('file'),
             ),
           ],
@@ -80,11 +81,11 @@ class ChainProxiesPage extends StatelessWidget {
           fileName = file?.name;
       }
     } on PlatformException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text("Couldn't read the file: ${e.message}")));
+      messenger..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('خطا در خواندن فایل: ${e.message}', "Couldn't read the file: ${e.message}"))));
       return;
     }
     if (source == 'clipboard' && (text == null || text.trim().isEmpty)) {
-      messenger.showSnackBar(const SnackBar(content: Text('The clipboard is empty')));
+      messenger..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('کلیپ‌بورد خالی است', 'The clipboard is empty'))));
       return;
     }
     if (context.mounted) _import(context, text, fileName: fileName);
@@ -97,13 +98,13 @@ class ChainProxiesPage extends StatelessWidget {
     final chains = state.profile.chains;
     return Scaffold(
       appBar: ExpressiveSubpageHeader(
-        title: 'پروکسی‌های زنجیره‌ای / Chain proxies',
-        subtitle: 'نودهایی که ترافیک از آن‌ها خارج می‌شود',
+        title: MiliLocale.t('پروکسی‌های زنجیره‌ای', 'Chain proxies'),
+        subtitle: MiliLocale.t('نودهایی که ترافیک از آن‌ها خارج می‌شود', 'Nodes your traffic exits through'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _add(context),
         icon: const Icon(Symbols.add_rounded),
-        label: const Text('Add config'),
+        label: Text(MiliLocale.t('افزودن کانفیگ', 'Add config')),
       ),
       body: ListView(
         padding: const EdgeInsets.only(top: 8, bottom: 96),
@@ -111,8 +112,7 @@ class ChainProxiesPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
             child: Text(
-              'Traffic exits through the chain proxy when Chain proxy is selected as the exit node.\n'
-              'WireGuard and Hysteria protocols work over WARP and MASQUE only.',
+              MiliLocale.t('زمانی که «پروکسی زنجیره‌ای» به عنوان خروجی انتخاب شود، ترافیک از این نود عبور می‌کند.\nپروتکل‌های WireGuard و Hysteria فقط روی WARP و MASQUE کار می‌کنند.', 'Traffic exits through the chain proxy when Chain proxy is selected as the exit node.\nWireGuard and Hysteria protocols work over WARP and MASQUE only.'),
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
@@ -135,7 +135,7 @@ class _ChainTile extends StatelessWidget {
 
   void _copy(BuildContext context) {
     Clipboard.setData(ClipboardData(text: chain.link));
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied')));
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text(MiliLocale.t('لینک کپی شد', 'Link copied'))));
   }
 
   void _showQr(BuildContext context) => showDialog<void>(
@@ -148,7 +148,7 @@ class _ChainTile extends StatelessWidget {
         // Dark modules on white whatever the theme, so every scanner reads it.
         child: QrImageView(data: chain.link, backgroundColor: Colors.white, padding: const EdgeInsets.all(12)),
       ),
-      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))],
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(MiliLocale.t('بستن', 'Close')))],
     ),
   );
 
@@ -156,11 +156,11 @@ class _ChainTile extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete config?'),
-        content: Text('${chain.name} will be removed from the chain proxies.'),
+        title: Text(MiliLocale.t('حذف کانفیگ؟', 'Delete config?')),
+        content: Text(MiliLocale.t('${chain.name} از لیست پروکسی‌های زنجیره‌ای حذف می‌شود.', '${chain.name} will be removed from the chain proxies.')),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(MiliLocale.t('انصراف', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: Text(MiliLocale.t('حذف', 'Delete'))),
         ],
       ),
     );
@@ -172,7 +172,7 @@ class _ChainTile extends StatelessWidget {
     final theme = Theme.of(context);
     final info = ChainInfo.of(chain.link);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 4, 12),
       child: Row(
         children: [
           Expanded(
@@ -182,7 +182,7 @@ class _ChainTile extends StatelessWidget {
                 Text(chain.name, style: theme.textTheme.titleMedium, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 2),
                 Text(
-                  info?.address ?? 'Invalid link',
+                  info?.address ?? MiliLocale.t('لینک نامعتبر', 'Invalid link'),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: info == null ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant,
                   ),
@@ -200,17 +200,17 @@ class _ChainTile extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Copy link',
+            tooltip: MiliLocale.t('کپی لینک', 'Copy link'),
             icon: const Icon(Symbols.content_copy_rounded),
             onPressed: () => _copy(context),
           ),
           IconButton(
-            tooltip: 'QR code',
+            tooltip: MiliLocale.t('کد QR', 'QR code'),
             icon: const Icon(Symbols.qr_code_rounded),
             onPressed: () => _showQr(context),
           ),
           IconButton(
-            tooltip: 'Delete',
+            tooltip: MiliLocale.t('حذف', 'Delete'),
             icon: const Icon(Symbols.delete_rounded),
             onPressed: () => _delete(context),
           ),
@@ -240,7 +240,7 @@ class _QrScanPageState extends State<_QrScanPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Scan QR code')),
+    appBar: AppBar(title: Text(MiliLocale.t('اسکن کد QR', 'Scan QR code'))),
     body: MobileScanner(
       controller: _controller,
       onDetect: (capture) {

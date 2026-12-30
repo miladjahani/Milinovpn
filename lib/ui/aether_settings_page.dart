@@ -39,7 +39,7 @@ class _AetherSettingsPageState extends State<AetherSettingsPage> {
     }
     if (!mounted) return;
     _cmdCtrl.clear();
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t(

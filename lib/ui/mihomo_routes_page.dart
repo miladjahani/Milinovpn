@@ -115,7 +115,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
         return;
       }
 
-      var updated = state.mihomoRoutes;
+      var updated = state.activeClashRoutes;
       var cursor = 0;
       var assigned = 0;
       for (final route in updated.groups) {
@@ -136,7 +136,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
         );
         assigned++;
       }
-      await state.saveMihomoRoutes(updated);
+      await state.saveActiveClashRoutes(updated);
       await _load();
       if (mounted) {
         messenger.showSnackBar(
@@ -156,7 +156,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
   }
 
   Future<void> _addCategoryDialog(AppState state) async {
-    final routes = state.mihomoRoutes;
+    final routes = state.activeClashRoutes;
     final availablePacks = [
       for (final pack in MihomoRoutes.extraPacks)
         if (!routes.hasGroup(pack.id)) pack,
@@ -221,7 +221,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                           avatar: const Icon(Symbols.add_circle_rounded, size: 17),
                           label: Text(MiliLocale.t(pack.titleFa, pack.titleEn)),
                           onPressed: () async {
-                            final next = state.mihomoRoutes.addCustom(
+                            final next = state.activeClashRoutes.addCustom(
                               MihomoRouteGroup(
                                 id: pack.id,
                                 label: MiliLocale.t(pack.titleFa, pack.titleEn),
@@ -232,7 +232,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                                 domains: pack.domains,
                               ),
                             );
-                            await state.saveMihomoRoutes(next);
+                            await state.saveActiveClashRoutes(next);
                             if (context.mounted) Navigator.of(context).pop();
                           },
                         ),
@@ -314,7 +314,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                           .where((e) => e.isNotEmpty)
                           .toSet()
                           .toList();
-                      final next = state.mihomoRoutes.addCustom(
+                      final next = state.activeClashRoutes.addCustom(
                         MihomoRouteGroup(
                           id: slug,
                           label: label,
@@ -326,7 +326,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                           ipCidrs: cidrs,
                         ),
                       );
-                      await state.saveMihomoRoutes(next);
+                      await state.saveActiveClashRoutes(next);
                       if (context.mounted) Navigator.of(context).pop();
                     },
                     icon: const Icon(Symbols.add_rounded),
@@ -429,8 +429,8 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
     domainsCtrl.dispose();
     cidrsCtrl.dispose();
     if (saved == null) return;
-    await state.saveMihomoRoutes(
-      state.mihomoRoutes.update(
+    await state.saveActiveClashRoutes(
+      state.activeClashRoutes.update(
         route.id,
         (item) => item.copyWith(
           domains: saved.domains,
@@ -473,8 +473,8 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
             final ok = await MihomoController.select(route.groupName, node);
             if (!context.mounted) return;
             if (ok) {
-              await state.saveMihomoRoutes(
-                state.mihomoRoutes.update(
+              await state.saveActiveClashRoutes(
+                state.activeClashRoutes.update(
                   route.id,
                   (item) => item.copyWith(
                     mode: MihomoRouteMode.manual,
@@ -502,7 +502,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
           final nodes = info?.nodes ?? const <MihomoNodeInfo>[];
 
           Future<void> pickSmart() async {
-            final portMap = MihomoConfigBuilder.listenerPortsFor(state.mihomoRoutes);
+            final portMap = MihomoConfigBuilder.listenerPortsFor(state.activeClashRoutes);
             final port = portMap[route.id] ??
                 state.activeProxyPort ??
                 (state.isConcord
@@ -514,8 +514,8 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
             );
             if (!context.mounted) return;
             if (winner != null) {
-              await state.saveMihomoRoutes(
-                state.mihomoRoutes.update(
+              await state.saveActiveClashRoutes(
+                state.activeClashRoutes.update(
                   route.id,
                   (item) => item.copyWith(
                     mode: MihomoRouteMode.manual,
@@ -637,7 +637,7 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final routes = state.mihomoRoutes;
+    final routes = state.activeClashRoutes;
     final engineLabel = state.isConcord ? 'Concord' : 'Mihomo';
     final activeCategories = routes.groups
         .where((g) => !g.isGlobal && g.enabled)
@@ -768,11 +768,11 @@ class _MihomoRoutesPageState extends State<MihomoRoutesPage> {
                   route: route,
                   info: _groupOf(route),
                   liveExit: state.mihomoRouteIps[route.id],
-                  onChanged: (next) => state.saveMihomoRoutes(
+                  onChanged: (next) => state.saveActiveClashRoutes(
                     routes.update(route.id, (_) => next),
                   ),
                   onDelete: route.isCustom
-                      ? () => state.saveMihomoRoutes(routes.removeCustom(route.id))
+                      ? () => state.saveActiveClashRoutes(routes.removeCustom(route.id))
                       : null,
                   onPickNode: () => _pickNode(state, route),
                   onEditDomains: () => _editDomains(state, route),
@@ -868,7 +868,7 @@ class _RouteCard extends StatelessWidget {
       opacity: active ? 1 : 0.55,
       child: BentoSurface(
         highlight: active && (route.locked || route.mode == MihomoRouteMode.auto),
-        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 12, 10, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -161,7 +161,7 @@ class _ProtonTabState extends State<ProtonTab> {
         _verified.addAll(results);
         _verifying = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(
           content: Text(
             MiliLocale.t(
@@ -174,7 +174,7 @@ class _ProtonTabState extends State<ProtonTab> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _verifying = false);
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(content: Text('$e')),
       );
     }
@@ -216,7 +216,7 @@ class _ProtonTabState extends State<ProtonTab> {
     }
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t(
@@ -252,7 +252,7 @@ class _ProtonTabState extends State<ProtonTab> {
     try {
       await state.useProtonProfile(profile, combineWith: mode);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(
           content: Text(
             MiliLocale.t(
@@ -264,7 +264,7 @@ class _ProtonTabState extends State<ProtonTab> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(content: Text('$e')),
       );
     }
@@ -283,7 +283,7 @@ class _ProtonTabState extends State<ProtonTab> {
         combineWith: mode,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
         SnackBar(
           content: Text(
             MiliLocale.t(
@@ -295,7 +295,7 @@ class _ProtonTabState extends State<ProtonTab> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -371,7 +371,7 @@ class _ProtonTabState extends State<ProtonTab> {
             'PublicKey: ${location.publicKey}',
       ),
     );
-    ScaffoldMessenger.of(context).showSnackBar(
+    ScaffoldMessenger.of(context)..hideCurrentSnackBar()..showSnackBar(
       SnackBar(
         content: Text(
           MiliLocale.t('مشخصات WireGuard کپی شد', 'WireGuard details copied'),
@@ -796,7 +796,7 @@ class _ProtonTabState extends State<ProtonTab> {
           ),
           if (state.protonProfiles.isNotEmpty) ...[
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 16, 6),
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 16, 6),
               sliver: SliverToBoxAdapter(
                 child: Text(
                   MiliLocale.t(
@@ -829,7 +829,7 @@ class _ProtonTabState extends State<ProtonTab> {
             ),
           ],
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 8, 2),
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 10, 8, 2),
             sliver: SliverToBoxAdapter(
               child: Row(
                 children: [
@@ -1089,7 +1089,7 @@ class _ProtonProfileRow extends StatelessWidget {
         CountryFlagBadge.guessFromText(profile.server.country) ??
         profile.server.country;
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 8, 10),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(16),
@@ -1168,7 +1168,7 @@ class _ProtonLocationRow extends StatelessWidget {
     final code = CountryFlagBadge.guessFromText(location.country) ??
         CountryFlagBadge.guessFromText(location.server);
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 7, 10),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 7, 10),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHigh.withValues(alpha: 0.58),
         borderRadius: BorderRadius.circular(16),
