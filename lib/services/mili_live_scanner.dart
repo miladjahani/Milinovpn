@@ -298,8 +298,19 @@ class MiliLiveScanner {
   }) async {
     if (_cancelled) return result;
     final client = HttpClient()..connectionTimeout = timeout;
-    client.connectionFactory = (uri, proxyHost, proxyPort) =>
-        Socket.startConnect(result.ip, result.port);
+    client.connectionFactory = (uri, proxyHost, proxyPort) {
+      return Socket.startConnect(result.ip, result.port).then((task) {
+        return ConnectionTask.fromSocket(
+          task.socket.then<Socket>((sock) async {
+            if (uri.scheme == 'https') {
+              return SecureSocket.secure(sock, host: uri.host);
+            }
+            return sock;
+          }),
+          task.cancel,
+        );
+      });
+    };
     try {
       // Stage 1: Clean TLS + Cloudflare edge trace verification
       String? colo;
@@ -425,7 +436,7 @@ class MiliLiveScanner {
     Duration timeout, {
     required int samples,
   }) async {
-    final target = entry.port > 0 ? entry.port : port;
+    final target = port > 0 ? port : entry.port;
     // Fast initial gate: dead IPs fail on probe 1 with zero extra overhead.
     final first = await _singleTcpPing(entry.ip, target, timeout);
     if (first == null || _cancelled) return null;

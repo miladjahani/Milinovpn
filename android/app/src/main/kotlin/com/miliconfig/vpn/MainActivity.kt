@@ -476,7 +476,11 @@ class MainActivity : FlutterActivity() {
                         ) {
                             Thread.sleep(80)
                         }
+                        if (CoreManager.state != CoreManager.State.DISCONNECTED) {
+                            throw IllegalStateException("Previous Xray session did not stop in time")
+                        }
                     }
+                    if (activityDestroyed.get()) return@runInBackground null
                     MihomoBridge.start(
                         this,
                         engineLabel = engineLabel,

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../models/mihomo_profile.dart';
+import '../models/mihomo_routes.dart';
 import '../models/settings.dart';
 import '../models/xray_subscription.dart';
 import '../services/proxy_uri.dart';
@@ -845,7 +846,39 @@ class _NodesHubTabState extends State<NodesHubTab> {
           .firstOrNull;
       return activeGroup?.now ?? state.activeNodeTitle;
     }
-    return state.selectedXraySubNode?.name ?? state.nodeChain?.name;
+    if (state.mode == ConnectionMode.node) {
+      return state.selectedXraySubNode?.name ?? state.nodeChain?.name;
+    }
+    return state.activeNodeTitle;
+  }
+
+  Future<bool> _confirmDelete(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+              foregroundColor: Theme.of(ctx).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(MiliLocale.t('حذف', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   @override
@@ -865,7 +898,8 @@ class _NodesHubTabState extends State<NodesHubTab> {
 
     final cols = design.nodeColumns;
     final dense = cols >= 3;
-    final totalXrayNodes = state.singleNodes.length +
+    final totalXrayNodes = state.wizardNodes.length +
+        state.singleNodes.length +
         state.xraySubscriptions.fold<int>(
           0,
           (sum, s) => sum + s.nodes.length,
@@ -889,7 +923,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
             16,
             miliHomeTopInset(context) + 6,
             16,
-            164,
+            220,
           ),
           children: [
             // Clean Header: Title + Add Sub button + Grid columns toggle
@@ -1119,9 +1153,13 @@ class _NodesHubTabState extends State<NodesHubTab> {
                 FloatingActionButton.small(
                   heroTag: 'nodes-hub-ping-fab',
                   tooltip: MiliLocale.t('تست پینگ نودها', 'Test node latency'),
-                  onPressed: state.isClashLike
-                      ? (_testingAll ? null : _testActiveGroup)
-                      : (_testingAll ? null : () => _pingAllXraySubNodes(state)),
+                  onPressed: _testingAll
+                      ? null
+                      : (state.isClashLike &&
+                              _selectedClashTab != _kTabWizard &&
+                              _selectedClashTab != _kTabSingle)
+                          ? _testActiveGroup
+                          : () => _pingAllXraySubNodes(state),
                   backgroundColor: design.cardBg,
                   foregroundColor: scheme.primary,
                   elevation: 2,
@@ -1567,6 +1605,11 @@ class _NodesHubTabState extends State<NodesHubTab> {
     nameCtrl.dispose();
     urlCtrl.dispose();
     if (!mounted || ok != true) return;
+    final parsed = Uri.tryParse(url);
+    if (url.isEmpty || parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      _showHint(context, MiliLocale.t('لینک اشتراک معتبر نیست.', 'Invalid subscription URL.'));
+      return;
+    }
     await state.updateXraySubscription(sub.id, name: name, url: url);
     if (mounted) {
       _showHint(context, MiliLocale.t('اشتراک «$name» ویرایش شد.', 'Updated "$name".'));
@@ -1693,14 +1736,21 @@ class _NodesHubTabState extends State<NodesHubTab> {
     final url = urlCtrl.text.trim();
     nameCtrl.dispose();
     urlCtrl.dispose();
-    if (ok != true) return;
+    if (!mounted || ok != true) return;
+    final parsed = Uri.tryParse(url);
+    if (url.isEmpty || parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      _showHint(context, MiliLocale.t('لینک اشتراک معتبر نیست.', 'Invalid subscription URL.'));
+      return;
+    }
     await state.updateClashSubscription(
       sub.id,
       name: name,
       url: url,
       isConcord: state.isConcord,
     );
+    if (!mounted) return;
     await state.refreshMihomoProviderInfo();
+    if (!mounted) return;
     await _loadClashGroups(silent: true);
     if (mounted) {
       _showHint(context, MiliLocale.t('اشتراک ذخیره شد.', 'Subscription updated.'));
@@ -1899,6 +1949,15 @@ class _NodesHubTabState extends State<NodesHubTab> {
                             tooltip: MiliLocale.t('حذف نود', 'Delete node'),
                             icon: Icon(Symbols.delete_outline_rounded, size: 17, color: scheme.error),
                             onPressed: () async {
+                              final confirmed = await _confirmDelete(
+                                context,
+                                title: MiliLocale.t('حذف نود؟', 'Delete node?'),
+                                message: MiliLocale.t(
+                                  'نود «${node.name}» به‌صورت دائمی حذف شود؟',
+                                  'Permanently delete "${node.name}"?',
+                                ),
+                              );
+                              if (!confirmed || !mounted) return;
                               await state.deleteNode(node.id, subId: subId);
                               if (mounted) {
                                 _showHint(context, MiliLocale.t('نود «${node.name}» حذف شد.', 'Deleted "${node.name}".'));
@@ -2128,6 +2187,15 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     tooltip: MiliLocale.t('حذف ساب', 'Delete sub'),
                     icon: Icon(Symbols.delete_outline_rounded, size: 20, color: scheme.error),
                     onPressed: () async {
+                      final confirmed = await _confirmDelete(
+                        context,
+                        title: MiliLocale.t('حذف اشتراک؟', 'Delete subscription?'),
+                        message: MiliLocale.t(
+                          'اشتراک «${activeSub.name}» و همه نودهای آن حذف شوند؟',
+                          'Delete "${activeSub.name}" and all its nodes?',
+                        ),
+                      );
+                      if (!confirmed || !mounted) return;
                       await state.removeXraySubscription(activeSub.id);
                       if (mounted) {
                         setState(() => _selectedSubTab = _kTabAll);
@@ -2431,9 +2499,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                       icon: const Icon(Symbols.speed_rounded, size: 18, color: Color(0xFFD9952B)),
                       onPressed: _testingAll
                           ? null
-                          : () => state.isConnected
-                              ? _testActiveGroup()
-                              : _pingClashNode(state, node.name),
+                          : () => _pingClashNode(state, node.name),
                     ),
                   ],
                 ),
@@ -2677,6 +2743,15 @@ class _NodesHubTabState extends State<NodesHubTab> {
                     tooltip: MiliLocale.t('حذف ساب', 'Delete sub'),
                     icon: Icon(Symbols.delete_outline_rounded, size: 20, color: scheme.error),
                     onPressed: () async {
+                      final confirmed = await _confirmDelete(
+                        context,
+                        title: MiliLocale.t('حذف اشتراک؟', 'Delete subscription?'),
+                        message: MiliLocale.t(
+                          'اشتراک «${activeSub.name}» حذف شود؟',
+                          'Delete subscription "${activeSub.name}"?',
+                        ),
+                      );
+                      if (!confirmed || !mounted) return;
                       if (state.isConcord) {
                         await state.removeConcordSubscription(activeSub.id);
                       } else {
@@ -2906,7 +2981,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
               state,
               node: node,
               engineName: engineName,
-              targetGroup: _selectedGroup ?? 'MILI-GLOBAL',
+              targetGroup: _selectedGroup ?? MihomoRoutes.globalGroup,
               selected: activeGroup?.now == node.name ||
                   (state.isConcord
                       ? state.selectedConcordNode == node.name
@@ -2938,7 +3013,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                           : state.selectedMihomoNode == node.name),
                   dense: dense,
                   onTap: () async {
-                    final targetGroup = _selectedGroup ?? 'MILI-GLOBAL';
+                    final targetGroup = _selectedGroup ?? MihomoRoutes.globalGroup;
                     await state.selectClashNode(node.name, groupName: targetGroup);
                     if (state.isConnected && state.isClashLike) {
                       final ok = await MihomoController.select(
@@ -2967,9 +3042,7 @@ class _NodesHubTabState extends State<NodesHubTab> {
                   },
                   onPingTap: _testingAll
                       ? null
-                      : () => state.isConnected
-                          ? _testActiveGroup()
-                          : _pingClashNode(state, node.name),
+                      : () => _pingClashNode(state, node.name),
                 ),
             ],
           ),

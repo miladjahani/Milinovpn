@@ -263,6 +263,11 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                 _openPalette(context),
           },
         },
+        child: PopScope(
+        canPop: _tab == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _tab != 0) _selectTab(0);
+        },
         child: Scaffold(
         extendBody: true,
         extendBodyBehindAppBar: true,
@@ -483,6 +488,7 @@ class _MiliHomeShellState extends State<MiliHomeShell> {
                     : null,
                 cornerRadius: studio.cornerRadius.clamp(18.0, 34.0),
               ),
+        ),
         ),
       ),
       ),

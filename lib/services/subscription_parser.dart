@@ -420,10 +420,15 @@ class SubscriptionParser {
     if (proxy.containsKey('ech-opts') || proxy['ech'] == true) return;
 
     final lowerUri = rawUri.toLowerCase();
-    final explicitDialMode = _extractDialModeFromUri(rawUri);
-    final hasDialModeTag = explicitDialMode != null ||
-        lowerUri.contains('snispoof=') ||
-        lowerUri.contains('dm=dual');
+    final rawExplicitDialMode = _extractDialModeFromUri(rawUri);
+    final explicitDisabled = rawExplicitDialMode != null &&
+        (rawExplicitDialMode.toLowerCase() == 'off' ||
+            rawExplicitDialMode.toLowerCase() == 'none');
+    final explicitDialMode = explicitDisabled ? null : rawExplicitDialMode;
+    final hasDialModeTag = !explicitDisabled &&
+        (explicitDialMode != null ||
+            lowerUri.contains('snispoof=') ||
+            lowerUri.contains('dm=dual'));
 
     final candidates = <String>[
       '${proxy['servername'] ?? ''}',

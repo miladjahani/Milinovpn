@@ -77,13 +77,17 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
   void initState() {
     super.initState();
     QuickSettingsStore.load();
-    _ticker = Timer.periodic(const Duration(seconds: 2), (_) {
+    var tickCount = 0;
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
+      tickCount++;
       final state = AppScope.read(context);
       final speed = (state.downSpeed + state.upSpeed).toDouble();
-      _speedHistory.add(speed);
-      if (_speedHistory.length > 24) _speedHistory.removeAt(0);
-      _chartRevision++;
+      if (tickCount.isOdd) {
+        _speedHistory.add(speed);
+        if (_speedHistory.length > 24) _speedHistory.removeAt(0);
+        _chartRevision++;
+      }
       if (state.isConnected ||
           speed > 0 ||
           _speedHistory.any((value) => value > 0)) {
@@ -1854,29 +1858,37 @@ class _ConnectionCard extends StatelessWidget {
                       if (design.showSpeedUnderConnect) ...[
                         Icon(Symbols.arrow_downward_rounded, size: 13, color: waveColor),
                         const SizedBox(width: 3),
-                        Text(
-                          '${formatBytes(state.downSpeed)}/s',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: scheme.onSurface,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Flexible(
+                          child: Text(
+                            '${formatBytes(state.downSpeed)}/s',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.onSurface,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Icon(Symbols.arrow_upward_rounded, size: 13, color: scheme.onSurfaceVariant),
                         const SizedBox(width: 2),
-                        Text(
-                          '${formatBytes(state.upSpeed)}/s',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Flexible(
+                          child: Text(
+                            '${formatBytes(state.upSpeed)}/s',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurfaceVariant,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ],
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: M3eWavyLine(
                           color: waveColor.withValues(alpha: 0.65),
@@ -1887,14 +1899,18 @@ class _ConnectionCard extends StatelessWidget {
                         ),
                       ),
                       if (design.showTimerUnderConnect) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          elapsed,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: waveColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            elapsed,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: waveColor,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ],
@@ -2284,6 +2300,14 @@ class _NetworkCardState extends State<_NetworkCard> {
   void initState() {
     super.initState();
     unawaited(_probeNetworkPresence());
+  }
+
+  @override
+  void didUpdateWidget(covariant _NetworkCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state.isConnected != widget.state.isConnected) {
+      unawaited(_probeNetworkPresence());
+    }
   }
 
   Future<void> _probeNetworkPresence() async {

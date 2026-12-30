@@ -190,6 +190,7 @@ class MihomoVpnService : VpnService() {
                     }
                     MihomoBridge.TX_FORCE_STOP -> {
                         stopRequested = true
+                        MihomoCore.forceStop()
                         try {
                             stopExecutor.execute { stopVpn() }
                         } catch (_: RejectedExecutionException) {
@@ -327,9 +328,28 @@ class MihomoVpnService : VpnService() {
                 .addDnsServer("1.1.1.1")
                 .addDnsServer("8.8.8.8")
             builder.addAddress(TUN_IPV6, 126).addRoute("::", 0)
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: Exception) {
+            val options = ConfigStore.loadOptions(this)
+            val filteredApps = options.apps.filter { it != packageName }
+            if (options.perAppMode == "include" && filteredApps.isNotEmpty()) {
+                filteredApps.forEach { pkg ->
+                    try {
+                        builder.addAllowedApplication(pkg)
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                try {
+                    builder.addDisallowedApplication(packageName)
+                } catch (_: Exception) {
+                }
+                if (options.perAppMode == "exclude") {
+                    filteredApps.forEach { pkg ->
+                        try {
+                            builder.addDisallowedApplication(pkg)
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
@@ -343,6 +363,7 @@ class MihomoVpnService : VpnService() {
             tun = null
             val tunError = MihomoCore.startTun(this, rawFd, tunCallback)
             if (tunError.isNotEmpty()) {
+                runCatching { ParcelFileDescriptor.adoptFd(rawFd).close() }
                 fail(tunError)
                 return
             }
@@ -390,7 +411,7 @@ class MihomoVpnService : VpnService() {
     private fun stopVpn() {
         MihomoStatus.setState(MihomoStatus.State.DISCONNECTING)
         ExitProcess.stop()
-        MihomoCore.stopTun()
+        MihomoCore.forceStop()
         tun?.close()
         tun = null
         MihomoStatus.setState(MihomoStatus.State.DISCONNECTED)

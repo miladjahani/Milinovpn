@@ -377,6 +377,7 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
       ...modeData,
     };
 
+    _liveScanner.cancel();
     await _events?.cancel();
     if (!mounted) return;
     setState(() {
@@ -637,11 +638,13 @@ class _CloudflareScannerPageState extends State<CloudflareScannerPage> {
         });
       }
       if (!mounted) return;
+      final wasStopped = _phase == 'Stopped' || !_running;
       setState(() {
         _running = false;
-        _phase = 'Finished';
+        if (!wasStopped) _phase = 'Finished';
       });
-      if (_results.isNotEmpty &&
+      if (!wasStopped &&
+          _results.isNotEmpty &&
           !Platform.environment.containsKey('FLUTTER_TEST')) {
         unawaited(_auditScannedResults(_results));
       }

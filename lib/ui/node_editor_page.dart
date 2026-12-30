@@ -277,6 +277,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     if (_protocol == 'mili') {
       if (id.isEmpty) return null;
       final qp = <String, String>{
+        ..._extraParams,
         'mode': _swarmMode,
         'frag': _swarmFrag ? '1' : '0',
         if (_swarmFrag && _swarmFminCtrl.text.trim().isNotEmpty)
@@ -331,6 +332,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     }
 
     if (_protocol == 'shadowsocks') {
+      if (id.isEmpty) return null;
       final method = _encryptionCtrl.text.trim().isEmpty
           ? 'aes-256-gcm'
           : _encryptionCtrl.text.trim();
@@ -558,9 +560,37 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
             IconButton(
               tooltip: MiliLocale.t('حذف نود', 'Delete node'),
               icon: Icon(Symbols.delete_outline_rounded, color: scheme.error),
-              onPressed: () {
+              onPressed: () async {
                 HapticFeedback.mediumImpact();
-                Navigator.of(context).pop(const NodeEditorResult(deleted: true));
+                final ok = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(MiliLocale.t('حذف نود؟', 'Delete node?')),
+                    content: Text(
+                      MiliLocale.t(
+                        'این نود به‌صورت دائمی حذف شود؟',
+                        'Permanently delete this node?',
+                      ),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: Text(MiliLocale.t('انصراف', 'Cancel')),
+                      ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Theme.of(ctx).colorScheme.error,
+                          foregroundColor: Theme.of(ctx).colorScheme.onError,
+                        ),
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: Text(MiliLocale.t('حذف', 'Delete')),
+                      ),
+                    ],
+                  ),
+                );
+                if (ok == true && context.mounted) {
+                  Navigator.of(context).pop(const NodeEditorResult(deleted: true));
+                }
               },
             ),
           IconButton(

@@ -144,6 +144,9 @@ class EngineCapabilities {
   /// Reason badge when a worker protocol is unavailable on [engine].
   static String? workerProtocolDisabledBadge(String engine, String protocol) {
     if (supportsWorkerProtocol(engine, protocol)) return null;
+    if (protocol == 'mili_swarm') {
+      return MiliLocale.t('فقط Xray / Mihomo / Concord', 'Xray / Mihomo / Concord only');
+    }
     return MiliLocale.t('فقط Xray / Aether', 'Xray / Aether only');
   }
 

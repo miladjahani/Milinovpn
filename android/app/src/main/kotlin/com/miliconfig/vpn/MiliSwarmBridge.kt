@@ -77,6 +77,9 @@ object MiliSwarmBridge {
 
     private val stateLock = Any()
 
+    @Volatile
+    private var stopping = false
+
     private val mobileClass: Class<*>? by lazy {
         try {
             Class.forName(CLASS_NAME)
@@ -414,7 +417,13 @@ object MiliSwarmBridge {
         aiSocks: String,
     ) {
         stop()
+        synchronized(stateLock) {
+            stopping = false
+        }
         val effectiveUri = resolveUriForAndroid(context, uri)
+        if (stopping) {
+            throw IllegalStateException("MiLi-Swarm start cancelled")
+        }
         val dataDir = File(context.filesDir, "miliswarm-data").apply { mkdirs() }
         val cmd = mutableListOf(
             bin.absolutePath,
@@ -438,8 +447,17 @@ object MiliSwarmBridge {
 
         lastLine = ""
         val started = pb.start()
+        var aborted = false
         synchronized(stateLock) {
-            proc = started
+            if (stopping) {
+                aborted = true
+            } else {
+                proc = started
+            }
+        }
+        if (aborted) {
+            runCatching { started.destroyForcibly() }
+            throw IllegalStateException("MiLi-Swarm start cancelled")
         }
 
         val reader = Thread {
@@ -502,6 +520,7 @@ object MiliSwarmBridge {
     fun stop() {
         val p: Process?
         synchronized(stateLock) {
+            stopping = true
             p = proc
             proc = null
         }

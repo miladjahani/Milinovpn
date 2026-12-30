@@ -305,7 +305,8 @@ class _IpRouteMapState extends State<IpRouteMap>
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? !widget.motionEnabled;
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+        !widget.motionEnabled;
 
     final originFallback = IpRouteMap.countryCoords(
       widget.originCountry.isEmpty ? 'IR' : widget.originCountry,
@@ -380,10 +381,10 @@ class _IpRouteMapState extends State<IpRouteMap>
                 ),
               ),
             ),
-            // Interactive zoom controls (bottom-end)
+            // Interactive zoom controls (above destination chips)
             PositionedDirectional(
               end: 10,
-              bottom: 10,
+              bottom: 46,
               child: Container(
                 decoration: BoxDecoration(
                   color: (isDark ? const Color(0xFF0E151C) : Colors.white)
@@ -943,11 +944,26 @@ class _MultiLocationMapPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_MultiLocationMapPainter old) =>
-      old.progress != progress ||
-      old.connected != connected ||
-      old.originLat != originLat ||
-      old.originLon != originLon ||
-      old.pins.length != pins.length ||
-      old.isDark != isDark;
+  bool shouldRepaint(_MultiLocationMapPainter old) {
+    if (old.progress != progress ||
+        old.connected != connected ||
+        old.originLat != originLat ||
+        old.originLon != originLon ||
+        old.pins.length != pins.length ||
+        old.primary != primary ||
+        old.isDark != isDark) {
+      return true;
+    }
+    for (var i = 0; i < pins.length; i++) {
+      final a = pins[i], b = old.pins[i];
+      if (a.countryCode != b.countryCode ||
+          a.lat != b.lat ||
+          a.lon != b.lon ||
+          a.accent != b.accent ||
+          a.isPrimary != b.isPrimary) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

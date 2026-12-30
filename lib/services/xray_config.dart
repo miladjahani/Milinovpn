@@ -2171,9 +2171,32 @@ class XrayConfigBuilder {
       };
     }
 
-    final rawType = (p['type'] ?? 'raw').toLowerCase();
+    // Support SIP003 v2ray-plugin (e.g., Wizard Shadowsocks WS+TLS URIs) by
+    // translating `plugin=v2ray-plugin;mode=websocket;tls;host=...;path=...`
+    // into native Xray WS + TLS streamSettings.
+    var rawType = (p['type'] ?? 'raw').toLowerCase();
+    var security = p['security'];
+    String? pluginHost;
+    String? pluginPath;
+    if (p.protocol == 'shadowsocks' && (p['plugin'] ?? '').isNotEmpty) {
+      final parts = p['plugin']!.split(';');
+      final pluginName = parts.first.trim().toLowerCase();
+      if (pluginName == 'v2ray-plugin') {
+        for (final kv in parts.skip(1)) {
+          final eq = kv.indexOf('=');
+          if (eq < 0) {
+            if (kv.trim().toLowerCase() == 'tls') security = 'tls';
+          } else {
+            final k = kv.substring(0, eq).trim().toLowerCase();
+            final v = kv.substring(eq + 1).trim();
+            if (k == 'mode' && v.toLowerCase() == 'websocket') rawType = 'ws';
+            if (k == 'host' && v.isNotEmpty) pluginHost = v;
+            if (k == 'path' && v.isNotEmpty) pluginPath = v;
+          }
+        }
+      }
+    }
     final type = rawType == 'splithttp' ? 'xhttp' : rawType;
-    final security = p['security'];
     final explicitAlpn = (p['alpn'] ?? '')
         .split(',')
         .map((e) => e.trim())
@@ -2186,13 +2209,22 @@ class XrayConfigBuilder {
         p['allowInsecure'] == '1' ||
         p['allowInsecure']?.toLowerCase() == 'true' ||
         p['insecure'] == '1';
+    final transportMap = (pluginHost != null || pluginPath != null) && type == 'ws'
+        ? <String, dynamic>{
+            'wsSettings': {
+              'path': pluginPath ?? p['path'] ?? '/',
+              if ((pluginHost ?? p['host'] ?? '').isNotEmpty)
+                'host': pluginHost ?? p['host'],
+            },
+          }
+        : _transport(type, p);
     final streamSettings = <String, dynamic>{
       'network': type,
-      ..._transport(type, p),
+      ...transportMap,
       if (security != null && security.isNotEmpty) 'security': security,
       if (security == 'tls')
         'tlsSettings': {
-          'serverName': p['sni'] ?? p['host'] ?? p.server,
+          'serverName': p['sni'] ?? pluginHost ?? p['host'] ?? p.server,
           if ((p['fp'] ?? '').isNotEmpty) 'fingerprint': p['fp'],
           if (tlsAlpn != null) 'alpn': tlsAlpn,
           if (allowInsecure) 'allowInsecure': true,
@@ -2356,7 +2388,11 @@ class XrayConfigBuilder {
   /// then falls back to [_resolveDialMode] for non-REALITY TLS nodes.
   String? _resolveChainDialMode(ProxyUri p, {String? security}) {
     final explicit = (p['dialMode'] ?? p['dialmode'])?.trim();
-    if (explicit != null && explicit.isNotEmpty) return explicit;
+    if (explicit != null && explicit.isNotEmpty) {
+      final low = explicit.toLowerCase();
+      if (low == 'off' || low == 'none') return null;
+      return explicit;
+    }
     if (security == 'reality') return null;
     if (security != 'tls' && p.protocol != 'trojan') return null;
     return _resolveDialMode(

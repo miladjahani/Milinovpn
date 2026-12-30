@@ -20,6 +20,7 @@ class MiliTileService : TileService() {
     private val mihomoListener = MihomoStatus.Listener { _, _ -> updateTile() }
 
     override fun onStartListening() {
+        MihomoBridge.ensureRegistered(this)
         CoreManager.addListener(coreListener)
         MihomoStatus.addListener(mihomoListener)
         updateTile()
@@ -49,10 +50,24 @@ class MiliTileService : TileService() {
             CoreManager.State.DISCONNECTING -> Unit
             CoreManager.State.DISCONNECTED -> {
                 // Permission and first-time setup need the app UI.
-                if (VpnService.prepare(this) != null || !ConfigStore.hasConfig(this)) {
+                if (VpnService.prepare(this) != null) {
                     openApp()
-                } else {
+                    return
+                }
+                val preferMihomo = try {
+                    val prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                    val devJson = prefs.getString("flutter.device", null) ?: ""
+                    devJson.contains("\"engine\":\"mihomo\"") ||
+                        devJson.contains("\"engine\":\"concord\"")
+                } catch (_: Exception) {
+                    false
+                }
+                if (preferMihomo && MihomoBridge.profileFile(this).isFile) {
+                    MihomoBridge.start(this)
+                } else if (ConfigStore.hasConfig(this)) {
                     MiliVpnService.start(this)
+                } else {
+                    openApp()
                 }
             }
         }

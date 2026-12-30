@@ -693,6 +693,8 @@ class _TokenStepState extends State<_TokenStep> {
       widget.onNext(await AppScope.read(context).checkCfToken(_token.text));
     } on StateError catch (e) {
       if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -999,9 +1001,12 @@ class _InstallStepState extends State<_InstallStep> {
         );
         _saved = true;
       } catch (e) {
-        _rows[_Item.workers]!
-          ..status = _Status.failed
-          ..message = '$e';
+        final target = _rows[_Item.workers] ?? _rows[_Item.pages];
+        if (target != null) {
+          target
+            ..status = _Status.failed
+            ..message = '$e';
+        }
       }
       if (!mounted) return;
     }
@@ -1017,7 +1022,11 @@ class _InstallStepState extends State<_InstallStep> {
       _torError = null;
     });
     try {
-      final port = await VpnChannel.startSetupTor(_bridges!);
+      final bridges = _bridges;
+      if (bridges == null || bridges.isEmpty) {
+        throw StateError(MiliLocale.t('پل‌های تور هنوز آماده نشده‌اند', 'Tor bridges are not ready yet'));
+      }
+      final port = await VpnChannel.startSetupTor(bridges);
       var last = -1;
       var since = DateTime.now();
       while (true) {

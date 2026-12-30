@@ -674,7 +674,17 @@ class AppState extends ChangeNotifier {
       return;
     }
     ++_connectEpoch;
+    if (_swarmActive) {
+      _swarmActive = false;
+      if (!VpnChannel.isSupported) {
+        await windowsSwarm.stop().catchError((_) {});
+      } else {
+        await VpnChannel.stopSwarm().catchError((_) {});
+      }
+    }
     if (status != VpnStatus.disconnected) {
+      status = VpnStatus.disconnecting;
+      notifyListeners();
       if (!VpnChannel.isSupported) {
         // Desktop: stop the running cores and proxy before the switch.
         await _disconnectDesktop();
@@ -904,6 +914,20 @@ class AppState extends ChangeNotifier {
     selectedXraySubNode = node;
     if (_ready) {
       await _prefs.setString(_kSelectedXraySubNodeId, node.id);
+    }
+    if (isClashLike) {
+      if (isConcord) {
+        selectedConcordNode = null;
+        if (_ready) await _prefs.remove(_kSelectedConcordNode);
+      } else {
+        selectedMihomoNode = null;
+        if (_ready) await _prefs.remove(_kSelectedMihomoNode);
+      }
+      final updated = mihomoRoutes.update(
+        'global',
+        (item) => item.copyWith(mode: MihomoRouteMode.auto, selected: null),
+      );
+      await saveMihomoRoutes(updated);
     }
     await updateDevice('connection.type', 'node');
     notifyListeners();
@@ -2234,11 +2258,23 @@ class AppState extends ChangeNotifier {
         if (!await VpnChannel.prepare(vpn: !proxyMode)) {
           throw StateError('VPN permission denied');
         }
+        if (epoch != _connectEpoch) return;
         _activeEngine = concord ? 'concord' : 'mihomo';
         await _ensureSwarmEngine();
+        if (epoch != _connectEpoch) {
+          if (_swarmActive) {
+            _swarmActive = false;
+            await VpnChannel.stopSwarm().catchError((_) {});
+          }
+          return;
+        }
         await MihomoChannel.setup(yaml);
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
+          if (_swarmActive) {
+            _swarmActive = false;
+            await VpnChannel.stopSwarm().catchError((_) {});
+          }
           return;
         }
         final exitName = clashExit?.name;
@@ -2253,15 +2289,24 @@ class AppState extends ChangeNotifier {
         );
         if (epoch != _connectEpoch) {
           await MihomoChannel.stop();
+          if (_swarmActive) {
+            _swarmActive = false;
+            await VpnChannel.stopSwarm().catchError((_) {});
+          }
           return;
         }
         if (!await _waitForMihomoNodes()) {
           await MihomoChannel.stop();
+          if (_swarmActive) {
+            _swarmActive = false;
+            await VpnChannel.stopSwarm().catchError((_) {});
+          }
           throw StateError(
             'The ${concord ? 'Concord' : 'Mihomo'} core loaded no node. Check '
             'the worker settings or subscription URL and try again.',
           );
         }
+        if (epoch != _connectEpoch) return;
         unawaited(_refreshMihomoPing());
         await _applyMihomoRouteSelections();
         unawaited(refreshMihomoRouteIps());
@@ -2901,6 +2946,11 @@ class AppState extends ChangeNotifier {
       return _connectDesktop();
     }
     if (isClashLike) {
+      ++_connectEpoch;
+      if (_swarmActive) {
+        _swarmActive = false;
+        await VpnChannel.stopSwarm().catchError((_) {});
+      }
       final running = _activeEngine ?? engine;
       final wasClash = _isClashEngine(running);
       try {

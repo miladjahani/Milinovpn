@@ -124,9 +124,10 @@ class SubscriptionHttp {
           if (resp.statusCode >= 200 && resp.statusCode < 400) {
             return resp;
           }
-          // Non-CF host returning 4xx/5xx from CF edge: stop trying other CF edges.
+          // Non-CF host returning 4xx/5xx from CF edge: return it directly so
+          // callers see the real HTTP status instead of a stale direct DNS error.
           if (resp.statusCode == 403 || resp.statusCode == 404 || resp.statusCode == 522) {
-            break;
+            return resp;
           }
         } catch (e, st) {
           lastError = e;

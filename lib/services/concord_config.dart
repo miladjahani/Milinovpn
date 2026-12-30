@@ -683,7 +683,7 @@ class ConcordConnection {
           ...transport(),
         };
       case 'shadowsocks':
-        return {
+        final ssProxy = <String, Object?>{
           'name': name,
           'type': 'ss',
           'server': uri.server,
@@ -691,8 +691,36 @@ class ConcordConnection {
           'cipher': uri['method'] ?? '',
           'password': uri['password'] ?? '',
           'udp': true,
-          if ((uri['plugin'] ?? '').isNotEmpty) 'plugin': uri['plugin'],
         };
+        final rawPlugin = (uri['plugin'] ?? '').trim();
+        if (rawPlugin.isNotEmpty) {
+          final parts = rawPlugin.split(';');
+          final pluginName = parts.first.trim();
+          final normalized = pluginName == 'obfs-local' || pluginName == 'simple-obfs'
+              ? 'obfs'
+              : pluginName;
+          ssProxy['plugin'] = normalized;
+          final opts = <String, Object?>{};
+          for (final kv in parts.skip(1)) {
+            final eq = kv.indexOf('=');
+            if (eq < 0) {
+              final flag = kv.trim();
+              if (flag.isNotEmpty) opts[flag] = true;
+            } else {
+              final k = kv.substring(0, eq).trim();
+              final v = kv.substring(eq + 1).trim();
+              if (k == 'obfs') {
+                opts['mode'] = v;
+              } else if (k == 'obfs-host') {
+                opts['host'] = v;
+              } else if (k.isNotEmpty) {
+                opts[k] = v;
+              }
+            }
+          }
+          if (opts.isNotEmpty) ssProxy['plugin-opts'] = opts;
+        }
+        return ssProxy;
       case 'mili':
         return {
           'name': name,
