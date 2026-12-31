@@ -32,8 +32,8 @@ import 'log_page.dart';
 import 'mili_bettbox_settings.dart';
 import 'mili_i18n.dart';
 import 'mili_logo.dart';
-import 'mili_toolbox_page.dart';
 import 'region_picker.dart';
+import 'scanner_page.dart';
 import 'theme.dart';
 import 'update_sheet.dart';
 

@@ -14,6 +14,7 @@ import 'node_editor_page.dart';
 import '../services/mihomo_controller.dart';
 import '../services/subscription_http.dart';
 import '../services/subscription_parser.dart';
+import '../services/xray_config.dart';
 import '../state/app_state.dart';
 import 'concord_page.dart';
 import 'country_flag.dart';
