@@ -133,6 +133,8 @@ class _ExpressiveDashboardTabState extends State<ExpressiveDashboardTab> {
       ExitNode.chain => state.exitChain?.name ?? MiliLocale.t('زنجیره', 'Chain'),
       ExitNode.psiphon => 'Psiphon',
       ExitNode.tor => 'Tor',
+      ExitNode.masque => 'MASQUE',
+      ExitNode.warp => 'WARP',
     };
   }
 
@@ -2027,6 +2029,8 @@ class _ConnectionCard extends StatelessWidget {
                             ExitNode.chain => MiliLocale.t('خروجی: زنجیره', 'Exit: Chain'),
                             ExitNode.psiphon => 'Psiphon',
                             ExitNode.tor => 'Tor',
+                            ExitNode.masque => 'MASQUE',
+                            ExitNode.warp => 'WARP',
                           },
                     onTap: onManageNodes,
                   ),
@@ -3741,6 +3745,27 @@ Future<void> _showQuickRouteSheet(
                         setSheetState(() {});
                       },
                     ),
+                    if (state.mode == ConnectionMode.serverless &&
+                        state.serverlessMode != ServerlessMode.dns) ...[
+                      pill(
+                        label: 'MASQUE',
+                        icon: Symbols.shield_rounded,
+                        selected: state.exitNode == ExitNode.masque,
+                        onTap: () {
+                          state.setExitNode(ExitNode.masque);
+                          setSheetState(() {});
+                        },
+                      ),
+                      pill(
+                        label: 'WARP',
+                        icon: Symbols.bolt_rounded,
+                        selected: state.exitNode == ExitNode.warp,
+                        onTap: () {
+                          state.setExitNode(ExitNode.warp);
+                          setSheetState(() {});
+                        },
+                      ),
+                    ],
                     if (state.exitNode == ExitNode.psiphon ||
                         state.exitNode == ExitNode.tor ||
                         state.device.connectionType == 'tor' ||

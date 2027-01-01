@@ -922,7 +922,9 @@ class _ExitPathCard extends StatelessWidget {
           : [
               ExitNode.worker,
               ExitNode.psiphon,
-              if (state.serverlessMode == ServerlessMode.packet) ExitNode.tor,
+              ExitNode.tor,
+              ExitNode.masque,
+              ExitNode.warp,
               if (state.exitChainChoices.isNotEmpty) ExitNode.chain,
             ],
       _ => [
@@ -939,6 +941,8 @@ class _ExitPathCard extends StatelessWidget {
       ExitNode.chain => MiliLocale.t('زنجیره پروکسی', 'Chain proxy'),
       ExitNode.psiphon => 'Psiphon',
       ExitNode.tor => 'Tor',
+      ExitNode.masque => 'MASQUE',
+      ExitNode.warp => 'WARP',
     };
 
     IconData icon(ExitNode node) => switch (node) {
@@ -946,6 +950,8 @@ class _ExitPathCard extends StatelessWidget {
       ExitNode.chain => Symbols.link_rounded,
       ExitNode.psiphon => Symbols.hub_rounded,
       ExitNode.tor => Symbols.travel_explore_rounded,
+      ExitNode.masque => Symbols.shield_rounded,
+      ExitNode.warp => Symbols.bolt_rounded,
     };
 
     return BettboxTileCard(

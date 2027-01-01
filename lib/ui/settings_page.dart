@@ -707,6 +707,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           const SizedBox(height: 16),
+          const _DomainFrontingSettingsCard(),
+          const SizedBox(height: 12),
           SettingsCard(children: [const _MitmCaTile()]),
 
           SectionHeader(
@@ -1094,8 +1096,14 @@ class _MitmCaTileState extends State<_MitmCaTile> {
           title: Text(MiliLocale.t('گواهی MITM', 'MITM certificate')),
           subtitle: Text(
             created
-                ? MiliLocale.t('ساخته شده', 'Created')
-                : MiliLocale.t('ساخته نشده', 'Not created'),
+                ? MiliLocale.t(
+                    'ساخته شده (فقط برای حالت Direct نصب سیستمی لازم است؛ در Psiphon/Tor/MASQUE/Proton خودکار است)',
+                    'Created (system install only needed for Direct; Psiphon/Tor/MASQUE/Proton trust it automatically)',
+                  )
+                : MiliLocale.t(
+                    'ساخته نشده (برای Direct نصب کنید؛ در خروج‌های ترکیبی خودکار ساخته می‌شود)',
+                    'Not created (install for Direct; auto-generated for combined exits)',
+                  ),
           ),
           trailing: _busy
               ? const SizedBox(
@@ -1648,3 +1656,136 @@ class _ImportSettingsTile extends StatelessWidget {
   );
 }
 
+
+
+/// Editable Domain Fronting settings for near-national-internet resilience:
+/// CDN front hosts, optional TLS fragmentation on repacked outbounds, and Tor fronted bridge.
+class _DomainFrontingSettingsCard extends StatelessWidget {
+  const _DomainFrontingSettingsCard();
+
+  Future<void> _editHost(
+    BuildContext context, {
+    required String title,
+    required String current,
+    required String fallback,
+    required ValueChanged<String> onSave,
+  }) async {
+    final controller = TextEditingController(text: current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: fallback,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, fallback),
+            child: Text(MiliLocale.t('پیش‌فرض', 'Default')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(MiliLocale.t('انصراف', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(MiliLocale.t('ذخیره', 'Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result != null) {
+      onSave(result.isEmpty ? fallback : result);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final fronting = state.profile.serverless.fronting;
+    return SettingsCard(
+      children: [
+        SwitchListTile(
+          secondary: const Icon(Symbols.splitscreen_rounded),
+          title: Text(
+            MiliLocale.t('فرگمنت روی TLS فرانت‌شده', 'Fragment Fronted TLS'),
+          ),
+          subtitle: Text(
+            MiliLocale.t(
+              'تکه‌تکه کردن ClientHello روی اتصالات Domain Fronting برای نت‌های نزدیک به نت ملی',
+              'Apply Serverless TCP fragments to repacked Domain Fronting TLS connections',
+            ),
+          ),
+          value: fronting.fragmentTls,
+          onChanged: (v) => state.write('serverless.fronting.fragmentTls', v),
+        ),
+        ListTile(
+          leading: const Icon(Symbols.dns_rounded),
+          title: Text(MiliLocale.t('دامنه Front فستلی (Psiphon / Fastly)', 'Fastly Front Host')),
+          subtitle: Text(fronting.fastlyFront),
+          trailing: const Icon(Symbols.edit_rounded, size: 18),
+          onTap: () => _editHost(
+            context,
+            title: MiliLocale.t('دامنه Front فستلی', 'Fastly Front Host'),
+            current: fronting.fastlyFront,
+            fallback: DomainFrontingSettings.defaultFastlyFront,
+            onSave: (v) => state.write('serverless.fronting.fastlyFront', v),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Symbols.language_rounded),
+          title: Text(MiliLocale.t('دامنه Front گوگل (DNS / Snowflake)', 'Google Front Host')),
+          subtitle: Text(fronting.googleFront),
+          trailing: const Icon(Symbols.edit_rounded, size: 18),
+          onTap: () => _editHost(
+            context,
+            title: MiliLocale.t('دامنه Front گوگل', 'Google Front Host'),
+            current: fronting.googleFront,
+            fallback: DomainFrontingSettings.defaultGoogleFront,
+            onSave: (v) => state.write('serverless.fronting.googleFront', v),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Symbols.cloud_rounded),
+          title: Text(MiliLocale.t('دامنه Front آژور / متا (Meek / Meta)', 'Azure / Meta Front Host')),
+          subtitle: Text(fronting.metaFront),
+          trailing: const Icon(Symbols.edit_rounded, size: 18),
+          onTap: () => _editHost(
+            context,
+            title: MiliLocale.t('دامنه Front آژور / متا', 'Azure / Meta Front Host'),
+            current: fronting.metaFront,
+            fallback: DomainFrontingSettings.defaultMetaFront,
+            onSave: (v) => state.write('serverless.fronting.metaFront', v),
+          ),
+        ),
+        ListTile(
+          leading: const Icon(Symbols.travel_explore_rounded),
+          title: Text(MiliLocale.t('پل Tor در حالت Domain Fronting', 'Domain Fronting Tor Bridge')),
+          subtitle: Text(
+            fronting.torBridge == 'meek'
+                ? 'meek (Azure / Fastly)'
+                : 'snowflake-amp (Google AMP)',
+          ),
+          trailing: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'snowflake-amp', label: Text('AMP')),
+              ButtonSegment(value: 'meek', label: Text('Meek')),
+            ],
+            selected: {fronting.torBridge},
+            onSelectionChanged: (s) {
+              if (s.isNotEmpty) {
+                state.write('serverless.fronting.torBridge', s.first);
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}

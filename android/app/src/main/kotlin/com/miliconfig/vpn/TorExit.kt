@@ -29,9 +29,9 @@ object TorExit {
     fun start(context: Context, region: String, direct: Boolean, bridge: String?, customBridges: List<String>) {
         val libDir = context.applicationInfo.nativeLibraryDir
         val dir = File(context.filesDir, "tor").apply { mkdirs() }
-        val snowflakeAmp = direct && bridge == "snowflake-amp"
+        val snowflakeAmp = bridge == "snowflake-amp"
         val bridges = when {
-            !direct || bridge == null || bridge == "direct" -> emptyList()
+            bridge == null || bridge == "direct" -> emptyList()
             bridge == "custom" -> customBridges.ifEmpty { throw IllegalStateException("No custom bridges") }
             snowflakeAmp -> builtInBridges(context, "snowflake").map(::snowflakeAmpBridge)
             else -> builtInBridges(context, bridge)

@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:mili_vpn/models/settings.dart';
 import 'package:mili_vpn/services/chain_proxy.dart';
-import 'package:mili_vpn/services/domain_fronting_v23.dart';
 import 'package:mili_vpn/services/mitm_ca.dart';
 import 'package:mili_vpn/services/proxy_uri.dart';
 import 'package:mili_vpn/services/public_dns.dart';
@@ -970,22 +969,34 @@ void main() {
       'connection': {'serverlessMode': 'domainFronting'},
     };
 
-    test("adds the app's routing, DNS, inbounds, log and stats to patterniha's v23 config", () async {
+    test('Direct mode: modular dual H2C DNS, routing, CA certs, custom fronts & fragmentTls', () async {
+      final profileWithCustom = {
+        ...everything,
+        'serverless': {
+          'fronting': {
+            'fastlyFront': 'pypi.org',
+            'googleFront': 'fonts.googleapis.com',
+            'metaFront': 'ajax.aspnetcdn.com',
+            'fragmentTls': true,
+            'torBridge': 'meek',
+          },
+        },
+      };
       final b = await builder(
-        everything,
+        profileWithCustom,
         fronting,
       ).build(ConnectionMode.serverless);
+      expect(b.probeOutboundTag, 'direct');
       final c = b.config;
-      final original = jsonDecode(domainFrontingV23) as Map<String, dynamic>;
-      expect(c['__Credits__'], original['__Credits__']);
+      expect(c['routing']['domainStrategy'], 'IPIfNonMatch');
+
       final rules = (c['routing']['rules'] as List).cast<Map>();
       expect(rules.first, {'port': 53, 'outboundTag': 'dns-out'});
       expect(
         rules.any(
           (r) =>
               r['outboundTag'] == 'block' &&
-              (r['domain'] as List?)?.contains('domain:ads.example.com') ==
-                  true,
+              (r['domain'] as List?)?.contains('domain:ads.example.com') == true,
         ),
         isTrue,
       );
@@ -998,47 +1009,43 @@ void main() {
         ),
         isTrue,
       );
-      expect(rules, everyElement(isNot(containsPair('domain', <dynamic>[]))));
-      final dns = c['dns'] as Map;
-      final dnsServers = (dns['servers'] as List).cast<Map>();
-      expect(dnsServers.first, {
-        'tag': 'fake-dns',
-        'address': 'fakedns',
-        'domains': ['full:github.githubassets.com', 'domain:example.ir'],
-      });
       expect(
-        dnsServers.any(
-          (s) =>
-              s['address'] == 'localhost' &&
-              (s['domains'] as List?)?.contains('domain:example.ir') == true,
+        rules.any(
+          (r) =>
+              r['outboundTag'] == 'block' &&
+              (r['ip'] as List?)?.contains('10.10.34.0/24') == true,
         ),
         isTrue,
       );
-      final outboundTags = (c['outbounds'] as List)
-          .cast<Map>()
-          .map((o) => o['tag'])
-          .toList();
-      expect(outboundTags, [
-        ...((original['outbounds'] as List).cast<Map>().map((o) => o['tag'])),
-        'dns-out',
-      ]);
+
+      final dns = c['dns'] as Map;
+      final dnsServers = (dns['servers'] as List).cast<Map>();
       expect(
-        (c['outbounds'] as List).cast<Map>().firstWhere(
-          (o) => o['tag'] == 'dns-out',
-        )['settings']['rules'],
-        [
-          {
-            'action': 'drop',
-            'domain': [
-              'geosite:category-ads-all',
-              'geosite:malware',
-              'geosite:phishing',
-              'domain:ads.example.com',
-            ],
-          },
-          {'action': 'hijack'},
-        ],
+        dnsServers.any((s) => s['tag'] == 'cf-dns' && s['address'] == 'h2c://1.1.1.1/dns-query'),
+        isTrue,
       );
+      expect(
+        dnsServers.any((s) => s['tag'] == 'google-dns' && s['address'] == 'h2c://8.8.8.8/dns-query'),
+        isTrue,
+      );
+      expect(
+        dnsServers.any(
+          (s) =>
+              s['tag'] == 'local-dns' &&
+              (s['domains'] as List).contains('full:pypi.org'),
+        ),
+        isTrue,
+      );
+
+      final outbounds = (c['outbounds'] as List).cast<Map>();
+      final fastlyOut = outbounds.firstWhere((o) => o['tag'] == 'tls-repack-fastly');
+      expect(fastlyOut['settings']['redirect'], 'pypi.org:443');
+      expect(fastlyOut['streamSettings']['tlsSettings']['serverName'], 'pypi.org');
+      expect(
+        fastlyOut['streamSettings']['tlsSettings']['verifyPeerCertByName'],
+        'fromMitM,pypi.org',
+      );
+      expect(fastlyOut['streamSettings']['finalmask']['tcp'], isNotEmpty);
 
       final inbounds = (c['inbounds'] as List).cast<Map>();
       expect(inbounds.map((i) => i['tag']), [
@@ -1047,331 +1054,199 @@ void main() {
         'tls-decrypt-h11',
         'tls-decrypt-h211',
       ]);
-      final mixed = (original['inbounds'] as List).cast<Map>().firstWhere(
-        (i) => i['tag'] == 'mixed-in',
-      );
-      expect(inbounds[0]['sniffing'], {
-        'enabled': true,
-        'destOverride': ['http', 'tls', 'fakedns'],
-        'routeOnly': true,
-      });
-      expect(inbounds[1]['sniffing'], mixed['sniffing']);
-      expect(inbounds[1]['streamSettings'], mixed['streamSettings']);
-      expect(inbounds[1]['port'], XrayConfigBuilder.localProxyPort);
       for (final decrypt in inbounds.skip(2)) {
         final cert =
-            decrypt['streamSettings']['tlsSettings']['certificates'].single
-                as Map;
+            decrypt['streamSettings']['tlsSettings']['certificates'].single as Map;
         expect(cert, {
           'usage': 'issue',
           'certificateFile': MitmCa.certFile,
           'keyFile': MitmCa.keyFile,
         });
       }
-      expect(c['policy']['levels'], original['policy']['levels']);
-      expect(c['policy']['system'], {
-        'statsOutboundUplink': true,
-        'statsOutboundDownlink': true,
-      });
-      expect(c['stats'], isEmpty);
       dump('serverless_domain_fronting', c);
     });
 
-    test("Psiphon / Tor exit: the regular config, only the exit's own connections fronted", () async {
-      final original = jsonDecode(domainFrontingV23) as Map<String, dynamic>;
-      final v23Rules = (original['routing']['rules'] as List).cast<Map>();
-      for (final exit in ['psiphon']) {
-        final b = await builder(
-          {
-            'routing': {'domainStrategy': 'AsIs'},
-          },
-          {
-            'connection': {'serverlessMode': 'domainFronting'},
-            'exit': {'node': exit},
-          },
-        ).build(ConnectionMode.serverless);
-        final c = b.config;
-        expect(c['__Credits__'], original['__Credits__']);
-        expect(
-          c['routing']['domainStrategy'],
-          original['routing']['domainStrategy'],
-        );
-
-        final inbounds = (c['inbounds'] as List).cast<Map>();
-        expect(inbounds.map((i) => i['tag']), [
-          'tun',
-          'mixed-in',
-          '$exit-in',
-          'tls-decrypt-h11',
-          'tls-decrypt-h211',
-        ]);
-        // Your traffic: the regular sniffing, with FakeDNS (always on in Serverless).
-        expect(inbounds[0]['sniffing'], {
-          'enabled': true,
-          'destOverride': ['http', 'tls', 'fakedns'],
-          'routeOnly': true,
-        });
-        expect(inbounds[2]['sniffing'], {
-          'enabled': true,
-          'destOverride': ['fakedns', 'tls'],
-          'routeOnly': false,
-        });
-        expect(inbounds.skip(3), (original['inbounds'] as List).skip(1));
-
-        final outbounds = (c['outbounds'] as List).cast<Map>();
-        expect(outbounds.first['tag'], 'exit');
-        expect(
-          outbounds.map((o) => o['tag']),
-          unorderedEquals([
-            'exit',
-            'redirect-out-h11',
-            'redirect-out-h211',
-            'tls-repack-dns',
-            'tls-repack-google',
-            'tls-repack-fastly',
-            'tls-repack-meta',
-            'dns-out',
-            'dns-out-exit',
-            'direct',
-            'block',
-          ]),
-        );
-        for (final o in outbounds.where(
-          (o) => (o['tag'] as String).startsWith('tls-repack-'),
-        )) {
-          expect(
-            o,
-            (original['outbounds'] as List).firstWhere(
-              (v) => v['tag'] == o['tag'],
-            ),
-          );
-        }
-
-        final rules = (c['routing']['rules'] as List)
-            .cast<Map>()
-            .map((r) => {...r}..remove('type'))
-            .toList();
-        final redirects = v23Rules
-            .where(
-              (r) => (r['outboundTag'] as String).startsWith('redirect-out-'),
-            )
-            .toList();
-        final decrypted = v23Rules
-            .where(
-              (r) =>
-                  (r['inboundTag'] as List?)?.any(
-                    (t) => (t as String).startsWith('tls-decrypt-'),
-                  ) ??
-                  false,
-            )
-            .toList();
-        expect(redirects, hasLength(3));
-        expect(decrypted, hasLength(7));
-        expect(rules, [
-          {
-            'inboundTag': ['$exit-in'],
-            'port': 53,
-            'outboundTag': 'dns-out',
-          },
-          v23Rules.firstWhere(
-            (r) =>
-                (r['inboundTag'] as List?)?.contains('no-filter-dns') ?? false,
-          ),
-          ...decrypted,
-          for (final r in redirects)
-            {
-              ...r,
-              'inboundTag': ['$exit-in'],
-            },
-          {
-            'inboundTag': ['$exit-in'],
-            'ip': ['10.10.34.34/24', '2001:4188:2:600:10:10:34:34/112'],
-            'outboundTag': 'block',
-            'ruleTag': 'block-ip'
-          },
-          {
-            'inboundTag': ['$exit-in'],
-            'ip': ['0.0.0.0/0', '::/0'],
-            'outboundTag': 'direct',
-          },
-          {
-            'inboundTag': ['$exit-in'],
-            'port': '0-65535',
-            'outboundTag': 'block',
-          },
-          {
-            'inboundTag': ['tun', 'mixed-in'],
-            'port': 53,
-            'outboundTag': 'dns-out-exit',
-          },
-          {
-            'domain': ['geosite:private'],
-            'outboundTag': 'direct',
-          },
-          {
-            'ip': ['10.10.34.34/24', '2001:4188:2:600:10:10:34:34/112'],
-            'outboundTag': 'block',
-          },
-          {
-            'ip': ['geoip:private'],
-            'outboundTag': 'direct',
-          },
-          if (exit == 'tor')
-            {'network': 'udp', 'outboundTag': 'block'}
-          else
-            {'port': 443, 'network': 'udp', 'outboundTag': 'block'},
-          {'network': exit == 'tor' ? 'tcp' : 'tcp,udp', 'outboundTag': 'exit'},
-        ]);
-
-        // App routing is appended after the exit and decrypted-inbound rules.
-        final withSettings = (await builder(
-          {
-            'routing': {
-              'bypass': {
-                'presets': {'iran': true},
-              },
+    test('Psiphon exit: trims direct-only Google/Meta/h11 bloat and routes psiphon-in via Fastly', () async {
+      final b = await builder(
+        {
+          'routing': {
+            'bypass': {
+              'presets': {'iran': true},
             },
           },
-          {
-            'connection': {'serverlessMode': 'domainFronting'},
-            'exit': {'node': exit},
-          },
-        ).build(ConnectionMode.serverless)).config;
-        final iran = (withSettings['routing']['rules'] as List)
-            .cast<Map>()
-            .where(
-              (r) =>
-                  ((r['domain'] ?? r['ip']) as List?)?.any(
-                    (v) => '$v'.endsWith(':ir'),
-                  ) ??
-                  false,
-            );
-        expect(iran, hasLength(2));
-        expect(iran.every((r) => r['inboundTag'] == null), isTrue);
-        // The exit's queries go to the DNS module, while app queries use dns-out-exit.
-        final dnsOutbounds = (withSettings['outbounds'] as List).cast<Map>();
-        final dnsOut = dnsOutbounds.firstWhere((o) => o['tag'] == 'dns-out');
-        expect(dnsOut['settings']['rules'], [
-          {'action': 'hijack'},
-        ]);
-        final dnsOutExit = dnsOutbounds.firstWhere(
-          (o) => o['tag'] == 'dns-out-exit',
-        );
-        expect(dnsOutExit['settings']['rules'], [
-          {
-            'action': 'hijack',
-            'domain': ['geosite:ir'],
-          },
-          {'action': 'direct'},
-        ]);
-        final withSettingsServers = (withSettings['dns']['servers'] as List)
-            .cast<Map>();
-        final local = withSettingsServers.where(
-          (s) => s['address'] == 'localhost',
-        );
-        // FakeDNS covers v23's fixed host plus configured explicit bypass domains.
-        expect(withSettingsServers.first, {
-          'tag': 'fake-dns',
-          'address': 'fakedns',
-          'domains': ['full:github.githubassets.com'],
-        });
-        expect(
-          (withSettings['inbounds'] as List).first['sniffing']['destOverride'],
-          contains('fakedns'),
-        );
-        expect(local.expand((s) => s['domains'] as List), [
-          'full:github.githubassets.com',
-          'geosite:ir',
-        ]);
+        },
+        {
+          'connection': {'serverlessMode': 'domainFronting'},
+          'exit': {'node': 'psiphon'},
+        },
+      ).build(ConnectionMode.serverless);
+      expect(b.probeOutboundTag, 'exit');
+      final c = b.config;
+      expect(c['routing']['domainStrategy'], 'IPIfNonMatch');
 
-        final dns = c['dns'] as Map;
-        final servers = (dns['servers'] as List).cast<Map>();
-        expect(servers.firstWhere((s) => s['tag'] == 'no-filter-dns'), {
-          'address': 'h2c://1.1.1.1/dns-query',
-          'tag': 'no-filter-dns',
-          'timeoutMs': 6000,
-          'finalQuery': true,
-        });
-        expect(dns['tag'], isNull);
-        expect(
-          servers.where((s) => s['tag'] == null).map((s) => s['address']),
-          everyElement(isIn(['localhost', 'fakedns'])),
-        );
-        // remote-dns: your apps' queries go straight to the exit's DNS.
-        final appDns = (c['outbounds'] as List).cast<Map>().firstWhere(
-          (o) => o['tag'] == 'dns-out-exit',
-        );
-        expect(appDns['settings'], {
-          'rewriteNetwork': 'udp',
-          'rewriteAddress': '127.0.0.1',
-          'rewritePort': XrayConfigBuilder.exitDnsPort,
-          'rules': [
-            {'action': 'direct'},
-          ],
-        });
-        expect(
-          dns['hosts']['dns.redirect'],
-          original['dns']['hosts']['dns.redirect'],
-        );
-        expect(dns['hosts']['fastly.redirect'], 'github.githubassets.com');
-        expect(
-          servers.any(
-            (s) =>
-                (s['domains'] as List?)?.contains(
-                  'full:github.githubassets.com',
-                ) ??
-                false,
-          ),
-          isTrue,
-        );
-        dump('serverless_domain_fronting_$exit', c);
-      }
+      final inbounds = (c['inbounds'] as List).cast<Map>();
+      expect(inbounds.map((i) => i['tag']), [
+        'tun',
+        'mixed-in',
+        'psiphon-in',
+        'tls-decrypt-h211',
+      ]);
+      final outTags = (c['outbounds'] as List).cast<Map>().map((o) => o['tag']).toList();
+      expect(outTags, containsAll(['exit', 'dns-out-exit', 'tls-repack-fastly', 'tls-repack-cf-dns', 'tls-repack-google-dns']));
+      expect(outTags, isNot(contains('tls-repack-google')));
+      expect(outTags, isNot(contains('tls-repack-meta')));
+      dump('serverless_domain_fronting_psiphon', c);
+    });
 
-      // Direct: the original as is.
-      final direct = (await builder(
+    test('Tor exit: opens Google, Fastly and Azure/Meta repack routes for snowflake-amp and meek', () async {
+      final b = await builder(
         {},
-        fronting,
-      ).build(ConnectionMode.serverless)).config;
-      final directRules = (direct['routing']['rules'] as List).cast<Map>();
-      expect(directRules.first, {'port': 53, 'outboundTag': 'dns-out'});
+        {
+          'connection': {'serverlessMode': 'domainFronting'},
+          'exit': {'node': 'tor'},
+        },
+      ).build(ConnectionMode.serverless);
+      expect(b.probeOutboundTag, 'exit');
+      final c = b.config;
+      final inbounds = (c['inbounds'] as List).cast<Map>();
+      expect(inbounds.map((i) => i['tag']), [
+        'tun',
+        'mixed-in',
+        'tor-in',
+        'tls-decrypt-h211',
+      ]);
+      final outTags = (c['outbounds'] as List).cast<Map>().map((o) => o['tag']).toList();
+      expect(outTags, containsAll(['exit', 'tls-repack-google', 'tls-repack-fastly', 'tls-repack-meta']));
       expect(
-        directRules.any(
-          (r) =>
-              r['outboundTag'] == 'direct' &&
-              (r['domain'] as List?)?.contains('geosite:private') == true,
+        XrayConfigBuilder.torBridgeFor(
+          ConnectionMode.serverless,
+          DeviceSettings.fromJson({
+            'connection': {'serverlessMode': 'domainFronting'},
+            'exit': {'node': 'tor'},
+          }),
+          Profile.fromJson({}),
         ),
-        isTrue,
-      );
-      expect(
-        directRules,
-        everyElement(
-          allOf(
-            isNot(containsPair('domain', <dynamic>[])),
-            isNot(containsPair('ip', <dynamic>[])),
-          ),
-        ),
+        'snowflake-amp',
       );
     });
 
-    test('Psiphon exit: limited to fronted meek, the protocol the fronting can carry', () {
-      DeviceSettings device(String mode, String exit) =>
-          DeviceSettings.fromJson({
-            'connection': {'serverlessMode': mode},
-            'exit': {'node': exit},
-          });
+    test('3-hop Domain Fronting -> Psiphon -> MASQUE / WARP / Proton (Chain)', () async {
+      final baseProfile = {
+        'masque': {
+          'transport': 'h2',
+          'endpoints': ['162.159.198.1:443'],
+          'account': {
+            'id': 'm1',
+            'token': 'tok',
+            'privateKey': 'priv',
+            'publicKey': 'pub',
+            'ipv4': '172.16.0.2',
+            'ipv6': '2606:4700:110::2/128',
+          },
+        },
+        'warp': {
+          'endpoints': ['162.159.192.1:2408'],
+          'account': {
+            'id': 'w1',
+            'token': 'tok',
+            'privateKey': 'priv',
+            'publicKey': 'pub',
+            'ipv4': '172.16.0.2',
+            'ipv6': '2606:4700:110::2/128',
+            'reserved': [1, 2, 3],
+          },
+        },
+        'chains': [
+          {
+            'id': 'proton1',
+            'name': 'Proton · NL-FREE#1',
+            'link': 'wireguard://cHJpdg==@192.0.2.50:51820?publickey=cHVi&address=10.2.0.2/32',
+          },
+        ],
+      };
+
+      for (final exitName in ['masque', 'warp', 'chain']) {
+        final b = await builder(
+          baseProfile,
+          {
+            'connection': {'serverlessMode': 'domainFronting'},
+            'exit': {'node': exitName},
+          },
+        ).build(ConnectionMode.serverless);
+        expect(b.probeOutboundTag, 'exit');
+        final c = b.config;
+        final inbounds = (c['inbounds'] as List).cast<Map>();
+        expect(inbounds.map((i) => i['tag']), contains('psiphon-in'));
+        final outbounds = (c['outbounds'] as List).cast<Map>();
+        final bridge = outbounds.firstWhere((o) => o['tag'] == 'psiphon-bridge');
+        expect(bridge['protocol'], 'socks');
+        expect(bridge['settings']['port'], XrayConfigBuilder.exitPort);
+        final exitOut = outbounds.firstWhere((o) => o['tag'] == 'exit');
+        expect(exitOut['streamSettings']['sockopt']['dialerProxy'], 'psiphon-bridge');
+        if (exitName == 'masque') expect(exitOut['protocol'], 'masque');
+        if (exitName == 'warp' || exitName == 'chain') expect(exitOut['protocol'], 'wireguard');
+      }
+    });
+
+    test('Serverless Packet + Proton (WireGuard) chains over TCP Fragment + UDP Noise proxy', () async {
+      final b = await builder(
+        {
+          'chains': [
+            {
+              'id': 'proton1',
+              'name': 'Proton · NL-FREE#1',
+              'link': 'wireguard://cHJpdg==@192.0.2.50:51820?publickey=cHVi&address=10.2.0.2/32',
+            },
+          ],
+        },
+        {
+          'connection': {'serverlessMode': 'packet'},
+          'exit': {'node': 'chain'},
+        },
+      ).build(ConnectionMode.serverless);
+      final outbounds = (b.config['outbounds'] as List).cast<Map>();
+      final exitOut = outbounds.firstWhere((o) => o['tag'] == 'exit');
+      expect(exitOut['protocol'], 'wireguard');
+      expect(exitOut['streamSettings']['sockopt']['dialerProxy'], 'exit-dialer');
+      final proxyOut = outbounds.firstWhere((o) => o['tag'] == 'proxy');
+      expect(proxyOut['streamSettings']['finalmask']['udp'], isNotEmpty);
+      expect(proxyOut['streamSettings']['finalmask']['tcp'], isNotEmpty);
+    });
+
+    test('Psiphon exit config covers direct Psiphon and 3-hop MASQUE/WARP/Chain', () {
+      DeviceSettings device(String mode, String exit) => DeviceSettings.fromJson({
+        'connection': {'serverlessMode': mode},
+        'exit': {'node': exit},
+      });
+      const expected = {
+        'LimitTunnelProtocols': ['FRONTED-MEEK-OSSH', 'FRONTED-MEEK-HTTP-OSSH'],
+        'DisableTactics': true,
+      };
       expect(
         XrayConfigBuilder.psiphonConfigFor(
           ConnectionMode.serverless,
           device('domainFronting', 'psiphon'),
         ),
-        {
-          'LimitTunnelProtocols': ['FRONTED-MEEK-OSSH'],
-        },
+        expected,
       );
       expect(
         XrayConfigBuilder.psiphonConfigFor(
           ConnectionMode.serverless,
-          device('fragment', 'psiphon'),
+          device('domainFronting', 'masque'),
+        ),
+        expected,
+      );
+      expect(
+        XrayConfigBuilder.psiphonConfigFor(
+          ConnectionMode.serverless,
+          device('domainFronting', 'warp'),
+        ),
+        expected,
+      );
+      expect(
+        XrayConfigBuilder.psiphonConfigFor(
+          ConnectionMode.serverless,
+          device('packet', 'psiphon'),
         ),
         isNull,
       );
@@ -1382,7 +1257,6 @@ void main() {
         ),
         isNull,
       );
-      // The Psiphon type: no limit, Psiphon picks (Conduit too, where its tactics enable it).
       expect(
         XrayConfigBuilder.psiphonConfigFor(
           ConnectionMode.psiphon,
@@ -1392,7 +1266,7 @@ void main() {
       );
     });
 
-    test('proxy mode drops the TUN inbound', () async {
+    test('proxy mode drops the TUN inbound cleanly', () async {
       final c = (await builder({}, {
         ...fronting,
         'appMode': 'proxy',
@@ -1402,7 +1276,7 @@ void main() {
         'tls-decrypt-h11',
         'tls-decrypt-h211',
       ]);
-    }, skip: 'Domain fronting currently fails to build in proxy mode.');
+    });
   });
 
   test(

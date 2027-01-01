@@ -595,12 +595,18 @@ class AppState extends ChangeNotifier {
   /// Domain Fronting's CA files (miliconfig-cert.crt / .key) are on this device.
   Future<bool> hasMitmCa() => VpnChannel.mitmCaExists();
 
-  /// Creates Domain Fronting's CA on first use, then opens Android's CA install. Returns where
-  /// miliconfig-cert.crt was saved (Android 11+), or null.
-  Future<String?> installMitmCa() async {
+  /// Ensures miliconfig-cert.crt / .key exist in app storage without triggering
+  /// system CA installation (used by Domain Fronting combined exits via SSL_CERT_FILE).
+  Future<void> ensureMitmCaFiles() async {
     if (!await VpnChannel.mitmCaExists()) {
       await VpnChannel.saveMitmCa(await Isolate.run(MitmCa.generate));
     }
+  }
+
+  /// Creates Domain Fronting's CA on first use, then opens Android's CA install. Returns where
+  /// miliconfig-cert.crt was saved (Android 11+), or null.
+  Future<String?> installMitmCa() async {
+    await ensureMitmCaFiles();
     return VpnChannel.installMitmCa();
   }
 
@@ -2345,21 +2351,34 @@ class AppState extends ChangeNotifier {
       }
       if (epoch != _connectEpoch) return;
       _activeEngine = 'xray';
-      // First WARP / MASQUE connection: register the account, which also gives its endpoints.
+      // First WARP / MASQUE connection (or Serverless exit via WARP / MASQUE):
+      // register the account, which also gives its endpoints.
       final warp = profile.warp, masque = profile.masque;
-      if (mode.isWarp && (warp.account == null || warp.endpoints.isEmpty)) {
+      final needsWarp =
+          mode.isWarp ||
+          (mode == ConnectionMode.serverless && exitNode == ExitNode.warp);
+      final needsMasque =
+          mode == ConnectionMode.masque ||
+          (mode == ConnectionMode.serverless && exitNode == ExitNode.masque);
+      if (needsWarp && (warp.account == null || warp.endpoints.isEmpty)) {
         await renewWarpAccount();
       }
-      if (mode == ConnectionMode.masque &&
-          (masque.account == null || masque.endpoints.isEmpty)) {
+      if (needsMasque && (masque.account == null || masque.endpoints.isEmpty)) {
         await renewMasqueAccount();
       }
       if (mode == ConnectionMode.serverless &&
-          serverlessMode == ServerlessMode.domainFronting &&
-          !await VpnChannel.mitmCaExists()) {
-        throw StateError(
-          'Install the MITM certificate first: Settings → Serverless.',
-        );
+          serverlessMode == ServerlessMode.domainFronting) {
+        if (exitNode == ExitNode.worker) {
+          if (!await VpnChannel.mitmCaExists()) {
+            throw StateError(
+              'Install the MITM certificate first: Settings → Serverless.',
+            );
+          }
+        } else {
+          // Combined exits (Psiphon, Tor, MASQUE, WARP, Chain) trust the internal
+          // CA automatically via SSL_CERT_FILE — no system CA install required.
+          await ensureMitmCaFiles();
+        }
       }
       if (epoch != _connectEpoch) return;
       await _start();
@@ -3113,13 +3132,23 @@ class AppState extends ChangeNotifier {
               ].where((name) => hasInbound('$name-in')).firstOrNull;
     // The Psiphon / Tor types are already named after their exit.
     final exitInRemark = exit != null && exitType == null;
+    final configToStart = build.probeOutboundTag == null
+        ? build.config
+        : {
+            ...build.config,
+            'miliProbeOutboundTag': build.probeOutboundTag,
+          };
     await VpnChannel.start(
-      config: build.config,
+      config: configToStart,
       // Shown after the app name in the notification header: "MiliConfig · Fragment · Psiphon".
       remark: [
         mode.label,
         if (exitInRemark)
-          XrayConfigBuilder.exitLabel(ExitNode.values.byName(exit)),
+          XrayConfigBuilder.exitLabel(
+            exitNode == ExitNode.masque || exitNode == ExitNode.warp
+                ? exitNode
+                : ExitNode.values.byName(exit),
+          ),
         if (proxyMode) 'Proxy',
       ].join(' · '),
       perAppMode: device.perAppMode.name,
@@ -3130,10 +3159,14 @@ class AppState extends ChangeNotifier {
       exit: exit,
       exitDirect: exitType != null,
       exitRegion: dnsMode ? '' : device.exitRegion,
-      torBridge: mode == ConnectionMode.tor ? device.torBridge : null,
+      torBridge: XrayConfigBuilder.torBridgeFor(mode, device, profile),
       torCustomBridges: profile.tor.bridges,
       psiphonConfig: exit == 'psiphon'
-          ? XrayConfigBuilder.psiphonConfigFor(mode, device)
+          ? XrayConfigBuilder.psiphonConfigFor(
+              mode,
+              device,
+              chains: profile.chains,
+            )
           : null,
       browserDialer:
           mode == ConnectionMode.worker &&

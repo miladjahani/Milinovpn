@@ -4,7 +4,6 @@ import 'dart:math';
 
 import '../models/settings.dart';
 import 'chain_proxy.dart';
-import 'domain_fronting_v23.dart';
 import 'masque.dart';
 import 'proxy_uri.dart';
 import 'public_dns.dart';
@@ -116,7 +115,8 @@ enum ServerlessMode {
 
 class XrayBuild {
   final Map<String, dynamic> config;
-  const XrayBuild(this.config);
+  final String? probeOutboundTag;
+  const XrayBuild(this.config, {this.probeOutboundTag});
 }
 
 typedef HostResolver = Future<List<String>> Function(
@@ -276,11 +276,23 @@ class XrayConfigBuilder {
   ConnectionMode _mode = ConnectionMode.worker;
   bool _isAetherBuild = false;
 
-  /// Domain Fronting's config, parsed while building it.
-  Map<String, dynamic>? _v23;
+  /// Domain Fronting with any exit (Psiphon, Tor, or 3-hop Psiphon -> MASQUE/WARP/Chain).
+  bool get _isDomainFronting =>
+      _mode == ConnectionMode.serverless &&
+      serverlessModeOf(device) == ServerlessMode.domainFronting;
 
-  /// Domain Fronting with a Psiphon / Tor exit: the regular config, the exit's connections fronted.
-  bool get _frontedExit => _v23 != null && _chainedExit;
+  /// 3-hop near-national-internet chain: Domain Fronting -> Psiphon -> MASQUE / WARP / Chain.
+  bool get _isFrontedThreeHop =>
+      _isDomainFronting &&
+      (_exit == ExitNode.masque ||
+          _exit == ExitNode.warp ||
+          _exit == ExitNode.chain);
+
+  bool get _isServerlessTunnelExit =>
+      _mode == ConnectionMode.serverless &&
+      (_exit == ExitNode.masque || _exit == ExitNode.warp);
+
+  bool get _frontedExit => _isDomainFronting && _hasExit;
 
   /// Anti-sanction DNS and rules: only with WARP / MASQUE / Serverless and the Default exit node
   /// (with Psiphon, Tor or a chain proxy those sites go through the exit like everything else).
@@ -308,9 +320,11 @@ class XrayConfigBuilder {
     return endpoints;
   }
 
-  /// The exit node used with [mode] (chosen per connection type): Serverless has no chain
-  /// proxy, the Psiphon and Tor types always exit through Psiphon / Tor, and without a chain
-  /// proxy [mode] can carry ([chainFor]) there's no chain exit either.
+  /// The exit node used with [mode] (chosen per connection type):
+  /// - Psiphon / Tor types always exit through Psiphon / Tor.
+  /// - Serverless DNS always exits direct (`worker`).
+  /// - Serverless Packet & Domain Fronting support Direct, Psiphon, Tor, MASQUE, WARP, and Chain.
+  /// - Non-serverless modes ignore MASQUE/WARP exit nodes and fall back to `worker`.
   static ExitNode exitFor(
     ConnectionMode mode,
     DeviceSettings device,
@@ -324,14 +338,12 @@ class XrayConfigBuilder {
       return ExitNode.worker;
     }
     final node = device.exitNodeFor(mode.name);
-    if (mode == ConnectionMode.serverless &&
-        serverlessModeOf(device) == ServerlessMode.domainFronting &&
-        node == ExitNode.tor) {
+    if (mode != ConnectionMode.serverless &&
+        (node == ExitNode.masque || node == ExitNode.warp)) {
       return ExitNode.worker;
     }
     if (node == ExitNode.chain &&
-        (mode == ConnectionMode.serverless ||
-            exitChainFor(mode, device, chains, primaryNode: primaryNode) == null)) {
+        exitChainFor(mode, device, chains, primaryNode: primaryNode) == null) {
       return ExitNode.worker;
     }
     return node;
@@ -393,15 +405,42 @@ class XrayConfigBuilder {
   /// (Conduit's too, where they enable it; not as an exit, which dials through an upstream proxy).
   static Map<String, dynamic>? psiphonConfigFor(
     ConnectionMode mode,
+    DeviceSettings device, {
+    List<ChainProxy> chains = const [],
+  }) {
+    if (mode != ConnectionMode.serverless ||
+        serverlessModeOf(device) != ServerlessMode.domainFronting) {
+      return null;
+    }
+    final exit = exitFor(mode, device, chains);
+    if (exit == ExitNode.psiphon ||
+        exit == ExitNode.masque ||
+        exit == ExitNode.warp ||
+        exit == ExitNode.chain) {
+      return const {
+        'LimitTunnelProtocols': ['FRONTED-MEEK-OSSH', 'FRONTED-MEEK-HTTP-OSSH'],
+        'DisableTactics': true,
+      };
+    }
+    return null;
+  }
+
+  /// Tor bridge transport to pass to TorExit / WindowsTor.
+  /// Standalone Tor uses `device.torBridge`; Domain Fronting + Tor uses the configured
+  /// CDN-fronted bridge (`snowflake-amp` or `meek`) over `tor-in`.
+  static String? torBridgeFor(
+    ConnectionMode mode,
     DeviceSettings device,
-  ) =>
-      mode == ConnectionMode.serverless &&
-          serverlessModeOf(device) == ServerlessMode.domainFronting &&
-          exitFor(mode, device, const []) == ExitNode.psiphon
-      ? const {
-          'LimitTunnelProtocols': ['FRONTED-MEEK-OSSH'],
-        }
-      : null;
+    Profile profile,
+  ) {
+    if (mode == ConnectionMode.tor) return device.torBridge;
+    if (mode == ConnectionMode.serverless &&
+        serverlessModeOf(device) == ServerlessMode.domainFronting &&
+        exitFor(mode, device, profile.chains) == ExitNode.tor) {
+      return profile.serverless.fronting.torBridge;
+    }
+    return null;
+  }
 
   static MasqueVariant masqueVariantOf(DeviceSettings device) =>
       MasqueVariant.values.asNameMap()[device.masqueVariant] ??
@@ -422,17 +461,24 @@ class XrayConfigBuilder {
   /// tor-in inbound, and the exit outbound leads to it.
   bool get _chainedExit => _isExitProcess && !_exitType;
 
-  /// Traffic leaves through the exit outbound: an exit process behind the connection, or the
-  /// chain proxy.
-  bool get _hasExit => _chainedExit || _exit == ExitNode.chain;
+  /// Traffic leaves through the exit outbound: an exit process behind the connection, the
+  /// chain proxy, or a Serverless-chained MASQUE / WARP exit.
+  bool get _hasExit =>
+      _chainedExit || _exit == ExitNode.chain || _isServerlessTunnelExit;
 
   /// Where the exit's own connections enter routing, to go through the connection: the exit
-  /// process's inbound (psiphon-in / tor-in), or chain-in, the chain proxy's loopback.
-  String get _exitInbound => '${_exit.name}-in';
+  /// process's inbound (psiphon-in / tor-in), or chain-in / masque-in / warp-in loopback.
+  String get _exitInbound =>
+      _isFrontedThreeHop ? 'psiphon-in' : '${_exit.name}-in';
 
   /// Exit name shown in the notification.
-  static String exitLabel(ExitNode node) =>
-      node == ExitNode.tor ? 'Tor' : 'Psiphon';
+  static String exitLabel(ExitNode node) => switch (node) {
+    ExitNode.tor => 'Tor',
+    ExitNode.masque => 'MASQUE',
+    ExitNode.warp => 'WARP',
+    ExitNode.chain => 'Chain',
+    _ => 'Psiphon',
+  };
 
   GeneralSettings get _general => profile.general;
   VlessSettings get _vless => profile.vless;
@@ -914,9 +960,81 @@ class XrayConfigBuilder {
 
   static String _endpointHost(String endpoint) => Uri.http(endpoint).host;
 
+  Map<String, dynamic> _withDialerProxy(
+    Map<String, dynamic> outbound,
+    String dialerTag,
+  ) {
+    final copy = Map<String, dynamic>.from(outbound);
+    final stream = Map<String, dynamic>.from(
+      (copy['streamSettings'] as Map<String, dynamic>?) ?? const {},
+    );
+    final sockopt = Map<String, dynamic>.from(
+      (stream['sockopt'] as Map<String, dynamic>?) ?? const {},
+    );
+    sockopt['dialerProxy'] = dialerTag;
+    stream['sockopt'] = sockopt;
+    copy['streamSettings'] = stream;
+    return copy;
+  }
+
+  /// Builds the exit outbound(s) when Serverless Packet exits via Chain (incl. Proton),
+  /// MASQUE, or WARP, dialed through `exit-dialer` -> `proxy` (TCP Fragment + UDP Noise).
+  List<Map<String, dynamic>> _serverlessPacketExitOutbounds() {
+    if (_exit == ExitNode.chain) return _chainOutbounds();
+    if (_exit == ExitNode.masque) {
+      final account = _masque.account;
+      if (account == null) {
+        throw StateError(
+          'No MASQUE account yet. Register it in Settings → MASQUE.',
+        );
+      }
+      final endpoints = _masqueEndpoints();
+      final h3 = _masque.transport == 'h3';
+      final outbound = _withDialerProxy(
+        _retag(_masqueOutbound(account, endpoints.first, h3: h3), 'exit'),
+        'exit-dialer',
+      );
+      return [
+        outbound,
+        {
+          'protocol': 'loopback',
+          'settings': {'inboundTag': _exitInbound},
+          'tag': 'exit-dialer',
+        },
+      ];
+    }
+    if (_exit == ExitNode.warp) {
+      final account = _warp.account;
+      if (account == null) {
+        throw StateError(
+          'No WARP account yet. Register it in Settings → WARP.',
+        );
+      }
+      final endpoints = _warpEndpoints();
+      final outbound = _withDialerProxy(
+        _retag(
+          _warpOutbound(account, endpoints.first, obfuscation: false),
+          'exit',
+        ),
+        'exit-dialer',
+      );
+      return [
+        outbound,
+        {
+          'protocol': 'loopback',
+          'settings': {'inboundTag': _exitInbound},
+          'tag': 'exit-dialer',
+        },
+      ];
+    }
+    return const [];
+  }
+
   Future<XrayBuild> _buildServerlessPacket() async {
+    final exitOutbounds = _serverlessPacketExitOutbounds();
     final config = await _buildConfig(
       outbounds: [
+        ...exitOutbounds,
         _freedomOutbound('proxy', isFragment: true, isUdpNoise: true),
       ],
       isBalancer: false,
@@ -972,160 +1090,457 @@ class XrayConfigBuilder {
     return XrayBuild(config);
   }
 
-  /// patterniha's config ([domainFrontingV23]) as is, with the app's TUN and mixed inbounds
-  /// (sniffing like its mixed-in), log level and traffic stats. Its TLS-decrypting inbounds
-  /// read the CA from miliconfig-cert.crt / miliconfig-cert.key in Xray's certificate location.
-  ///
-  /// With a Psiphon / Tor exit, the fronting only connects the exit: the config is the regular
-  /// one with that exit (your traffic follows the routing settings into it, never decrypted),
-  /// plus v23's decrypting inbounds and fronting outbounds for the exit's own connections, and
-  /// v23's fronted DoH as the remote DNS (see [_frontingRules], [_buildDns]).
+  /// Modular Domain Fronting builder (upgraded from BPB-VPN v1.4.1 for near-national-internet):
+  /// - Dual parallel Fake-SNI H2C DNS (`cf-dns` + `google-dns`) so single-DNS blocks fail over cleanly.
+  /// - Editable CDN front hosts (`fastlyFront`, `googleFront`, `metaFront`) + optional `fragmentTls`.
+  /// - Supports all 6 exits:
+  ///   1. Direct (`worker`): full MITM for Google/YouTube/Fastly/Meta (needs system CA).
+  ///   2. Psiphon (`psiphon`): `psiphon-in` -> Fastly repack (auto CA via SSL_CERT_FILE).
+  ///   3. Tor (`tor`): `tor-in` -> Google + Fastly + Meta repack for `snowflake-amp` / `meek`.
+  ///   4. MASQUE (`masque`): 3-hop `Domain Fronting -> Psiphon (psiphon-bridge) -> MASQUE`.
+  ///   5. WARP (`warp`): 3-hop `Domain Fronting -> Psiphon (psiphon-bridge) -> WARP`.
+  ///   6. Chain / Proton (`chain`): 3-hop `Domain Fronting -> Psiphon (psiphon-bridge) -> Chain`.
   Future<XrayBuild> _buildDomainFronting() async {
-    final config = _v23 = jsonDecode(domainFrontingV23) as Map<String, dynamic>;
+    const h11Tag = 'tls-decrypt-h11';
+    const h211Tag = 'tls-decrypt-h211';
+    const h11Port = 11666;
+    const h211Port = 11777;
+    const cfH2c = 'cf-dns';
+    const googleH2c = 'google-dns';
+    const mitm = 'fromMitM';
+    const googlevideo = 'domain:googlevideo.com';
+    const fastlyDomains = [
+      'geosite:fastly',
+      'geosite:reddit',
+      'geosite:cnn',
+      'domain:buzzfeed.com',
+    ];
+    const certificates = [
+      {
+        'usage': 'issue',
+        'certificateFile': 'miliconfig-cert.crt',
+        'keyFile': 'miliconfig-cert.key',
+      },
+    ];
 
+    final fronting = _serverless.fronting;
+    final fastlyFront = fronting.fastlyFront.trim().isEmpty
+        ? DomainFrontingSettings.defaultFastlyFront
+        : fronting.fastlyFront.trim();
+    final googleFront = fronting.googleFront.trim().isEmpty
+        ? DomainFrontingSettings.defaultGoogleFront
+        : fronting.googleFront.trim();
+    final metaFront = fronting.metaFront.trim().isEmpty
+        ? DomainFrontingSettings.defaultMetaFront
+        : fronting.metaFront.trim();
+
+    final hasExit = _hasExit;
+    final isTorExit = _exit == ExitNode.tor;
+    final isThreeHop = _isFrontedThreeHop;
+    final exitOnly = hasExit ? <String>[_exitInbound] : null;
     final geo = _geoAssets();
     final routing = profile.routing;
-    final List<String> bypassDomain = [];
-    final List<String> bypassGeosite = [];
-    final List<String> bypassIp = [];
-    final List<String> blockDomain = [];
-    final List<String> blockIp = [];
 
-    for (final g in geo.where((g) => g.isBlock)) {
-      blockDomain.add(g.geosite);
-      if (g.geoip != null) blockIp.add(g.geoip!);
-    }
-    for (final d in routing.block.domains) {
-      blockDomain.add('domain:$d');
-    }
-    for (final i in routing.block.ips) {
-      blockIp.add(i);
-    }
+    final blockDomain = [
+      ...geo.where((g) => g.isBlock).map((g) => g.geosite),
+      ...routing.block.domains.map((d) => 'domain:$d'),
+    ];
+    final blockIp = [
+      ...geo.where((g) => g.isBlock && g.geoip != null).map((g) => g.geoip!),
+      ...routing.block.ips,
+    ];
+    final bypassDomain = routing.bypass.domains.map((d) => 'domain:$d').toList();
+    final totalBypass = [
+      ...geo.where((g) => !g.isBlock).map((g) => g.geosite),
+      ...bypassDomain,
+    ];
+    final bypassIp = [
+      ...geo.where((g) => !g.isBlock && g.geoip != null).map((g) => g.geoip!),
+      ...routing.bypass.ips,
+    ];
 
-    for (final g in geo.where((g) => !g.isBlock)) {
-      bypassGeosite.add(g.geosite);
-      if (g.geoip != null) bypassIp.add(g.geoip!);
-      final server = _dnsServer(
-        'localhost',
-        domains: [g.geosite],
-        expectIPs: g.geoip != null ? [g.geoip!] : null,
-        finalQuery: true,
-      );
-      config['dns']['servers'].add(server);
-    }
-    for (final d in routing.bypass.domains) {
-      bypassDomain.add('domain:$d');
-    }
-    for (final i in routing.bypass.ips) {
-      bypassIp.add(i);
-    }
-    final totalBypass = [...bypassGeosite, ...bypassDomain];
+    final dnsDomains = <String>[
+      'full:$fastlyFront',
+      if (isTorExit) 'full:$googleFront',
+      if (isTorExit) 'full:$metaFront',
+      ...bypassDomain,
+    ];
+    final hasFakeDns = _general.enableFakeDns;
 
-    final dnsServers = (config['dns']['servers'] as List)
-        .cast<Map<String, dynamic>>();
-    final localServer = dnsServers.firstWhere((s) => s['tag'] == 'local-dns');
-    (localServer['domains'] as List).addAll(bypassDomain);
-    final fakeServer = dnsServers.firstWhere((s) => s['tag'] == 'fake-dns');
-    (fakeServer['domains'] as List).addAll(bypassDomain);
+    Map<String, dynamic> dfSockopt() => {
+      'domainStrategy': 'ForceIP',
+      'happyEyeballs': {
+        'tryDelayMs': 300,
+        'prioritizeIPv6': _general.preferIpv6,
+        'interleave': 2,
+        'maxConcurrentTry': 20,
+      },
+    };
 
+    Map<String, dynamic> dfDirect(
+      String tag, {
+      String? redirect,
+      Map<String, dynamic>? streamSettings,
+    }) => {
+      'tag': tag,
+      'protocol': 'direct',
+      if (redirect != null) 'settings': {'redirect': redirect},
+      if (streamSettings != null) 'streamSettings': streamSettings,
+    };
+
+    Map<String, dynamic> dfRepack(
+      String tag, {
+      required String serverName,
+      String? redirect,
+      String verifyName = mitm,
+      String alpn = mitm,
+    }) => dfDirect(
+      tag,
+      redirect: redirect,
+      streamSettings: {
+        'security': 'tls',
+        'tlsSettings': {
+          'serverName': serverName,
+          'verifyPeerCertByName': verifyName,
+          'alpn': [alpn],
+          'fingerprint': 'chrome',
+        },
+        'sockopt': dfSockopt(),
+        if (fronting.fragmentTls)
+          'finalmask': _finalMask(fragment: true, fragments: _serverless.fragments),
+      },
+    );
+
+    final destOverride = ['http', 'tls', 'quic', if (hasFakeDns) 'fakedns'];
     final sniffing = {
       'enabled': true,
-      'destOverride': ['http', 'tls', 'fakedns'],
+      'destOverride': destOverride,
       'routeOnly': true,
     };
-    final localInbounds = _localInbounds(sniffing);
-    final tun = localInbounds.length > 1 ? localInbounds.first : null;
-    final mixedIn = localInbounds.last;
-    final inbounds = (config['inbounds'] as List).cast<Map<String, dynamic>>();
-    if (tun != null) inbounds.insert(0, tun);
-
-    final outbounds = (config['outbounds'] as List)
-        .cast<Map<String, dynamic>>();
-    final dnsOutbound = _dnsOutbound(
-      'dns-out',
-      false,
-      blocked: _chainedExit ? null : blockDomain,
-    );
-    outbounds.add(dnsOutbound);
-
-    var routingRules = (config['routing']['rules'] as List)
-        .cast<Map<String, dynamic>>();
-
-    for (final rule in routingRules.toList()) {
-      final inboundTags = rule['inboundTag'] as List?;
-      if (inboundTags != null && inboundTags.isEmpty) {
-        if (_chainedExit) {
-          rule['inboundTag'] = [_exitInbound];
-        } else {
-          rule.remove('inboundTag');
-        }
-      }
-
-      switch (rule['ruleTag']) {
-        case 'block-domain':
-          if (blockDomain.isNotEmpty && !_chainedExit) {
-            rule['domain'] = blockDomain;
-          } else {
-            routingRules.remove(rule);
-          }
-
-        case 'bypass-domain':
-          if (!_chainedExit) {
-            rule['domain'] = ['geosite:private', ...totalBypass];
-          } else {
-            routingRules.remove(rule);
-          }
-
-        case 'block-ip':
-          rule['ip'] = [
-            '10.10.34.34/24',
-            '2001:4188:2:600:10:10:34:34/112',
-            if (!_chainedExit) ...blockIp,
-          ];
-
-        case 'bypass-ip':
-          if (!_chainedExit) {
-            rule['ip'] = ['geoip:private', ...bypassIp];
-          } else {
-            routingRules.remove(rule);
-          }
-      }
-    }
-
-    if (_chainedExit) {
-      final exitIn = inbounds.firstWhere(
-        (inbound) => inbound['tag'] == 'mixed-in',
-      );
-      exitIn['port'] = 10828;
-      exitIn['tag'] = _exitInbound;
-      inbounds.insert(1, mixedIn);
-
-      final exitOutbounds = [
+    final local = _localInbounds(sniffing);
+    final tun = local.length > 1 ? local.first : null;
+    final inbounds = <Map<String, dynamic>>[
+      if (tun != null) tun,
+      {
+        'tag': hasExit ? _exitInbound : 'mixed-in',
+        'listen': '127.0.0.1',
+        'port': hasExit ? exitUpstreamPort : localProxyPort,
+        'protocol': 'mixed',
+        'sniffing': sniffing,
+        'settings': {'udp': true, 'ip': '127.0.0.1'},
+      },
+      if (!hasExit)
         {
+          'port': h11Port,
+          'tag': h11Tag,
+          'protocol': 'tunnel',
+          'settings': {
+            'network': 'tcp',
+            'port': 443,
+            'followRedirect': true,
+          },
+          'streamSettings': {
+            'security': 'tls',
+            'tlsSettings': {
+              'alpn': ['http/1.1'],
+              'certificates': certificates,
+            },
+          },
+        },
+      {
+        'port': h211Port,
+        'tag': h211Tag,
+        'protocol': 'tunnel',
+        'settings': {
+          'network': 'tcp',
+          'port': 443,
+          'followRedirect': true,
+        },
+        'streamSettings': {
+          'security': 'tls',
+          'tlsSettings': {
+            'alpn': ['h2', 'http/1.1'],
+            'certificates': certificates,
+          },
+        },
+      },
+    ];
+    if (hasExit) inbounds.insert(tun != null ? 1 : 0, local.last);
+
+    // Build exit outbound(s): direct Psiphon/Tor SOCKS5, or 3-hop Psiphon -> MASQUE/WARP/Chain.
+    final exitOutbounds = <Map<String, dynamic>>[];
+    if (hasExit) {
+      if (isThreeHop) {
+        const bridgeTag = 'psiphon-bridge';
+        late final Map<String, dynamic> finalExit;
+        if (_exit == ExitNode.masque) {
+          final account = _masque.account;
+          if (account == null) {
+            throw StateError(
+              'No MASQUE account yet. Register it in Settings → MASQUE.',
+            );
+          }
+          final endpoints = _masqueEndpoints();
+          final h3 = _masque.transport == 'h3';
+          finalExit = _withDialerProxy(
+            _retag(_masqueOutbound(account, endpoints.first, h3: h3), 'exit'),
+            bridgeTag,
+          );
+        } else if (_exit == ExitNode.warp) {
+          final account = _warp.account;
+          if (account == null) {
+            throw StateError(
+              'No WARP account yet. Register it in Settings → WARP.',
+            );
+          }
+          final endpoints = _warpEndpoints();
+          finalExit = _withDialerProxy(
+            _retag(
+              _warpOutbound(account, endpoints.first, obfuscation: false),
+              'exit',
+            ),
+            bridgeTag,
+          );
+        } else {
+          final chain = exitChainFor(_mode, device, profile.chains);
+          if (chain == null) {
+            throw StateError('Add a chain proxy in Settings → Chain proxies first.');
+          }
+          finalExit = _withDialerProxy(
+            _chainOutboundFor(chain, tag: 'exit', direct: false),
+            bridgeTag,
+          );
+        }
+        exitOutbounds.addAll([
+          finalExit,
+          {
+            'tag': bridgeTag,
+            'protocol': 'socks',
+            'settings': {'address': '127.0.0.1', 'port': exitPort},
+          },
+        ]);
+      } else {
+        exitOutbounds.add({
           'tag': 'exit',
           'protocol': 'socks',
           'settings': {'address': '127.0.0.1', 'port': exitPort},
-        },
+        });
+      }
+      exitOutbounds.add(
         _dnsOutbound(
           'dns-out-exit',
           true,
           blocked: blockDomain,
           bypassed: totalBypass,
         ),
-      ];
-      outbounds.insertAll(0, exitOutbounds);
-
-      final customRules = _buildRoutingRules(
-        isBalancer: false,
-        isServerlessPacket: false,
-        isServerlessDns: false,
-        isWarp: false,
-        dnsOutbound: 'dns-out-exit',
       );
-      config['routing']['rules'] = [...routingRules, ...customRules];
     }
 
-    return XrayBuild(_clean(config));
+    final cfDnsCfg = fakeSniServers['cloudflare']!;
+    final googleDnsCfg = fakeSniServers['google']!;
+    final outbounds = <Map<String, dynamic>>[
+      {'tag': 'block', 'protocol': 'block'},
+      ...exitOutbounds,
+      dfDirect('direct', streamSettings: {'sockopt': dfSockopt()}),
+      if (!hasExit) dfDirect('redirect-out-h11', redirect: '127.0.0.1:$h11Port'),
+      dfDirect('redirect-out-h211', redirect: '127.0.0.1:$h211Port'),
+      dfRepack(
+        'tls-repack-cf-dns',
+        serverName: googleFront,
+        redirect: 'dns.redirect.cf:443',
+        verifyName: cfDnsCfg['sni'] as String,
+        alpn: 'h2',
+      ),
+      dfRepack(
+        'tls-repack-google-dns',
+        serverName: googleFront,
+        redirect: 'dns.redirect.google:443',
+        verifyName: googleDnsCfg['sni'] as String,
+        alpn: 'h2',
+      ),
+      if (!hasExit || isTorExit)
+        dfRepack(
+          'tls-repack-google',
+          serverName: googleFront,
+          verifyName: '$mitm,$googleFront',
+        ),
+      dfRepack(
+        'tls-repack-fastly',
+        serverName: fastlyFront,
+        verifyName: '$mitm,$fastlyFront',
+        redirect: '$fastlyFront:443',
+      ),
+      if (!hasExit || isTorExit)
+        dfRepack(
+          'tls-repack-meta',
+          serverName: metaFront,
+          verifyName: '$mitm,$metaFront',
+        ),
+      _dnsOutbound(
+        'dns-out',
+        false,
+        blocked: hasExit ? null : blockDomain,
+      ),
+    ];
+
+    final rules = <Map<String, dynamic>>[
+      {
+        if (exitOnly != null) 'inboundTag': exitOnly,
+        'port': 53,
+        'outboundTag': 'dns-out',
+      },
+      {
+        'inboundTag': [cfH2c],
+        'outboundTag': 'tls-repack-cf-dns',
+      },
+      {
+        'inboundTag': [googleH2c],
+        'outboundTag': 'tls-repack-google-dns',
+      },
+      if (blockDomain.isNotEmpty && !hasExit)
+        {'domain': blockDomain, 'outboundTag': 'block'},
+      if (!hasExit)
+        {
+          'domain': ['geosite:private', ...totalBypass],
+          'outboundTag': 'direct',
+        },
+      if (!hasExit)
+        {
+          'inboundTag': [h11Tag],
+          'outboundTag': 'tls-repack-google',
+        },
+      if (!hasExit || isTorExit)
+        {
+          'inboundTag': [h211Tag],
+          'domain': ['geosite:google', 'domain:ampproject.org', 'domain:gstatic.com'],
+          'outboundTag': 'tls-repack-google',
+        },
+      {
+        'inboundTag': [h211Tag],
+        if (!hasExit || isTorExit) 'domain': fastlyDomains,
+        'outboundTag': 'tls-repack-fastly',
+      },
+      if (!hasExit || isTorExit)
+        {
+          'inboundTag': [h211Tag],
+          'domain': ['geosite:meta', 'domain:azureedge.net', 'domain:aspnetcdn.com'],
+          'outboundTag': 'tls-repack-meta',
+        },
+      if (!hasExit || isTorExit)
+        {
+          'inboundTag': [h211Tag],
+          'ip': ['geoip:fastly'],
+          'outboundTag': 'tls-repack-fastly',
+        },
+      if (!hasExit)
+        {
+          'inboundTag': [h211Tag],
+          'outboundTag': 'block',
+        },
+      if (isTorExit)
+        {
+          'inboundTag': [h211Tag],
+          'outboundTag': 'tls-repack-fastly',
+        },
+      if (!hasExit)
+        {
+          if (exitOnly != null) 'inboundTag': exitOnly,
+          'network': 'tcp',
+          'port': 443,
+          'domain': [googlevideo],
+          'outboundTag': 'redirect-out-h11',
+        },
+      {
+        if (exitOnly != null) 'inboundTag': exitOnly,
+        'network': 'tcp',
+        'port': 443,
+        'domain': [
+          if (!hasExit || isTorExit) 'geosite:google',
+          if (isTorExit) 'domain:ampproject.org',
+          if (!hasExit || isTorExit) 'geosite:meta',
+          if (isTorExit) 'domain:azureedge.net',
+          if (isTorExit) 'domain:aspnetcdn.com',
+          ...fastlyDomains,
+        ],
+        'outboundTag': 'redirect-out-h211',
+      },
+      {
+        if (exitOnly != null) 'inboundTag': exitOnly,
+        'ip': [
+          '10.10.34.0/24',
+          '2001:4188:2:600:10:10:34:0/112',
+          if (!hasExit) ...blockIp,
+        ],
+        'outboundTag': 'block',
+      },
+      if (!hasExit)
+        {
+          'ip': ['geoip:private', ...bypassIp],
+          'outboundTag': 'direct',
+        },
+      {
+        if (exitOnly != null) 'inboundTag': exitOnly,
+        'network': 'tcp',
+        'port': 443,
+        'ip': ['geoip:fastly'],
+        'outboundTag': 'redirect-out-h211',
+      },
+      {
+        if (exitOnly != null) 'inboundTag': exitOnly,
+        'ip': ['0.0.0.0/0', '::/0'],
+        'outboundTag': 'direct',
+      },
+      if (hasExit)
+        ..._buildRoutingRules(
+          isBalancer: false,
+          isServerlessPacket: false,
+          isServerlessDns: false,
+          isWarp: false,
+          dnsOutbound: 'dns-out-exit',
+        ),
+    ];
+
+    final config = <String, dynamic>{
+      'log': {'loglevel': 'warning', 'dnsLog': false},
+      'dns': {
+        'hosts': {
+          'dns.redirect.cf': cfDnsCfg['bootstraps'],
+          'dns.redirect.google': googleDnsCfg['bootstraps'],
+        },
+        'servers': [
+          if (hasFakeDns)
+            {'tag': 'fake-dns', 'address': 'fakedns', 'domains': dnsDomains},
+          {'tag': cfH2c, 'address': 'h2c://1.1.1.1/dns-query'},
+          {'tag': googleH2c, 'address': 'h2c://8.8.8.8/dns-query'},
+          {
+            'tag': 'local-dns',
+            'address': 'localhost',
+            'domains': dnsDomains,
+            'skipFallback': true,
+          },
+          for (final g in geo.where((g) => !g.isBlock))
+            _dnsServer(
+              'localhost',
+              domains: [g.geosite],
+              expectIPs: g.geoip != null ? [g.geoip!] : null,
+              skipFallback: true,
+            ),
+        ],
+        'queryStrategy': 'UseSystem',
+        'serveStale': true,
+      },
+      'inbounds': inbounds,
+      'outbounds': outbounds,
+      'routing': {'domainStrategy': 'IPIfNonMatch', 'rules': rules},
+      'policy': {
+        'levels': {
+          '0': {'handshake': 8},
+        },
+      },
+    };
+
+    final probeOutbound = hasExit ? 'exit' : 'direct';
+    return XrayBuild(_clean(config), probeOutboundTag: probeOutbound);
   }
 
   /// Psiphon / Tor type: the proxy is a socks outbound to the exit process, which connects to
@@ -1590,6 +2005,7 @@ class XrayConfigBuilder {
     }
 
     final outTag = isBalancer ? 'all-proxies' : 'proxy';
+    final frontedListeners = _frontedExit ? const ['tun', 'mixed-in'] : null;
 
     // Through the connection itself: the remote DNS over VLESS / WARP (also with a Psiphon / Tor
     // exit, like MiliConfig with a chain proxy, since the connection is up first), and Psiphon / Tor
@@ -1612,7 +2028,7 @@ class XrayConfigBuilder {
     // BitTorrent direct, matched by Xray's sniffers (TCP and uTP, whatever destOverride is), and
     // before the UDP block so its UDP (uTP, DHT) goes direct too.
     if (profile.routing.bypass.isOn('bittorrent')) {
-      add(protocol: ['bittorrent'], outbound: 'direct');
+      add(protocol: ['bittorrent'], outbound: 'direct', inboundTag: frontedListeners);
     }
 
     final geo = _geoAssets();
@@ -1622,7 +2038,9 @@ class XrayConfigBuilder {
       ...geo.where((g) => g.isBlock).map((g) => g.geosite),
       ...routing.block.domains.map((d) => 'domain:$d'),
     ];
-    if (blockDomains.isNotEmpty) add(domain: blockDomains, outbound: 'block');
+    if (blockDomains.isNotEmpty) {
+      add(domain: blockDomains, outbound: 'block', inboundTag: frontedListeners);
+    }
 
     final bypassDomains = [
       'geosite:private',
@@ -1637,22 +2055,22 @@ class XrayConfigBuilder {
       if (_antiSanction)
         ...routing.sanctionBypass.domains.map((d) => 'domain:$d'),
     ];
-    add(domain: bypassDomains, outbound: 'direct');
+    add(domain: bypassDomains, outbound: 'direct', inboundTag: frontedListeners);
 
     final blockIps = [
-      '10.10.34.34/24',
-      '2001:4188:2:600:10:10:34:34/112',
+      '10.10.34.0/24',
+      '2001:4188:2:600:10:10:34:0/112',
       ...geo.where((g) => g.isBlock && g.geoip != null).map((g) => g.geoip!),
       ...routing.block.ips,
     ];
-    add(ip: blockIps, outbound: 'block');
+    add(ip: blockIps, outbound: 'block', inboundTag: frontedListeners);
 
     final bypassIps = [
       'geoip:private',
       ...geo.where((g) => !g.isBlock && g.geoip != null).map((g) => g.geoip!),
       ...routing.bypass.ips,
     ];
-    add(ip: bypassIps, outbound: 'direct');
+    add(ip: bypassIps, outbound: 'direct', inboundTag: frontedListeners);
 
     if (_hasExit) rules.insertAll(0, exitWorkerlessRules);
     // The worker and Tor only carry TCP (the worker also DNS); refuse other UDP so apps fall
@@ -1665,18 +2083,23 @@ class XrayConfigBuilder {
             !isWarp &&
             _mode != ConnectionMode.node &&
             _exit != ExitNode.psiphon &&
-            _exit != ExitNode.chain);
+            _exit != ExitNode.chain &&
+            _exit != ExitNode.masque &&
+            _exit != ExitNode.warp);
     if (tcpOnly) {
-      add(network: 'udp', outbound: 'block');
+      add(network: 'udp', outbound: 'block', inboundTag: frontedListeners);
     } else if (profile.routing.block.isOn('quic')) {
-      add(port: 443, network: 'udp', outbound: 'block');
+      add(port: 443, network: 'udp', outbound: 'block', inboundTag: frontedListeners);
     }
 
-    final domainStrategy = profile.routing.domainStrategy.xray;
+    final domainStrategy = _frontedExit
+        ? 'IPIfNonMatch'
+        : profile.routing.domainStrategy.xray;
     final network = tcpOnly ? 'tcp' : 'tcp,udp';
     final outbound = _hasExit ? 'exit' : outTag;
 
     add(
+      inboundTag: frontedListeners,
       ip: domainStrategy == 'AsIs' ? null : ['0.0.0.0/0', '::/0'],
       network: domainStrategy == 'AsIs' ? network : null,
       outbound: outbound,

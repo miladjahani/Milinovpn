@@ -74,7 +74,15 @@ object ExitProcess {
     ) {
         stop()
         synchronized(stateLock) { stopFlag = false }
-        val p = ProcessBuilder(command).directory(workDir).redirectErrorStream(false).start()
+        val pb = ProcessBuilder(command).directory(workDir).redirectErrorStream(false)
+        val mitmCert = File(context.filesDir, "miliconfig-cert.crt")
+        if (mitmCert.exists()) {
+            pb.environment()["SSL_CERT_FILE"] = mitmCert.absolutePath
+            if (File("/system/etc/security/cacerts").isDirectory) {
+                pb.environment()["SSL_CERT_DIR"] = "/system/etc/security/cacerts"
+            }
+        }
+        val p = pb.start()
         val latch = CountDownLatch(1)
         synchronized(stateLock) {
             if (stopFlag) {

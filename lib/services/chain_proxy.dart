@@ -77,6 +77,7 @@ class ChainInfo {
       !isUdp ||
       mode == ConnectionMode.warp ||
       mode == ConnectionMode.masque ||
+      mode == ConnectionMode.serverless ||
       // A standalone node dials directly, so UDP protocols work too.
       mode == ConnectionMode.node;
 }

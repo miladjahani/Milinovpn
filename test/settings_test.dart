@@ -55,30 +55,73 @@ void main() {
     expect((settings.toJson()['servers'] as List).length, 2);
   });
 
-  test('Serverless Domain Fronting only allows Default or Psiphon exits', () {
+  test('Serverless Domain Fronting supports Direct, Psiphon, Tor, MASQUE, WARP, and Chain exits', () {
     DeviceSettings device(String exit) => DeviceSettings.fromJson({
       'connection': {'serverlessMode': 'domainFronting'},
       'exit': {
         'nodes': {'serverless': exit},
       },
     });
+    const protonWg = ChainProxy(
+      id: 'p1',
+      name: 'Proton',
+      link: 'wireguard://privkey@192.0.2.10:51820?publickey=pubkey&address=10.2.0.2/32',
+    );
 
     expect(
+      XrayConfigBuilder.exitFor(ConnectionMode.serverless, device('tor'), const []),
+      ExitNode.tor,
+    );
+    expect(
+      XrayConfigBuilder.exitFor(ConnectionMode.serverless, device('psiphon'), const []),
+      ExitNode.psiphon,
+    );
+    expect(
+      XrayConfigBuilder.exitFor(ConnectionMode.serverless, device('masque'), const []),
+      ExitNode.masque,
+    );
+    expect(
+      XrayConfigBuilder.exitFor(ConnectionMode.serverless, device('warp'), const []),
+      ExitNode.warp,
+    );
+    expect(
+      XrayConfigBuilder.exitFor(ConnectionMode.serverless, device('chain'), const [protonWg]),
+      ExitNode.chain,
+    );
+    // Non-serverless modes ignore MASQUE/WARP exit nodes and fall back to worker.
+    expect(
       XrayConfigBuilder.exitFor(
-        ConnectionMode.serverless,
-        device('tor'),
+        ConnectionMode.worker,
+        DeviceSettings.fromJson({'exit': {'nodes': {'worker': 'masque'}}}),
         const [],
       ),
       ExitNode.worker,
     );
-    expect(
-      XrayConfigBuilder.exitFor(
-        ConnectionMode.serverless,
-        device('psiphon'),
-        const [],
-      ),
-      ExitNode.psiphon,
-    );
+  });
+
+  test('DomainFrontingSettings parses defaults and custom near-national-net options', () {
+    final defaults = ServerlessSettings.parse({});
+    expect(defaults.fronting.fastlyFront, DomainFrontingSettings.defaultFastlyFront);
+    expect(defaults.fronting.googleFront, DomainFrontingSettings.defaultGoogleFront);
+    expect(defaults.fronting.metaFront, DomainFrontingSettings.defaultMetaFront);
+    expect(defaults.fronting.fragmentTls, isFalse);
+    expect(defaults.fronting.torBridge, 'snowflake-amp');
+
+    final custom = ServerlessSettings.parse({
+      'fronting': {
+        'fastlyFront': 'pypi.org',
+        'googleFront': 'fonts.googleapis.com',
+        'metaFront': 'ajax.aspnetcdn.com',
+        'fragmentTls': true,
+        'torBridge': 'meek',
+      },
+    });
+    expect(custom.fronting.fastlyFront, 'pypi.org');
+    expect(custom.fronting.googleFront, 'fonts.googleapis.com');
+    expect(custom.fronting.metaFront, 'ajax.aspnetcdn.com');
+    expect(custom.fronting.fragmentTls, isTrue);
+    expect(custom.fronting.torBridge, 'meek');
+    expect(ServerlessSettings.parse(custom.toJson()).fronting.toJson(), custom.fronting.toJson());
   });
 
   test('the chain proxy exit: per connection type, only with a chain proxy the type can carry', () {

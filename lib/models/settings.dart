@@ -677,6 +677,57 @@ class WarpSettings {
 /// The MASQUE type: WARP over CONNECT-IP (HTTP/2 or 3), with its own transport setting, account,
 /// fragments and UDP noises (defaults like the profile's).
 /// Serverless's own fragments, UDP noises (defaults like the profile's), and DNS-only mode settings.
+/// Domain Fronting settings: editable CDN front hosts, optional TLS fragmentation on
+/// repacked connections (for near-national-internet DPI), and Tor fronted bridge transport.
+class DomainFrontingSettings {
+  static const defaultFastlyFront = 'github.githubassets.com';
+  static const defaultGoogleFront = 'www.google.com';
+  static const defaultMetaFront = 'www.microsoft.com';
+  static const defaultTorBridge = 'snowflake-amp';
+
+  final String fastlyFront;
+  final String googleFront;
+  final String metaFront;
+
+  /// Apply Serverless TCP fragments on repacked Domain Fronting TLS outbounds.
+  final bool fragmentTls;
+
+  /// Built-in Tor bridge transport used when Domain Fronting exits through Tor
+  /// ('snowflake-amp' over Google AMP cache or 'meek' over Azure/Fastly).
+  final String torBridge;
+
+  const DomainFrontingSettings({
+    this.fastlyFront = defaultFastlyFront,
+    this.googleFront = defaultGoogleFront,
+    this.metaFront = defaultMetaFront,
+    this.fragmentTls = false,
+    this.torBridge = defaultTorBridge,
+  });
+
+  static DomainFrontingSettings parse(Object? v) {
+    final j = _map(v);
+    const d = DomainFrontingSettings();
+    final bridge = _str(j['torBridge'], d.torBridge);
+    return DomainFrontingSettings(
+      fastlyFront: _str(j['fastlyFront'], d.fastlyFront),
+      googleFront: _str(j['googleFront'], d.googleFront),
+      metaFront: _str(j['metaFront'], d.metaFront),
+      fragmentTls: _bool(j['fragmentTls'], d.fragmentTls),
+      torBridge: (bridge == 'snowflake-amp' || bridge == 'meek')
+          ? bridge
+          : d.torBridge,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'fastlyFront': fastlyFront,
+    'googleFront': googleFront,
+    'metaFront': metaFront,
+    'fragmentTls': fragmentTls,
+    'torBridge': torBridge,
+  };
+}
+
 class ServerlessSettings {
   final List<Fragment> fragments;
   final List<UdpNoise> udpNoises;
@@ -687,11 +738,15 @@ class ServerlessSettings {
   /// DNS mode configuration
   final ServerlessDnsSettings dnsSettings;
 
+  /// Domain Fronting configuration (editable CDN fronts, TLS fragment, Tor bridge).
+  final DomainFrontingSettings fronting;
+
   const ServerlessSettings({
     this.fragments = const [Fragment()],
     this.udpNoises = Profile.defaultUdpNoises,
     this.udpNoiseReset = Profile.defaultUdpNoiseReset,
     this.dnsSettings = const ServerlessDnsSettings(),
+    this.fronting = const DomainFrontingSettings(),
   });
 
   static ServerlessSettings parse(Object? v) {
@@ -712,6 +767,7 @@ class ServerlessSettings {
           : d.udpNoises,
       udpNoiseReset: Range.parse(j['udpNoiseReset'], d.udpNoiseReset),
       dnsSettings: ServerlessDnsSettings.parse(j['dnsSettings']),
+      fronting: DomainFrontingSettings.parse(j['fronting']),
     );
   }
 
@@ -720,6 +776,7 @@ class ServerlessSettings {
     'udpNoises': udpNoises.map((n) => n.toJson()).toList(),
     'udpNoiseReset': udpNoiseReset.toJson(),
     'dnsSettings': dnsSettings.toJson(),
+    'fronting': fronting.toJson(),
   };
 }
 
@@ -1066,6 +1123,12 @@ enum ExitNode {
 
   /// Tor, reaching its relays through the connection. TCP only.
   tor,
+
+  /// Cloudflare MASQUE (H2/H3) chained over Serverless (Packet or Domain Fronting -> Psiphon).
+  masque,
+
+  /// Cloudflare WARP (WireGuard) chained over Serverless (Packet or Domain Fronting -> Psiphon).
+  warp,
 }
 
 /// The Tor type's bridge choices: none ("direct", also how the Tor exit connects), Tor's built-in
