@@ -704,10 +704,10 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
             crossAxisSpacing: 8,
             childAspectRatio: 2.2,
             children: [
-              for (final m in const [
+              for (final m in [
                 (ConnectionMode.warp, 'WARP', 'WireGuard UDP'),
                 (ConnectionMode.masque, 'MASQUE', 'HTTP/3 QUIC'),
-                (ConnectionMode.serverless, 'Serverless', 'Direct Fragment'),
+                (ConnectionMode.serverless, 'Serverless', state.serverlessMode.label),
                 (ConnectionMode.psiphon, 'Psiphon', 'Built-in Tunnel'),
                 (ConnectionMode.tor, 'Tor', 'Onion Routing'),
               ])
@@ -756,6 +756,10 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
             ],
           ),
         ),
+        if (state.mode == ConnectionMode.serverless) ...[
+          const SizedBox(height: 12),
+          _ServerlessModeCard(state: state),
+        ],
         const SizedBox(height: 12),
         _ExitPathCard(state: state),
         const SizedBox(height: 12),
@@ -891,6 +895,82 @@ class _NodeCard extends StatelessWidget {
           ),
         ),
         ),
+      ),
+    );
+  }
+}
+
+/// 3-mode Serverless selector (DNS / Packet / Domain Fronting), matching BPB-VPN
+/// with Milinovpn's upgraded multi-hop exits.
+class _ServerlessModeCard extends StatelessWidget {
+  final AppState state;
+  const _ServerlessModeCard({required this.state});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final current = state.serverlessMode;
+    final busy = state.isBusy;
+
+    String description(ServerlessMode m) => switch (m) {
+      ServerlessMode.dns => MiliLocale.t(
+        'حالت DNS: رمزنگاری و Fake-SNI H2C DNS موازی (بدون دستکاری پکت و بدون مسیر خروج جداگانه).',
+        'DNS mode: encrypted & parallel Fake-SNI H2C DNS (direct traffic, no separate exit path).',
+      ),
+      ServerlessMode.packet => MiliLocale.t(
+        'حالت Packet: فرگمنت TCP + نویز UDP + FakeDNS؛ قابل ترکیب با مستقیم، Psiphon، Tor، MASQUE، WARP و Proton.',
+        'Packet mode: TCP Fragment + UDP Noise + FakeDNS; chains with Direct, Psiphon, Tor, MASQUE, WARP & Proton.',
+      ),
+      ServerlessMode.domainFronting => MiliLocale.t(
+        'حالت Domain Fronting: عبور از نت‌های شدید و نزدیک به نت ملی پشت CDNها؛ قابل ترکیب با هر ۶ خروجی.',
+        'Domain Fronting: CDN-fronted TLS for strict DPI networks; supports all 6 exit hops.',
+      ),
+    };
+
+    return BettboxTileCard(
+      title: MiliLocale.t('حالت سرورلس (Mode)', 'Serverless mode'),
+      icon: Symbols.instant_mix_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<ServerlessMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: ServerlessMode.dns,
+                  label: Text('DNS'),
+                ),
+                ButtonSegment(
+                  value: ServerlessMode.packet,
+                  label: Text('Packet'),
+                ),
+                ButtonSegment(
+                  value: ServerlessMode.domainFronting,
+                  label: Text('Fronting'),
+                ),
+              ],
+              selected: {current},
+              onSelectionChanged: busy
+                  ? null
+                  : (s) {
+                      if (s.isNotEmpty) {
+                        state.setServerlessMode(s.first);
+                      }
+                    },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            description(current),
+            style: TextStyle(
+              fontSize: 12,
+              color: scheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+        ],
       ),
     );
   }

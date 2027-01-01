@@ -458,6 +458,19 @@ class _SettingsPageState extends State<SettingsPage> {
                 hint: MasqueSettings.defaultSni,
                 validator: validateHost,
               ),
+              if (p.masque.transport == 'h2')
+                TextPref(
+                  'masque.frontSni',
+                  MiliLocale.t('SNI فرانت سفارشی (H2)', 'Custom Front SNI (H2)'),
+                  icon: Symbols.cloud_sync_rounded,
+                  hint: 'www.google.com',
+                  help: MiliLocale.t(
+                    'اختیاری: در ClientHello ارسال می‌شود و گواهی سرور همچنان با SNI اصلی کلودفلر اعتبارسنجی می‌گردد. خالی = غیرفعال.',
+                    'Optional: sent in TLS ClientHello while verifying the peer cert against the main MASQUE SNI. Empty = disabled.',
+                  ),
+                  allowEmpty: true,
+                  validator: validateHost,
+                ),
               const ChoicePref('masque.transport', 'Transport', {
                 'h2': 'H2 · TCP',
                 'h3': 'H3 · QUIC',
@@ -647,6 +660,41 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SettingsCard(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      MiliLocale.t('حالت فعال سرورلس', 'Active Serverless mode'),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ServerlessMode>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: ServerlessMode.dns, label: Text('DNS')),
+                          ButtonSegment(value: ServerlessMode.packet, label: Text('Packet')),
+                          ButtonSegment(
+                            value: ServerlessMode.domainFronting,
+                            label: Text('Fronting'),
+                          ),
+                        ],
+                        selected: {state.serverlessMode},
+                        onSelectionChanged: state.isBusy
+                            ? null
+                            : (s) {
+                                if (s.isNotEmpty) {
+                                  state.setServerlessMode(s.first);
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               ListTile(
                 leading: const Icon(Symbols.dns_rounded),
                 title: Text(MiliLocale.t('سرورهای DNS', 'DNS servers')),

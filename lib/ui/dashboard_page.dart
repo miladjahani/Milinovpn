@@ -2017,13 +2017,23 @@ class _ConnectionCard extends StatelessWidget {
                             !state.multiNodeRoutingEnabled,
                           ),
                   )
-                else
+                else ...[
+                  if (state.mode == ConnectionMode.serverless)
+                    BettboxChip(
+                      icon: Symbols.instant_mix_rounded,
+                      label: '${MiliLocale.t('حالت', 'Mode')}: ${state.serverlessMode.label}',
+                      active: true,
+                      onTap: onManageNodes,
+                    ),
                   BettboxChip(
                     icon: Symbols.exit_to_app_rounded,
                     label: state.mode == ConnectionMode.node
                         ? (state.selectedXraySubNode != null
                             ? MiliLocale.t('نود ساب', 'Sub node')
                             : MiliLocale.t('نود مستقیم', 'Direct node'))
+                        : (state.mode == ConnectionMode.serverless &&
+                              state.serverlessMode == ServerlessMode.dns)
+                        ? MiliLocale.t('DNS مستقیم', 'Direct DNS')
                         : switch (state.exitNode) {
                             ExitNode.worker => MiliLocale.t('خروجی: مستقیم', 'Exit: Direct'),
                             ExitNode.chain => MiliLocale.t('خروجی: زنجیره', 'Exit: Chain'),
@@ -2034,6 +2044,7 @@ class _ConnectionCard extends StatelessWidget {
                           },
                     onTap: onManageNodes,
                   ),
+                ],
                 BettboxChip(
                   icon: Symbols.network_ping_rounded,
                   label: state.pinging
@@ -3692,7 +3703,45 @@ Future<void> _showQuickRouteSheet(
                   ),
                 ),
                 ],
-                if (!state.isClashLike) ...[
+                if (!state.isClashLike && state.mode == ConnectionMode.serverless) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    MiliLocale.t('حالت سرورلس (Serverless Mode)', 'Serverless mode'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (sm, label, icon) in const [
+                        (ServerlessMode.dns, 'DNS', Symbols.dns_rounded),
+                        (ServerlessMode.packet, 'Packet', Symbols.splitscreen_rounded),
+                        (
+                          ServerlessMode.domainFronting,
+                          'Domain Fronting',
+                          Symbols.cloud_sync_rounded,
+                        ),
+                      ])
+                        pill(
+                          label: label,
+                          icon: icon,
+                          selected: state.serverlessMode == sm,
+                          onTap: () {
+                            state.setServerlessMode(sm);
+                            setSheetState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ],
+                if (!state.isClashLike &&
+                    !(state.mode == ConnectionMode.serverless &&
+                        state.serverlessMode == ServerlessMode.dns)) ...[
                 const SizedBox(height: 14),
                 Text(
                   MiliLocale.t('خروجی و زنجیره (Exit / Chain)', 'Exit & chain'),

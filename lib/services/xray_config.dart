@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -1053,6 +1052,10 @@ class XrayConfigBuilder {
 
     final tlsWrappers = [];
     if (_serverless.dnsSettings.fakeSniServers) {
+      final fronting = _serverless.fronting;
+      final dnsFrontHost = fronting.googleFront.trim().isEmpty
+          ? DomainFrontingSettings.defaultGoogleFront
+          : fronting.googleFront.trim();
       fakeSniServers.forEach((name, config) {
         tlsWrappers.add({
           'tag': 'tls-wrapper-$name',
@@ -1061,7 +1064,7 @@ class XrayConfigBuilder {
           'streamSettings': {
             'security': 'tls',
             'tlsSettings': {
-              'serverName': 'www.google.com',
+              'serverName': dnsFrontHost,
               'alpn': ['h2'],
               'fingerprint': 'chrome',
               'verifyPeerCertByName': config['sni'],
@@ -1075,6 +1078,11 @@ class XrayConfigBuilder {
                 'maxConcurrentTry': 4,
               },
             },
+            if (fronting.fragmentTls)
+              'finalmask': _finalMask(
+                fragment: true,
+                fragments: _serverless.fragments,
+              ),
           },
         });
       });
@@ -2380,7 +2388,11 @@ class XrayConfigBuilder {
         'network': 'masque',
         'security': 'tls',
         'tlsSettings': {
-          'serverName': _masque.sni,
+          'serverName': (!h3 && _masque.frontSni.trim().isNotEmpty)
+              ? _masque.frontSni.trim()
+              : _masque.sni,
+          if (!h3 && _masque.frontSni.trim().isNotEmpty)
+            'verifyPeerCertByName': _masque.sni,
           'alpn': [h3 ? 'h3' : 'h2'],
           if (!h3) 'fingerprint': _masque.tlsFingerprint,
           if (!h3 && _masque.tlsFingerprint == 'unsafe')

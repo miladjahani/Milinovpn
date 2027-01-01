@@ -1277,6 +1277,55 @@ void main() {
         'tls-decrypt-h211',
       ]);
     });
+
+    test('Serverless DNS uses editable googleFront and optional fragmentTls on Fake-SNI wrappers', () async {
+      final c = (await builder(
+        {
+          'serverless': {
+            'dnsSettings': {'fakeSniServers': true},
+            'fronting': {
+              'googleFront': 'fonts.googleapis.com',
+              'fragmentTls': true,
+            },
+          },
+        },
+        {
+          'connection': {'serverlessMode': 'dns'},
+        },
+      ).build(ConnectionMode.serverless)).config;
+      final outbounds = (c['outbounds'] as List).cast<Map>();
+      final cfWrap = outbounds.firstWhere((o) => o['tag'] == 'tls-wrapper-cloudflare');
+      expect(cfWrap['streamSettings']['tlsSettings']['serverName'], 'fonts.googleapis.com');
+      expect(cfWrap['streamSettings']['finalmask']['tcp'], isNotEmpty);
+      expect(c['dns']['enableParallelQuery'], isTrue);
+    });
+
+    test('MASQUE H2 applies custom frontSni while verifying main sni', () async {
+      final masqueProfile = {
+        'masque': {
+          'transport': 'h2',
+          'sni': 'speed.cloudflare.com',
+          'frontSni': 'www.google.com',
+          'endpoints': ['162.159.198.1:443'],
+          'account': {
+            'id': 'm1',
+            'token': 'tok',
+            'privateKey': 'priv',
+            'publicKey': 'pub',
+            'ipv4': '172.16.0.2',
+            'ipv6': '2606:4700:110::2/128',
+          },
+        },
+      };
+      final c = (await builder(masqueProfile, {}).build(ConnectionMode.masque)).config;
+      final outbounds = (c['outbounds'] as List).cast<Map>();
+      final proxy = outbounds.firstWhere((o) => o['protocol'] == 'masque');
+      expect(proxy['streamSettings']['tlsSettings']['serverName'], 'www.google.com');
+      expect(
+        proxy['streamSettings']['tlsSettings']['verifyPeerCertByName'],
+        'speed.cloudflare.com',
+      );
+    });
   });
 
   test(

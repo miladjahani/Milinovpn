@@ -789,6 +789,10 @@ class MasqueSettings {
 
   /// The TLS server name sent to the MASQUE endpoints.
   final String sni;
+
+  /// Optional custom front SNI for MASQUE H2 (sent in ClientHello while
+  /// verifying the peer certificate against [sni]). Empty = use [sni].
+  final String frontSni;
   final String tlsFingerprint;
   final List<String> endpoints;
   final int speedTestInterval;
@@ -809,6 +813,7 @@ class MasqueSettings {
     this.transport = 'h2',
     this.remoteDns = '1.1.1.1',
     this.sni = defaultSni,
+    this.frontSni = '',
     this.tlsFingerprint = 'chrome',
     // Set from the account's enrollment (see AppState.renewMasqueAccount).
     this.endpoints = const [],
@@ -826,6 +831,7 @@ class MasqueSettings {
       transport: j['transport'] == 'h3' ? 'h3' : d.transport,
       remoteDns: _str(j['remoteDns'], d.remoteDns),
       sni: _str(j['sni'], d.sni),
+      frontSni: _str(j['frontSni'], d.frontSni),
       tlsFingerprint: _str(j['tlsFingerprint'], d.tlsFingerprint),
       endpoints: _strList(j['endpoints'], d.endpoints),
       speedTestInterval: _int(j['speedTestInterval'], d.speedTestInterval),
@@ -852,6 +858,7 @@ class MasqueSettings {
     'transport': transport,
     'remoteDns': remoteDns,
     'sni': sni,
+    'frontSni': frontSni,
     'tlsFingerprint': tlsFingerprint,
     'endpoints': endpoints,
     'speedTestInterval': speedTestInterval,
