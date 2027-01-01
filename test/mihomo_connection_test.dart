@@ -32,7 +32,7 @@ void main() {
 
     expect(connection.isEmpty, isFalse);
     // One proxy per port and address: the host plus the two clean IPs.
-    expect(connection.entries, hasLength(3));
+    expect(connection.entries, hasLength(3 * const VlessSettings().ports.length));
     final first = connection.entries.first;
     expect(first['name'], 'MILI-WORKER-1');
     expect(first['type'], 'vless');

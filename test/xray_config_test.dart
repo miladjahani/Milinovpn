@@ -268,7 +268,7 @@ void main() {
     expect(proxy['protocol'], 'vless');
     expect(proxy['settings'], {
       'address': proxy['settings']['address'],
-      'port': 443,
+      'port': const VlessSettings().ports.first,
       'id': uuid,
       'encryption': 'none',
     });
