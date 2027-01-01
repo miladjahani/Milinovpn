@@ -35,6 +35,7 @@ import 'mili_logo.dart';
 import 'region_picker.dart';
 import 'scanner_page.dart';
 import 'theme.dart';
+import 'tor_bridges_page.dart';
 import 'update_sheet.dart';
 
 
@@ -705,11 +706,25 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
             childAspectRatio: 2.2,
             children: [
               for (final m in [
-                (ConnectionMode.warp, 'WARP', 'WireGuard UDP'),
-                (ConnectionMode.masque, 'MASQUE', 'HTTP/3 QUIC'),
+                (
+                  ConnectionMode.warp,
+                  'WARP',
+                  state.device.warpVariant == 'obfuscated'
+                      ? 'WireGuard · Obfuscated'
+                      : 'WireGuard UDP',
+                ),
+                (
+                  ConnectionMode.masque,
+                  'MASQUE',
+                  '${state.profile.masque.transport.toUpperCase()} · ${state.masqueVariant.label(state.profile.masque.transport == 'h3')}',
+                ),
                 (ConnectionMode.serverless, 'Serverless', state.serverlessMode.label),
                 (ConnectionMode.psiphon, 'Psiphon', 'Built-in Tunnel'),
-                (ConnectionMode.tor, 'Tor', 'Onion Routing'),
+                (
+                  ConnectionMode.tor,
+                  'Tor',
+                  torBridges[state.device.torBridge] ?? 'Onion Routing',
+                ),
               ])
                 Builder(
                   builder: (_) {
@@ -756,9 +771,9 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
             ],
           ),
         ),
-        if (state.mode == ConnectionMode.serverless) ...[
+        if (state.hasModeOption) ...[
           const SizedBox(height: 12),
-          _ServerlessModeCard(state: state),
+          _ConnectionModeCard(state: state),
         ],
         const SizedBox(height: 12),
         _ExitPathCard(state: state),
@@ -900,70 +915,328 @@ class _NodeCard extends StatelessWidget {
   }
 }
 
-/// 3-mode Serverless selector (DNS / Packet / Domain Fronting), matching BPB-VPN
-/// with Milinovpn's upgraded multi-hop exits.
-class _ServerlessModeCard extends StatelessWidget {
+/// Unified Mode / Variant / Bridge selector for Worker, WARP, MASQUE, Serverless,
+/// and Tor — giving direct 1-tap control over every backend mode (matching BPB-VPN
+/// with Milinovpn's upgraded multi-hop exits).
+class _ConnectionModeCard extends StatelessWidget {
   final AppState state;
-  const _ServerlessModeCard({required this.state});
+  const _ConnectionModeCard({required this.state});
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final current = state.serverlessMode;
+    final mode = state.mode;
     final busy = state.isBusy;
 
-    String description(ServerlessMode m) => switch (m) {
-      ServerlessMode.dns => MiliLocale.t(
-        'حالت DNS: رمزنگاری و Fake-SNI H2C DNS موازی (بدون دستکاری پکت و بدون مسیر خروج جداگانه).',
-        'DNS mode: encrypted & parallel Fake-SNI H2C DNS (direct traffic, no separate exit path).',
-      ),
-      ServerlessMode.packet => MiliLocale.t(
-        'حالت Packet: فرگمنت TCP + نویز UDP + FakeDNS؛ قابل ترکیب با مستقیم، Psiphon، Tor، MASQUE، WARP و Proton.',
-        'Packet mode: TCP Fragment + UDP Noise + FakeDNS; chains with Direct, Psiphon, Tor, MASQUE, WARP & Proton.',
-      ),
-      ServerlessMode.domainFronting => MiliLocale.t(
-        'حالت Domain Fronting: عبور از نت‌های شدید و نزدیک به نت ملی پشت CDNها؛ قابل ترکیب با هر ۶ خروجی.',
-        'Domain Fronting: CDN-fronted TLS for strict DPI networks; supports all 6 exit hops.',
-      ),
+    final title = switch (mode) {
+      ConnectionMode.serverless => MiliLocale.t('حالت سرورلس (Mode)', 'Serverless mode'),
+      ConnectionMode.tor => MiliLocale.t('پل تور (Tor Bridge)', 'Tor bridge'),
+      ConnectionMode.masque => MiliLocale.t('حالت MASQUE (Mode)', 'MASQUE mode'),
+      ConnectionMode.warp => MiliLocale.t('حالت WARP (Mode)', 'WARP mode'),
+      _ => MiliLocale.t('حالت اتصال Worker (Mode)', 'Worker mode'),
     };
 
-    return BettboxTileCard(
-      title: MiliLocale.t('حالت سرورلس (Mode)', 'Serverless mode'),
-      icon: Symbols.instant_mix_rounded,
-      child: Column(
+    Widget selector;
+    String description;
+
+    if (mode == ConnectionMode.serverless) {
+      final current = state.serverlessMode;
+      selector = SizedBox(
+        width: double.infinity,
+        child: SegmentedButton<ServerlessMode>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: ServerlessMode.dns, label: Text('DNS')),
+            ButtonSegment(value: ServerlessMode.packet, label: Text('Packet')),
+            ButtonSegment(value: ServerlessMode.domainFronting, label: Text('Fronting')),
+          ],
+          selected: {current},
+          onSelectionChanged: busy
+              ? null
+              : (s) {
+                  if (s.isNotEmpty) state.setServerlessMode(s.first);
+                },
+        ),
+      );
+      description = switch (current) {
+        ServerlessMode.dns => MiliLocale.t(
+          'حالت DNS: رمزنگاری و Fake-SNI H2C DNS موازی (بدون دستکاری پکت و بدون مسیر خروج جداگانه).',
+          'DNS mode: encrypted & parallel Fake-SNI H2C DNS (direct traffic, no separate exit path).',
+        ),
+        ServerlessMode.packet => MiliLocale.t(
+          'حالت Packet: فرگمنت TCP + نویز UDP + FakeDNS؛ قابل ترکیب با مستقیم، Psiphon، Tor، MASQUE، WARP و Proton.',
+          'Packet mode: TCP Fragment + UDP Noise + FakeDNS; chains with Direct, Psiphon, Tor, MASQUE, WARP & Proton.',
+        ),
+        ServerlessMode.domainFronting => MiliLocale.t(
+          'حالت Domain Fronting: عبور از نت‌های شدید و نزدیک به نت ملی پشت CDNها؛ قابل ترکیب با هر ۶ خروجی.',
+          'Domain Fronting: CDN-fronted TLS for strict DPI networks; supports all 6 exit hops.',
+        ),
+      };
+    } else if (mode == ConnectionMode.masque) {
+      final h3 = state.profile.masque.transport == 'h3';
+      final current = state.masqueVariant;
+      final presets = h3
+          ? [
+              ('h3_light', MiliLocale.t('QUIC سبک', 'QUIC Light')),
+              ('h3_stun', MiliLocale.t('شبیه‌سازی STUN', 'STUN Mimic')),
+              ('h3_heavy', MiliLocale.t('نویز سنگین UDP', 'Heavy QUIC')),
+            ]
+          : [
+              ('h2_fast', MiliLocale.t('سریع (20-60B)', 'Fast (20-60B)')),
+              ('h2_mci', MiliLocale.t('همراه/مخابرات (10-30B)', 'MCI/TCI (10-30B)')),
+              ('h2_strict', MiliLocale.t('شدید (1-5B)', 'Strict (1-5B)')),
+              ('h2_fronted', MiliLocale.t('فرانت گوگل + فرگمنت', 'Front SNI + Frag')),
+            ];
+      selector = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SegmentedButton<MasqueVariant>(
+                  showSelectedIcon: false,
+                  segments: [
+                    const ButtonSegment(value: MasqueVariant.normal, label: Text('Normal')),
+                    ButtonSegment(
+                      value: MasqueVariant.obfuscated,
+                      label: Text(MasqueVariant.obfuscated.label(h3)),
+                    ),
+                  ],
+                  selected: {current},
+                  onSelectionChanged: busy
+                      ? null
+                      : (s) {
+                          if (s.isNotEmpty) state.setMasqueVariant(s.first);
+                        },
+                ),
+              ),
+              const SizedBox(width: 8),
+              SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: 'h2', label: Text('H2')),
+                  ButtonSegment(value: 'h3', label: Text('H3')),
+                ],
+                selected: {h3 ? 'h3' : 'h2'},
+                onSelectionChanged: busy
+                    ? null
+                    : (s) {
+                        if (s.isNotEmpty) state.write('masque.transport', s.first);
+                      },
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (id, label) in presets)
+                ActionChip(
+                  avatar: const Icon(Symbols.tune_rounded, size: 16),
+                  label: Text(label, style: const TextStyle(fontSize: 12)),
+                  onPressed: busy
+                      ? null
+                      : () {
+                          state.applyMasquePreset(id);
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(
+                              SnackBar(
+                                duration: const Duration(seconds: 2),
+                                content: Text(
+                                  MiliLocale.t(
+                                    'پریست MASQUE اعمال شد: $label',
+                                    'Applied MASQUE preset: $label',
+                                  ),
+                                ),
+                              ),
+                            );
+                        },
+                ),
+            ],
+          ),
+        ],
+      );
+      description = current == MasqueVariant.normal
+          ? MiliLocale.t(
+              'حالت Normal: اتصال استاندارد MASQUE بدون فرگمنت یا نویز اضافه.',
+              'Normal mode: standard MASQUE connection without extra fragmentation or UDP noise.',
+            )
+          : (h3
+                ? MiliLocale.t(
+                    'حالت Obfuscated (H3): افزودن نویز UDP روی بسته‌های QUIC برای عبور از فیلترینگ UDP.',
+                    'Obfuscated mode (H3): adds UDP noise to QUIC packets to bypass UDP filtering.',
+                  )
+                : MiliLocale.t(
+                    'حالت Fragment (H2): تکه‌تکه کردن TCP ClientHello برای عبور از DPI روی H2.',
+                    'Fragment mode (H2): splits TCP ClientHello packets to bypass DPI on H2.',
+                  ));
+    } else if (mode == ConnectionMode.tor) {
+      final current = state.device.torBridge;
+      final customCount = state.profile.tor.bridges.length;
+      selector = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in torBridges.entries)
+                ChoiceChip(
+                  label: Text(
+                    entry.key == 'custom' && customCount > 0
+                        ? '${entry.value} ($customCount)'
+                        : entry.value,
+                  ),
+                  selected: current == entry.key,
+                  onSelected: busy ? null : (_) => state.setTorBridge(entry.key),
+                ),
+            ],
+          ),
+          if (current == 'custom') ...[
+            const SizedBox(height: 8),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TorBridgesPage()),
+              ),
+              icon: const Icon(Symbols.download_rounded, size: 18),
+              label: Text(
+                customCount == 0
+                    ? MiliLocale.t('دریافت یا افزودن پل دستی Tor', 'Get or add custom Tor bridges')
+                    : MiliLocale.t('مدیریت پل‌های دستی ($customCount)', 'Manage custom bridges ($customCount)'),
+              ),
+            ),
+          ],
+        ],
+      );
+      description = switch (current) {
+        'snowflake-amp' => MiliLocale.t(
+          'Snowflake AMP: اتصال از طریق کش Google AMP (مناسب نت‌های محدود با دسترسی گوگل).',
+          'Snowflake AMP: brokers through Google AMP cache (ideal on restricted networks).',
+        ),
+        'snowflake' => MiliLocale.t(
+          'Snowflake: پل WebRTC توزیع‌شده برای دور زدن مسدودسازی مستقیم Tor.',
+          'Snowflake: WebRTC pluggable transport for bypassing direct Tor blocks.',
+        ),
+        'obfs4' => MiliLocale.t(
+          'obfs4: ترافیک تصادفی‌سازی‌شده برای پنهان‌سازی امضای Tor از DPI.',
+          'obfs4: obfuscated transport hiding Tor traffic signatures from DPI.',
+        ),
+        'meek' => MiliLocale.t(
+          'meek: Domain Fronting روی Azure/Fastly (کندتر ولی بسیار مقاوم در فیلترینگ شدید).',
+          'meek: CDN domain fronting over Azure/Fastly (slower but resilient under heavy censorship).',
+        ),
+        'direct' => MiliLocale.t(
+          'Direct: اتصال مستقیم به شبکه Tor بدون پل (برای شبکه‌های بدون فیلتر).',
+          'Direct: connect directly to Tor relays without bridges.',
+        ),
+        _ => MiliLocale.t(
+          'Custom bridges: استفاده از پل‌های اختصاصی دریافت‌شده از Tor Project.',
+          'Custom bridges: uses your installed bridges from Tor Project.',
+        ),
+      };
+    } else {
+      final variants = ConnectionVariant.of(mode)
+          .where((v) => VpnChannel.isSupported || v != ConnectionVariant.browserDialer)
+          .toList();
+      final current = variants.contains(state.variant)
+          ? state.variant
+          : variants.first;
+      final warpPresets = [
+        ('standard', MiliLocale.t('متعادل (همراه/مخابرات)', 'Balanced (MCI/TCI)')),
+        ('irancell', MiliLocale.t('ایرانسل (سبک)', 'Irancell (Light)')),
+        ('heavy_dpi', MiliLocale.t('ضد DPI شدید (STUN)', 'Heavy DPI (STUN)')),
+        ('stealth_burst', MiliLocale.t('ضد تراتلینگ (Burst)', 'Stealth Burst')),
+      ];
+      selector = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: double.infinity,
-            child: SegmentedButton<ServerlessMode>(
+            child: SegmentedButton<ConnectionVariant>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: ServerlessMode.dns,
-                  label: Text('DNS'),
-                ),
-                ButtonSegment(
-                  value: ServerlessMode.packet,
-                  label: Text('Packet'),
-                ),
-                ButtonSegment(
-                  value: ServerlessMode.domainFronting,
-                  label: Text('Fronting'),
-                ),
+              segments: [
+                for (final v in variants)
+                  ButtonSegment(
+                    value: v,
+                    label: Text(
+                      v == ConnectionVariant.browserDialer ? 'Browser' : v.label(mode),
+                    ),
+                  ),
               ],
               selected: {current},
               onSelectionChanged: busy
                   ? null
                   : (s) {
-                      if (s.isNotEmpty) {
-                        state.setServerlessMode(s.first);
-                      }
+                      if (s.isNotEmpty) state.setVariant(s.first);
                     },
             ),
           ),
+          if (mode == ConnectionMode.warp) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (id, label) in warpPresets)
+                  ActionChip(
+                    avatar: const Icon(Symbols.graphic_eq_rounded, size: 16),
+                    label: Text(label, style: const TextStyle(fontSize: 12)),
+                    onPressed: busy
+                        ? null
+                        : () {
+                            state.applyWarpObfuscationPreset(id);
+                            ScaffoldMessenger.of(context)
+                              ..hideCurrentSnackBar()
+                              ..showSnackBar(
+                                SnackBar(
+                                  duration: const Duration(seconds: 2),
+                                  content: Text(
+                                    MiliLocale.t(
+                                      'پریست مبهم‌سازی WARP اعمال شد: $label',
+                                      'Applied WARP preset: $label',
+                                    ),
+                                  ),
+                                ),
+                              );
+                          },
+                  ),
+              ],
+            ),
+          ],
+        ],
+      );
+      description = switch (current) {
+        ConnectionVariant.normal => MiliLocale.t(
+          'حالت Normal: اتصال استاندارد و سریع بدون دستکاری اضافه.',
+          'Normal mode: fast standard connection without extra obfuscation.',
+        ),
+        ConnectionVariant.fragment => MiliLocale.t(
+          'حالت Fragment: تکه‌تکه کردن بسته‌های TLS ClientHello برای عبور از فیلترینگ SNI/DPI.',
+          'Fragment mode: splits TLS ClientHello packets to bypass SNI/DPI filtering.',
+        ),
+        ConnectionVariant.obfuscated => MiliLocale.t(
+          'حالت Obfuscated: ارسال نویز UDP قبل از ترافیک WireGuard WARP برای عبور از فیلترینگ UDP.',
+          'Obfuscated mode: sends UDP noise before WARP WireGuard packets to bypass UDP filtering.',
+        ),
+        ConnectionVariant.browserDialer => MiliLocale.t(
+          'حالت Browser Dialer: برقراری WebSocket از طریق WebView واقعی اندروید (اثر انگشت TLS واقعی مرورگر).',
+          'Browser Dialer: opens WebSockets via real Android WebView for genuine browser TLS fingerprint.',
+        ),
+      };
+    }
+
+    return BettboxTileCard(
+      title: title,
+      icon: Symbols.instant_mix_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          selector,
           const SizedBox(height: 8),
           Text(
-            description(current),
+            description,
             style: TextStyle(
               fontSize: 12,
               color: scheme.onSurfaceVariant,

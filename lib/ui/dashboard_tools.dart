@@ -2259,7 +2259,7 @@ class _QuickSettingsSheetState extends State<_QuickSettingsSheet> {
   }
 
   bool _toggleValue(AppState state, String id) => switch (id) {
-    'dpi' => state.variant != ConnectionVariant.normal,
+    'dpi' => state.isDpiVariantActive,
     'ipv6' => state.profile.general.enableIpv6,
     'fakedns' => state.readBool('general.enableFakeDns'),
     'mode' => state.device.appMode == AppMode.vpn,
@@ -2269,7 +2269,11 @@ class _QuickSettingsSheetState extends State<_QuickSettingsSheet> {
   void _setToggle(AppState state, String id, bool on) {
     switch (id) {
       case 'dpi':
-        if (state.mode == ConnectionMode.warp) {
+        if (state.mode == ConnectionMode.masque) {
+          state.setMasqueVariant(
+            on ? MasqueVariant.obfuscated : MasqueVariant.normal,
+          );
+        } else if (state.mode == ConnectionMode.warp) {
           state.setVariant(
             on ? ConnectionVariant.obfuscated : ConnectionVariant.normal,
           );
@@ -2302,12 +2306,18 @@ Future<void> runQuickSetting(
 ) async {
   switch (id) {
     case 'dpi':
-      final on = state.variant == ConnectionVariant.normal;
-      state.setVariant(
-        state.mode == ConnectionMode.warp
-            ? (on ? ConnectionVariant.obfuscated : ConnectionVariant.normal)
-            : (on ? ConnectionVariant.fragment : ConnectionVariant.normal),
-      );
+      final on = !state.isDpiVariantActive;
+      if (state.mode == ConnectionMode.masque) {
+        state.setMasqueVariant(
+          on ? MasqueVariant.obfuscated : MasqueVariant.normal,
+        );
+      } else {
+        state.setVariant(
+          state.mode == ConnectionMode.warp
+              ? (on ? ConnectionVariant.obfuscated : ConnectionVariant.normal)
+              : (on ? ConnectionVariant.fragment : ConnectionVariant.normal),
+        );
+      }
       break;
     case 'ipv6':
       state.write('general.enableIpv6', !state.profile.general.enableIpv6);

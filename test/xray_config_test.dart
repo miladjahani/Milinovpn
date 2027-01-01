@@ -1326,6 +1326,46 @@ void main() {
         'speed.cloudflare.com',
       );
     });
+
+    test('MASQUE obfuscated variant adds TCP fragment on H2 and UDP noise on H3', () async {
+      Map<String, dynamic> profileFor(String transport) => {
+        'masque': {
+          'transport': transport,
+          'endpoints': ['162.159.198.1:443'],
+          'account': {
+            'id': 'm1',
+            'token': 'tok',
+            'privateKey': 'priv',
+            'publicKey': 'pub',
+            'ipv4': '172.16.0.2',
+            'ipv6': '2606:4700:110::2/128',
+          },
+        },
+      };
+      final h2 = (await builder(profileFor('h2'), {
+        'connection': {'masqueVariant': 'obfuscated'},
+      }).build(ConnectionMode.masque)).config;
+      final h2Out = (h2['outbounds'] as List).cast<Map>().firstWhere((o) => o['protocol'] == 'masque');
+      expect(h2Out['streamSettings']['finalmask']['tcp'], isNotEmpty);
+
+      final h3 = (await builder(profileFor('h3'), {
+        'connection': {'masqueVariant': 'obfuscated'},
+      }).build(ConnectionMode.masque)).config;
+      final h3Out = (h3['outbounds'] as List).cast<Map>().firstWhere((o) => o['protocol'] == 'masque');
+      expect(h3Out['streamSettings']['finalmask']['udp'], isNotEmpty);
+    });
+
+    test('torBridgeFor preserves all built-in and custom Tor bridge selections', () {
+      for (final bridge in torBridges.keys) {
+        final dev = DeviceSettings.fromJson({
+          'connection': {'type': 'tor', 'torBridge': bridge},
+        });
+        expect(
+          XrayConfigBuilder.torBridgeFor(ConnectionMode.tor, dev, Profile.fromJson({})),
+          bridge,
+        );
+      }
+    });
   });
 
   test(

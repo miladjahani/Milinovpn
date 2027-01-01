@@ -558,6 +558,159 @@ class AppState extends ChangeNotifier {
       mode == ConnectionMode.serverless ||
       mode == ConnectionMode.tor;
 
+  /// Human-readable label of the active Mode/Variant/Bridge for the current connection type.
+  String get activeModeLabel => switch (mode) {
+    ConnectionMode.serverless => serverlessMode.label,
+    ConnectionMode.masque => masqueVariant.label(profile.masque.transport == 'h3'),
+    ConnectionMode.tor => () {
+      final b = device.torBridge;
+      final count = profile.tor.bridges.length;
+      if (b == 'custom' && count > 0) return 'Custom ($count)';
+      return torBridges[b] ?? b;
+    }(),
+    ConnectionMode.worker || ConnectionMode.warp => variant.label(mode),
+    _ => '',
+  };
+
+  /// Whether an anti-DPI variant (Fragment / Obfuscated / Browser Dialer) is active
+  /// for Worker, WARP, or MASQUE.
+  bool get isDpiVariantActive => switch (mode) {
+    ConnectionMode.masque => masqueVariant != MasqueVariant.normal,
+    ConnectionMode.worker || ConnectionMode.warp => variant != ConnectionVariant.normal,
+    _ => false,
+  };
+
+  /// Applies a battle-tested WARP UDP obfuscation preset and enables Obfuscated mode.
+  void applyWarpObfuscationPreset(String presetId) {
+    late final List<UdpNoise> noises;
+    late final Range reset;
+    late final bool reserved;
+    switch (presetId) {
+      case 'irancell':
+        noises = const [
+          UdpNoise(type: NoiseType.rand, size: Range(10, 30), count: 5, delay: Range(5, 12)),
+        ];
+        reset = const Range(20, 40);
+        reserved = true;
+      case 'heavy_dpi':
+        noises = const [
+          UdpNoise(type: NoiseType.hex, packet: '000100082112a442', count: 2, delay: Range(1, 4)),
+          UdpNoise(type: NoiseType.rand, size: Range(120, 240), count: 4, delay: Range(3, 10)),
+        ];
+        reset = const Range(15, 30);
+        reserved = true;
+      case 'stealth_burst':
+        noises = const [
+          UdpNoise(type: NoiseType.rand, size: Range(16, 48), count: 8, delay: Range(1, 3)),
+          UdpNoise(type: NoiseType.rand, size: Range(64, 128), count: 2, delay: Range(10, 20)),
+        ];
+        reset = const Range(10, 25);
+        reserved = true;
+      default: // 'standard'
+        noises = const [
+          UdpNoise(type: NoiseType.rand, size: Range(50, 100), count: 3, delay: Range(1, 5)),
+          UdpNoise(
+            type: NoiseType.str,
+            packet: 'GET / HTTP/1.1\r\nHost: www.google.com\r\n\r\n',
+            count: 1,
+            delay: Range(2, 6),
+          ),
+        ];
+        reset = const Range(30, 60);
+        reserved = false;
+    }
+    write('udpNoises', noises.map((n) => n.toJson()).toList());
+    write('udpNoiseReset', reset.toJson());
+    write('warp.enableReservedBytes', reserved);
+    write('device.connection.warpVariant', 'obfuscated');
+  }
+
+  /// Applies a MASQUE H2 TCP Fragment or H3 UDP Noise preset and enables obfuscation.
+  void applyMasquePreset(String presetId) {
+    switch (presetId) {
+      case 'h2_fast':
+        write('masque.transport', 'h2');
+        write('masque.frontSni', '');
+        write('masque.fragments', [
+          const Fragment(
+            packets: FragmentPackets.tlsHello,
+            lengths: [Range(20, 60)],
+            delays: [Range(1, 3)],
+          ).toJson(),
+        ]);
+      case 'h2_mci':
+        write('masque.transport', 'h2');
+        write('masque.frontSni', '');
+        write('masque.fragments', [
+          const Fragment(
+            packets: FragmentPackets.tlsHello,
+            lengths: [Range(10, 30)],
+            delays: [Range(5, 15)],
+          ).toJson(),
+        ]);
+      case 'h2_strict':
+        write('masque.transport', 'h2');
+        write('masque.fragments', [
+          const Fragment(
+            packets: FragmentPackets.tlsHello,
+            lengths: [Range(1, 5)],
+            delays: [Range(1, 5)],
+            maxSplit: Range(64, 128),
+          ).toJson(),
+        ]);
+      case 'h2_fronted':
+        write('masque.transport', 'h2');
+        write('masque.frontSni', 'www.google.com');
+        write('masque.fragments', [
+          const Fragment(
+            packets: FragmentPackets.tlsHello,
+            lengths: [Range(10, 25)],
+            delays: [Range(2, 8)],
+          ).toJson(),
+        ]);
+      case 'h3_stun':
+        write('masque.transport', 'h3');
+        write('masque.udpNoises', [
+          const UdpNoise(
+            type: NoiseType.hex,
+            packet: '000100082112a442',
+            count: 2,
+            delay: Range(1, 4),
+          ).toJson(),
+          const UdpNoise(
+            type: NoiseType.rand,
+            size: Range(60, 140),
+            count: 3,
+            delay: Range(4, 10),
+          ).toJson(),
+        ]);
+        write('masque.udpNoiseReset', const Range(20, 40).toJson());
+      case 'h3_heavy':
+        write('masque.transport', 'h3');
+        write('masque.udpNoises', [
+          const UdpNoise(
+            type: NoiseType.rand,
+            size: Range(80, 200),
+            count: 6,
+            delay: Range(2, 8),
+          ).toJson(),
+        ]);
+        write('masque.udpNoiseReset', const Range(15, 30).toJson());
+      default: // 'h3_light'
+        write('masque.transport', 'h3');
+        write('masque.udpNoises', [
+          const UdpNoise(
+            type: NoiseType.rand,
+            size: Range(20, 60),
+            count: 3,
+            delay: Range(2, 6),
+          ).toJson(),
+        ]);
+        write('masque.udpNoiseReset', const Range(30, 60).toJson());
+    }
+    setMasqueVariant(MasqueVariant.obfuscated);
+  }
+
   /// The current type's variant (Worker and WARP; [ConnectionVariant.normal] for the others).
   ConnectionVariant get variant {
     final name = switch (mode) {

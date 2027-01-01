@@ -2018,11 +2018,13 @@ class _ConnectionCard extends StatelessWidget {
                           ),
                   )
                 else ...[
-                  if (state.mode == ConnectionMode.serverless)
+                  if (state.hasModeOption)
                     BettboxChip(
                       icon: Symbols.instant_mix_rounded,
-                      label: '${MiliLocale.t('حالت', 'Mode')}: ${state.serverlessMode.label}',
-                      active: true,
+                      label: '${MiliLocale.t('حالت', 'Mode')}: ${state.activeModeLabel}',
+                      active: state.mode == ConnectionMode.serverless ||
+                          state.mode == ConnectionMode.tor ||
+                          state.isDpiVariantActive,
                       onTap: onManageNodes,
                     ),
                   BettboxChip(
@@ -2678,7 +2680,7 @@ class _QuickRow extends StatelessWidget {
   });
 
   bool get _value => switch (action.id) {
-    'dpi' => state.variant != ConnectionVariant.normal,
+    'dpi' => state.isDpiVariantActive,
     'ipv6' => state.profile.general.enableIpv6,
     'fakedns' => state.readBool('general.enableFakeDns'),
     'mode' => state.device.appMode == AppMode.vpn,
@@ -3703,10 +3705,31 @@ Future<void> _showQuickRouteSheet(
                   ),
                 ),
                 ],
-                if (!state.isClashLike && state.mode == ConnectionMode.serverless) ...[
+                if (!state.isClashLike && state.hasModeOption) ...[
                   const SizedBox(height: 14),
                   Text(
-                    MiliLocale.t('حالت سرورلس (Serverless Mode)', 'Serverless mode'),
+                    switch (state.mode) {
+                      ConnectionMode.serverless => MiliLocale.t(
+                        'حالت سرورلس (Serverless Mode)',
+                        'Serverless mode',
+                      ),
+                      ConnectionMode.tor => MiliLocale.t(
+                        'پل تور (Tor Bridge)',
+                        'Tor bridge mode',
+                      ),
+                      ConnectionMode.masque => MiliLocale.t(
+                        'حالت MASQUE (Mode)',
+                        'MASQUE mode',
+                      ),
+                      ConnectionMode.warp => MiliLocale.t(
+                        'حالت WARP (Mode)',
+                        'WARP mode',
+                      ),
+                      _ => MiliLocale.t(
+                        'حالت اتصال (Connection Mode)',
+                        'Connection mode',
+                      ),
+                    },
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
@@ -3718,26 +3741,177 @@ Future<void> _showQuickRouteSheet(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (final (sm, label, icon) in const [
-                        (ServerlessMode.dns, 'DNS', Symbols.dns_rounded),
-                        (ServerlessMode.packet, 'Packet', Symbols.splitscreen_rounded),
-                        (
-                          ServerlessMode.domainFronting,
-                          'Domain Fronting',
-                          Symbols.cloud_sync_rounded,
-                        ),
-                      ])
-                        pill(
-                          label: label,
-                          icon: icon,
-                          selected: state.serverlessMode == sm,
-                          onTap: () {
-                            state.setServerlessMode(sm);
-                            setSheetState(() {});
-                          },
-                        ),
+                      if (state.mode == ConnectionMode.serverless)
+                        for (final (sm, label, icon) in const [
+                          (ServerlessMode.dns, 'DNS', Symbols.dns_rounded),
+                          (ServerlessMode.packet, 'Packet', Symbols.splitscreen_rounded),
+                          (
+                            ServerlessMode.domainFronting,
+                            'Domain Fronting',
+                            Symbols.cloud_sync_rounded,
+                          ),
+                        ])
+                          pill(
+                            label: label,
+                            icon: icon,
+                            selected: state.serverlessMode == sm,
+                            onTap: () {
+                              state.setServerlessMode(sm);
+                              setSheetState(() {});
+                            },
+                          )
+                      else if (state.mode == ConnectionMode.masque)
+                        for (final mv in MasqueVariant.values)
+                          pill(
+                            label: mv.label(state.profile.masque.transport == 'h3'),
+                            icon: mv == MasqueVariant.normal
+                                ? Symbols.bolt_rounded
+                                : Symbols.splitscreen_rounded,
+                            selected: state.masqueVariant == mv,
+                            onTap: () {
+                              state.setMasqueVariant(mv);
+                              setSheetState(() {});
+                            },
+                          )
+                      else if (state.mode == ConnectionMode.tor)
+                        for (final entry in torBridges.entries)
+                          pill(
+                            label: entry.key == 'custom' && state.profile.tor.bridges.isNotEmpty
+                                ? '${entry.value} (${state.profile.tor.bridges.length})'
+                                : entry.value,
+                            icon: entry.key == 'direct'
+                                ? Symbols.public_rounded
+                                : Symbols.hub_rounded,
+                            selected: state.device.torBridge == entry.key,
+                            onTap: () {
+                              state.setTorBridge(entry.key);
+                              setSheetState(() {});
+                            },
+                          )
+                      else
+                        for (final v in ConnectionVariant.of(state.mode).where(
+                          (v) => !isDesktopPlatform || v != ConnectionVariant.browserDialer,
+                        ))
+                          pill(
+                            label: v.label(state.mode),
+                            icon: switch (v) {
+                              ConnectionVariant.normal => Symbols.bolt_rounded,
+                              ConnectionVariant.fragment => Symbols.splitscreen_rounded,
+                              ConnectionVariant.obfuscated => Symbols.graphic_eq_rounded,
+                              ConnectionVariant.browserDialer => Symbols.web_rounded,
+                            },
+                            selected: state.variant == v,
+                            onTap: () {
+                              state.setVariant(v);
+                              setSheetState(() {});
+                            },
+                          ),
                     ],
                   ),
+                  if (state.mode == ConnectionMode.masque) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (tr, label) in const [
+                          ('h2', 'TCP · HTTP/2'),
+                          ('h3', 'UDP · HTTP/3'),
+                        ])
+                          pill(
+                            label: label,
+                            icon: tr == 'h3'
+                                ? Symbols.speed_rounded
+                                : Symbols.lan_rounded,
+                            selected: state.profile.masque.transport == tr,
+                            onTap: () {
+                              state.write('masque.transport', tr);
+                              setSheetState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      state.profile.masque.transport == 'h3'
+                          ? MiliLocale.t(
+                              'پریست‌های مبهم‌سازی MASQUE H3',
+                              'MASQUE H3 obfuscation presets',
+                            )
+                          : MiliLocale.t(
+                              'پریست‌های فرگمنت MASQUE H2',
+                              'MASQUE H2 fragment presets',
+                            ),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (presetId, label, icon) in state.profile.masque.transport == 'h3'
+                            ? [
+                                ('h3_light', MiliLocale.t('سبک H3', 'H3 Light'), Symbols.bolt_rounded),
+                                ('h3_stun', MiliLocale.t('STUN H3', 'H3 STUN'), Symbols.graphic_eq_rounded),
+                                ('h3_heavy', MiliLocale.t('سنگین H3', 'H3 Heavy'), Symbols.shield_rounded),
+                              ]
+                            : [
+                                ('h2_fast', MiliLocale.t('سریع H2', 'H2 Fast'), Symbols.bolt_rounded),
+                                ('h2_mci', MiliLocale.t('همراه/ایرانسل', 'MCI / Irancell'), Symbols.waves_rounded),
+                                ('h2_strict', MiliLocale.t('فیلتر شدید', 'Strict DPI'), Symbols.shield_rounded),
+                                ('h2_fronted', MiliLocale.t('فرانتینگ گوگل', 'Google Front'), Symbols.cloud_sync_rounded),
+                              ])
+                          pill(
+                            label: label,
+                            icon: icon,
+                            selected: false,
+                            onTap: () {
+                              state.applyMasquePreset(presetId);
+                              setSheetState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ] else if (state.mode == ConnectionMode.warp) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      MiliLocale.t(
+                        'پریست‌های مبهم‌سازی WARP (تک‌کلیک)',
+                        'WARP 1-tap obfuscation presets',
+                      ),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (presetId, label, icon) in [
+                          ('standard', MiliLocale.t('استاندارد', 'Standard'), Symbols.bolt_rounded),
+                          ('irancell', MiliLocale.t('ایرانسل/موبایل', 'Mobile / Irancell'), Symbols.waves_rounded),
+                          ('heavy_dpi', MiliLocale.t('STUN + سنگین', 'STUN + Heavy'), Symbols.shield_rounded),
+                          ('stealth_burst', MiliLocale.t('پالس مخفی', 'Stealth Burst'), Symbols.graphic_eq_rounded),
+                        ])
+                          pill(
+                            label: label,
+                            icon: icon,
+                            selected: false,
+                            onTap: () {
+                              state.applyWarpObfuscationPreset(presetId);
+                              setSheetState(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
                 ],
                 if (!state.isClashLike &&
                     !(state.mode == ConnectionMode.serverless &&

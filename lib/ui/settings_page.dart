@@ -440,6 +440,40 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SettingsCard(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      MiliLocale.t('حالت فعال MASQUE', 'Active MASQUE mode'),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<MasqueVariant>(
+                        showSelectedIcon: false,
+                        segments: [
+                          const ButtonSegment(value: MasqueVariant.normal, label: Text('Normal')),
+                          ButtonSegment(
+                            value: MasqueVariant.obfuscated,
+                            label: Text(
+                              MasqueVariant.obfuscated.label(p.masque.transport == 'h3'),
+                            ),
+                          ),
+                        ],
+                        selected: {state.masqueVariant},
+                        onSelectionChanged: state.isBusy
+                            ? null
+                            : (s) {
+                                if (s.isNotEmpty) state.setMasqueVariant(s.first);
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               TextPref(
                 'masque.remoteDns',
                 MiliLocale.t('DNS راه دور', 'Remote DNS'),
@@ -564,6 +598,41 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SettingsCard(
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      MiliLocale.t('حالت فعال WARP', 'Active WARP mode'),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<String>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: 'normal', label: Text('Normal')),
+                          ButtonSegment(value: 'obfuscated', label: Text('Obfuscated')),
+                        ],
+                        selected: {
+                          state.device.warpVariant == 'obfuscated'
+                              ? 'obfuscated'
+                              : 'normal',
+                        },
+                        onSelectionChanged: state.isBusy
+                            ? null
+                            : (s) {
+                                if (s.isNotEmpty) {
+                                  state.write('device.connection.warpVariant', s.first);
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               TextPref(
                 'warp.remoteDns',
                 MiliLocale.t('DNS راه دور', 'Remote DNS'),
