@@ -301,7 +301,7 @@ void main() {
     });
     expect(p.general.enableIpv6, isFalse);
     expect(p.general.localDns, '8.8.8.8');
-    expect(p.vless.ports, [443]);
+    expect(p.vless.ports, const VlessSettings().ports);
     expect(p.vless.speedTestInterval, 30);
     expect(p.vless.ech.dns, '1.1.1.1');
     expect(p.vless.ech.toJson(), {'enabled': true, 'dns': '1.1.1.1'});
