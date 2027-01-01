@@ -567,7 +567,7 @@ class VlessSettings {
 
   const VlessSettings({
     this.remoteDns = const DnsServer('https://8.8.8.8/dns-query'),
-    this.ports = const [443],
+    this.ports = const [2083, 443, 2053, 8443],
     this.cleanIps = const ['104.17.148.22', '104.17.147.22'],
     this.tlsFingerprint = 'chrome',
     this.speedTestInterval = 600,

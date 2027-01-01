@@ -48,8 +48,8 @@ class CloudflareApi {
 
   /// The bundled worker's version, bumped with every change to worker/worker.js; deployments
   /// older than [minWorkerVersion] are redeployed automatically, the rest offer an update.
-  static const workerVersion = 7;
-  static const minWorkerVersion = 7;
+  static const workerVersion = 8;
+  static const minWorkerVersion = 8;
 
   /// The worker's only binding (plain text): base64 of a JSON object, see [encodeEnv].
 
@@ -58,15 +58,16 @@ class CloudflareApi {
     required String host,
     required String uuid,
     String? address,
-    int port = 443,
+    int port = 2083,
     String? sni,
     List<String> edgeIps = const [],
     List<String> relayHints = const [],
     String remark = 'MiLi-Swarm',
-    String mode = 'auto',
+    String mode = 'fast',
     String? path,
     String? security,
     String xpad = '100-1000',
+    String alpn = 'http/1.1',
     bool frag = true,
     bool morph = true,
     String dialMode = '',
@@ -84,9 +85,10 @@ class CloudflareApi {
       'path': xhPath,
       if (isNonTls) 'security': 'none',
       'frag': (!isNonTls && frag) ? '1' : '0',
-      if (!isNonTls && frag) 'fmin': '10',
-      if (!isNonTls && frag) 'fmax': '20',
+      if (!isNonTls && frag) 'fmin': '20',
+      if (!isNonTls && frag) 'fmax': '60',
       if (!isNonTls && frag) 'fdelay': '10',
+      if (!isNonTls && alpn.trim().toLowerCase() == 'none') 'alpn': 'none',
       if (!isNonTls && xpad.trim().isNotEmpty) 'xpad': xpad.trim(),
       if (!isNonTls) 'morph': morph ? '1' : '0',
       if (!isNonTls && cleanSni != cleanHost) 'sni': cleanSni,

@@ -69,12 +69,13 @@ class SubscriptionExporter {
                 .toList();
             final cleanU = uuid.replaceAll('-', '').trim();
             final xhPath = '/xhttp/${cleanU.length >= 8 ? cleanU.substring(0, 8) : 'sync'}';
+            final swarmPort = profile.vless.ports.isNotEmpty ? profile.vless.ports.first : 2083;
             final qp = <String, String>{
-              'mode': 'auto',
+              'mode': 'fast',
               'path': xhPath,
               'frag': '1',
-              'fmin': '10',
-              'fmax': '20',
+              'fmin': '20',
+              'fmax': '60',
               'fdelay': '10',
               'xpad': '100-1000',
               'morph': '1',
@@ -82,7 +83,7 @@ class SubscriptionExporter {
               if (relays.isNotEmpty) 'relay': relays.join(','),
             };
             addUnique(
-              'mili://${uuid.trim()}@$domain:443?${_encodeQuery(qp)}#$label',
+              'mili://${uuid.trim()}@$domain:$swarmPort?${_encodeQuery(qp)}#$label',
             );
           } else if (proto == 'trojan_ws') {
             final label = Uri.encodeComponent('MiliConfig-Trojan-$idx');

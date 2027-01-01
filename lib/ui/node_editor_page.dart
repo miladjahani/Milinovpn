@@ -98,7 +98,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     'off',
   ];
 
-  static const _swarmModes = ['auto', 'xhttp', 'fast', 'h2', 'mux'];
+  static const _swarmModes = ['fast', 'auto', 'mux', 'xhttp', 'h2'];
 
   late String _protocol;
   late String _network;
@@ -137,8 +137,8 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   final _swarmEdgeCtrl = TextEditingController();
   final _swarmRelayCtrl = TextEditingController();
   final _swarmXpadCtrl = TextEditingController(text: '100-1000');
-  final _swarmFminCtrl = TextEditingController(text: '10');
-  final _swarmFmaxCtrl = TextEditingController(text: '20');
+  final _swarmFminCtrl = TextEditingController(text: '20');
+  final _swarmFmaxCtrl = TextEditingController(text: '60');
   final _swarmFdelayCtrl = TextEditingController(text: '10');
   final _swarmRaceCtrl = TextEditingController(text: '900');
 
@@ -151,7 +151,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     _security = 'tls';
     _fingerprint = 'chrome';
     _alpn = 'http/1.1';
-    _swarmMode = 'auto';
+    _swarmMode = 'fast';
     if (widget.existing != null) {
       _loadFromExisting(widget.existing!);
     }
@@ -195,8 +195,9 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
       _certSha256Ctrl.text = p['pcs'] ?? p['pinSHA256'] ?? '';
 
       if (_protocol == 'mili') {
-        final m = (p['mode'] ?? 'auto').toLowerCase();
-        _swarmMode = _swarmModes.contains(m) ? m : 'auto';
+        final m = (p['mode'] ?? 'fast').toLowerCase();
+        _swarmMode = _swarmModes.contains(m) ? m : 'fast';
+        _alpn = (p['alpn'] ?? '').toLowerCase() == 'none' ? 'none' : 'http/1.1';
         final frag = (p['frag'] ?? '1').toLowerCase();
         _swarmFrag = frag != '0' && frag != 'false' && frag != 'off';
         final morph = (p['morph'] ?? '1').toLowerCase();
@@ -207,8 +208,8 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
         if (_pathCtrl.text.trim().isEmpty) {
           _pathCtrl.text = '/xhttp/sync';
         }
-        _swarmFminCtrl.text = p['fmin'] ?? '10';
-        _swarmFmaxCtrl.text = p['fmax'] ?? '20';
+        _swarmFminCtrl.text = p['fmin'] ?? '20';
+        _swarmFmaxCtrl.text = p['fmax'] ?? '60';
         _swarmFdelayCtrl.text = p['fdelay'] ?? '10';
         _swarmRaceCtrl.text = p['race'] ?? '900';
       }
@@ -288,6 +289,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
         'mode': isNonTls ? 'fast' : _swarmMode,
         if (_pathCtrl.text.trim().isNotEmpty) 'path': _pathCtrl.text.trim(),
         if (isNonTls) 'security': 'none',
+        if (!isNonTls && _alpn == 'none') 'alpn': 'none',
         if (!isNonTls && _swarmXpadCtrl.text.trim().isNotEmpty)
           'xpad': _swarmXpadCtrl.text.trim(),
         'frag': (!isNonTls && _swarmFrag) ? '1' : '0',
@@ -726,6 +728,18 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                 if (v != null) setState(() => _security = v);
               },
             ),
+            if (_security != 'none')
+              _dropdown<String>(
+                label: MiliLocale.t('پروتکل ALPN (سوارم)', 'Swarm ALPN'),
+                value: _alpn == 'none' ? 'none' : 'http/1.1',
+                items: const [
+                  DropdownMenuItem(value: 'http/1.1', child: Text('http/1.1 (Default)')),
+                  DropdownMenuItem(value: 'none', child: Text('none (Omit ALPN)')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _alpn = v);
+                },
+              ),
             _field(
               controller: _pathCtrl,
               label: MiliLocale.t('مسیر XHTTP (Path)', 'XHTTP Path'),
