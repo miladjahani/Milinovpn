@@ -98,7 +98,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     'off',
   ];
 
-  static const _swarmModes = ['fast', 'auto', 'h2', 'mux'];
+  static const _swarmModes = ['auto', 'xhttp', 'fast', 'h2', 'mux'];
 
   late String _protocol;
   late String _network;
@@ -136,8 +136,9 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
   // MiLi-Swarm specific controllers
   final _swarmEdgeCtrl = TextEditingController();
   final _swarmRelayCtrl = TextEditingController();
-  final _swarmFminCtrl = TextEditingController(text: '20');
-  final _swarmFmaxCtrl = TextEditingController(text: '60');
+  final _swarmXpadCtrl = TextEditingController(text: '100-1000');
+  final _swarmFminCtrl = TextEditingController(text: '10');
+  final _swarmFmaxCtrl = TextEditingController(text: '20');
   final _swarmFdelayCtrl = TextEditingController(text: '10');
   final _swarmRaceCtrl = TextEditingController(text: '900');
 
@@ -150,7 +151,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     _security = 'tls';
     _fingerprint = 'chrome';
     _alpn = 'http/1.1';
-    _swarmMode = 'fast';
+    _swarmMode = 'auto';
     if (widget.existing != null) {
       _loadFromExisting(widget.existing!);
     }
@@ -194,16 +195,20 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
       _certSha256Ctrl.text = p['pcs'] ?? p['pinSHA256'] ?? '';
 
       if (_protocol == 'mili') {
-        final m = (p['mode'] ?? 'fast').toLowerCase();
-        _swarmMode = _swarmModes.contains(m) ? m : 'fast';
+        final m = (p['mode'] ?? 'auto').toLowerCase();
+        _swarmMode = _swarmModes.contains(m) ? m : 'auto';
         final frag = (p['frag'] ?? '1').toLowerCase();
         _swarmFrag = frag != '0' && frag != 'false' && frag != 'off';
         final morph = (p['morph'] ?? '1').toLowerCase();
         _swarmMorph = morph == '1' || morph == 'true' || morph == 'on';
         _swarmEdgeCtrl.text = p['edge'] ?? '';
         _swarmRelayCtrl.text = p['relay'] ?? p['proxy'] ?? p['fb'] ?? '';
-        _swarmFminCtrl.text = p['fmin'] ?? '20';
-        _swarmFmaxCtrl.text = p['fmax'] ?? '60';
+        _swarmXpadCtrl.text = p['xpad'] ?? '100-1000';
+        if (_pathCtrl.text.trim().isEmpty) {
+          _pathCtrl.text = '/xhttp/sync';
+        }
+        _swarmFminCtrl.text = p['fmin'] ?? '10';
+        _swarmFmaxCtrl.text = p['fmax'] ?? '20';
         _swarmFdelayCtrl.text = p['fdelay'] ?? '10';
         _swarmRaceCtrl.text = p['race'] ?? '900';
       }
@@ -215,7 +220,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
         'fp', 'allowInsecure', 'insecure', 'alpn', 'cipherSuites', 'ciphers',
         'echConfigList', 'ech', 'echOutbound', 'vcn', 'peerCertName', 'pcs',
         'pinSHA256', 'mode', 'frag', 'morph', 'edge', 'relay', 'proxy', 'fb',
-        'fmin', 'fmax', 'fdelay', 'race',
+        'fmin', 'fmax', 'fdelay', 'race', 'xpad',
       };
       for (final entry in p.entries) {
         if (!handledKeys.contains(entry.key) && entry.value.isNotEmpty) {
@@ -249,6 +254,7 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
     _swarmFminCtrl.dispose();
     _swarmFmaxCtrl.dispose();
     _swarmFdelayCtrl.dispose();
+    _swarmXpadCtrl.dispose();
     _swarmRaceCtrl.dispose();
     super.dispose();
   }
@@ -276,21 +282,27 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
 
     if (_protocol == 'mili') {
       if (id.isEmpty) return null;
+      final isNonTls = _security == 'none' || const {80, 2052, 2082, 2086, 2095, 8080, 8880}.contains(port);
       final qp = <String, String>{
         ..._extraParams,
-        'mode': _swarmMode,
-        'frag': _swarmFrag ? '1' : '0',
-        if (_swarmFrag && _swarmFminCtrl.text.trim().isNotEmpty)
+        'mode': isNonTls ? 'fast' : _swarmMode,
+        if (_pathCtrl.text.trim().isNotEmpty) 'path': _pathCtrl.text.trim(),
+        if (isNonTls) 'security': 'none',
+        if (!isNonTls && _swarmXpadCtrl.text.trim().isNotEmpty)
+          'xpad': _swarmXpadCtrl.text.trim(),
+        'frag': (!isNonTls && _swarmFrag) ? '1' : '0',
+        if (!isNonTls && _swarmFrag && _swarmFminCtrl.text.trim().isNotEmpty)
           'fmin': _swarmFminCtrl.text.trim(),
-        if (_swarmFrag && _swarmFmaxCtrl.text.trim().isNotEmpty)
+        if (!isNonTls && _swarmFrag && _swarmFmaxCtrl.text.trim().isNotEmpty)
           'fmax': _swarmFmaxCtrl.text.trim(),
-        if (_swarmFrag && _swarmFdelayCtrl.text.trim().isNotEmpty)
+        if (!isNonTls && _swarmFrag && _swarmFdelayCtrl.text.trim().isNotEmpty)
           'fdelay': _swarmFdelayCtrl.text.trim(),
         'morph': _swarmMorph ? '1' : '0',
         if (_swarmRaceCtrl.text.trim().isNotEmpty &&
             _swarmRaceCtrl.text.trim() != '900')
           'race': _swarmRaceCtrl.text.trim(),
-        if (_sniCtrl.text.trim().isNotEmpty) 'sni': _sniCtrl.text.trim(),
+        if (!isNonTls && _sniCtrl.text.trim().isNotEmpty)
+          'sni': _sniCtrl.text.trim(),
         if (_swarmEdgeCtrl.text.trim().isNotEmpty)
           'edge': _swarmEdgeCtrl.text.trim(),
         if (_swarmRelayCtrl.text.trim().isNotEmpty)
@@ -703,11 +715,34 @@ class _NodeEditorPageState extends State<NodeEditorPage> {
                 if (v != null) setState(() => _swarmMode = v);
               },
             ),
-            _field(
-              controller: _sniCtrl,
-              label: 'SNI',
-              hint: 'example.workers.dev',
+            _dropdown<String>(
+              label: MiliLocale.t('امنیت (Security)', 'Security'),
+              value: _security == 'none' ? 'none' : 'tls',
+              items: const [
+                DropdownMenuItem(value: 'tls', child: Text('tls')),
+                DropdownMenuItem(value: 'none', child: Text('none (Zero-SNI)')),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _security = v);
+              },
             ),
+            _field(
+              controller: _pathCtrl,
+              label: MiliLocale.t('مسیر XHTTP (Path)', 'XHTTP Path'),
+              hint: '/xhttp/sync',
+            ),
+            if (_security != 'none')
+              _field(
+                controller: _swarmXpadCtrl,
+                label: 'X-Padding (xpad)',
+                hint: '100-1000',
+              ),
+            if (_security != 'none')
+              _field(
+                controller: _sniCtrl,
+                label: 'SNI',
+                hint: 'example.workers.dev',
+              ),
             _field(
               controller: _swarmEdgeCtrl,
               label: MiliLocale.t('آی‌پی‌های تمیز (Edge IPs)', 'Clean Edge IPs (comma-separated)'),

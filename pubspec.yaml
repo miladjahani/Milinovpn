@@ -2,7 +2,7 @@ name: mili_vpn
 description: "MiliConfig — Multi-protocol VPN & Cloudflare Control Client."
 publish_to: "none"
 
-version: 4.9.12+5126
+version: 4.9.13+5127
 
 environment:
   sdk: ^3.13.5

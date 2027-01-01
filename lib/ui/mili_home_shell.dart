@@ -671,7 +671,7 @@ class _BettboxNodesTabState extends State<_BettboxNodesTab> {
                 ('vless_xhttp', 'VLESS · XHTTP', 'HTTP/2 Stream'),
                 ('trojan_ws', 'Trojan · WS', 'SHA-224 + TLS'),
                 ('shadowsocks_ws', 'Shadowsocks', 'SS + WS + TLS'),
-                ('mili_swarm', 'MiLi-Swarm', '0-RTT Anti-DPI'),
+                ('mili_swarm', 'MiLi-Swarm', 'XHTTP + 0-RTT Anti-DPI'),
               ])
                 _NodeCard(
                   title: p.$2,
