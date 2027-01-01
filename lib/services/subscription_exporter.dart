@@ -67,9 +67,16 @@ class SubscriptionExporter {
                 .where((e) => e.isNotEmpty && !e.toLowerCase().startsWith('mesh:'))
                 .take(3)
                 .toList();
+            final cleanU = uuid.replaceAll('-', '').trim();
+            final xhPath = '/xhttp/${cleanU.length >= 8 ? cleanU.substring(0, 8) : 'sync'}';
             final qp = <String, String>{
-              'mode': 'fast',
+              'mode': 'auto',
+              'path': xhPath,
               'frag': '1',
+              'fmin': '10',
+              'fmax': '20',
+              'fdelay': '10',
+              'xpad': '100-1000',
               'morph': '1',
               'sni': domain,
               if (relays.isNotEmpty) 'relay': relays.join(','),

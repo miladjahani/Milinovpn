@@ -284,7 +284,13 @@ object MiliSwarmBridge {
                 ?.filter { it.isNotEmpty() }
                 ?: emptyList()
 
-            val resolvedEdges = selectCleanEdges(context, effectiveHost, effectiveSni, targetPort, existingEdges)
+            val secParam = parsed.getQueryParameter("security")?.trim()?.lowercase().orEmpty()
+            val isNonTls = secParam == "none" || targetPort in setOf(80, 8080, 8880, 2052, 2082, 2086, 2095)
+            val resolvedEdges = if (isNonTls) {
+                if (existingEdges.isNotEmpty()) existingEdges else AETHER_CDN_SEEDS.take(3).map { formatHostPort(it, targetPort) }
+            } else {
+                selectCleanEdges(context, effectiveHost, effectiveSni, targetPort, existingEdges)
+            }
 
             val qp = LinkedHashMap<String, String>()
             for (name in parsed.queryParameterNames) {
@@ -292,11 +298,15 @@ object MiliSwarmBridge {
                 if (name == "edge" || name == "sni") continue
                 qp[name] = v
             }
-            qp["sni"] = effectiveSni
-            // Never strip frag=1 on Android: MCI needs fragmented ClientHello even if a tiny
-            // HEAD probe passed; miliswarm-client already falls back to unfragmented if needed.
-            val explicitFrag = qp["frag"]?.trim().orEmpty()
-            qp["frag"] = if (explicitFrag == "0" || explicitFrag.equals("false", ignoreCase = true)) "0" else "1"
+            if (!isNonTls) {
+                qp["sni"] = effectiveSni
+                if (qp["mode"].isNullOrBlank()) qp["mode"] = "auto"
+                val explicitFrag = qp["frag"]?.trim().orEmpty()
+                qp["frag"] = if (explicitFrag == "0" || explicitFrag.equals("false", ignoreCase = true)) "0" else "1"
+            } else {
+                qp["security"] = "none"
+                qp["frag"] = "0"
+            }
             if (resolvedEdges.isNotEmpty()) {
                 qp["edge"] = resolvedEdges.distinct().joinToString(",")
             }

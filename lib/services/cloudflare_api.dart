@@ -63,7 +63,10 @@ class CloudflareApi {
     List<String> edgeIps = const [],
     List<String> relayHints = const [],
     String remark = 'MiLi-Swarm',
-    String mode = 'fast',
+    String mode = 'auto',
+    String? path,
+    String? security,
+    String xpad = '100-1000',
     bool frag = true,
     bool morph = true,
     String dialMode = '',
@@ -71,14 +74,22 @@ class CloudflareApi {
     final cleanHost = host.trim().replaceFirst(RegExp(r'^https?://'), '').split('/').first;
     final cleanSni = (sni != null && sni.trim().isNotEmpty) ? sni.trim() : cleanHost;
     final targetPort = (port > 0 && port <= 65535) ? port : 443;
+    final isNonTls = security == 'none' || const {80, 8080, 8880, 2052, 2082, 2086, 2095}.contains(targetPort);
+    final uuidPrefix = uuid.replaceAll('-', '').trim();
+    final xhPath = (path != null && path.trim().isNotEmpty)
+        ? path.trim()
+        : '/xhttp/${uuidPrefix.length >= 8 ? uuidPrefix.substring(0, 8) : 'sync'}';
     final qp = <String, String>{
-      'mode': mode,
-      'frag': frag ? '1' : '0',
-      'fmin': '20',
-      'fmax': '60',
-      'fdelay': '10',
-      'morph': morph ? '1' : '0',
-      if (cleanSni != cleanHost) 'sni': cleanSni,
+      'mode': isNonTls ? 'fast' : mode,
+      'path': xhPath,
+      if (isNonTls) 'security': 'none',
+      'frag': (!isNonTls && frag) ? '1' : '0',
+      if (!isNonTls && frag) 'fmin': '10',
+      if (!isNonTls && frag) 'fmax': '20',
+      if (!isNonTls && frag) 'fdelay': '10',
+      if (!isNonTls && xpad.trim().isNotEmpty) 'xpad': xpad.trim(),
+      if (!isNonTls) 'morph': morph ? '1' : '0',
+      if (!isNonTls && cleanSni != cleanHost) 'sni': cleanSni,
     };
     final cleanRelays = relayHints
         .map((e) => e.trim())
